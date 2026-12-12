@@ -1,0 +1,360 @@
+# Stride — initial framework comparison (modeled, not measured)
+
+**Status:** design-stage estimate, 2026-12-12.
+
+**Read this first:** no framework was installed, no HTTP benchmark was run, and Stride is
+not implemented. The tables below are order-of-magnitude models built from Stride's design
+microbenchmarks, common PHP-FPM behavior, and the assumptions in §1. They are for design
+direction only. **Do not quote them as measured results.** The M1 benchmark harness will
+replace them.
+
+---
+
+## 1. What is being compared
+
+The model assumes the same trivial API on every framework:
+
+| Scenario | Request | Work |
+|---|---|---|
+| Health | `GET /health` | return `{"ok":true}` |
+| Dynamic route | `GET /users/{id}` | match one integer param, return small JSON |
+| Write | `POST /users` | parse ~300 B JSON, validate 3 fields, return 201 |
+
+Assumptions:
+
+- PHP 8.4, opcache on, JIT off, nginx + PHP-FPM.
+- **One FPM worker, one modern x86 vCPU.** Throughput is per worker, not cluster capacity.
+- No database, cache, network, filesystem or logging. This isolates framework CPU.
+- Memory is warm RSS per worker after the first request, not peak and not opcache shared
+  memory.
+- Worker-mode frameworks (Hyperf, RoadRunner) are measured after warm-up, because their
+  whole point is to remove per-request boot.
+
+**These are not apples-to-apples for full applications.** Laravel and Symfony include ORM,
+auth, queues, events and much more. Stride is an API core. A fair end-to-end test must use
+the same features on every side; §6 explains why that usually shrinks the gap.
+
+---
+
+## 2. Stride design inputs
+
+Measured on this machine on 2026-12-12: Intel i7-4720HQ, Linux 7.1.5, PHP 8.4.28 CLI,
+`opcache.enable_cli=0`. These are microbenchmarks, not framework numbers.
+
+| Operation | Measured cost |
+|---|---|
+| Static route map lookup (100 routes) | ~52 ns |
+| Combined regex, 20 dynamic routes | ~0.3–0.6 µs |
+| Per-route regex loop, 20 routes | ~2.5 µs |
+| Construct 3-object dependency graph | ~0.43 µs |
+| `json_encode`, small object | ~0.26 µs |
+| `json_decode`, small object | ~0.63 µs |
+| 20-arm `match` dispatch | ~57 ns |
+
+The important conclusion: **router and dispatch costs are small; boot, autoloading, I/O and
+framework setup dominate.** That is why Stride removes the runtime container and compiles
+the graph instead of micro-optimizing PHP syntax.
+
+---
+
+## 3. Modeled CPU cost and throughput
+
+“Framework CPU above bare PHP” is the part Stride can actually remove. “Total CPU” adds the
+PHP-FPM/SAPI baseline. “req/s” is a single-worker, CPU-bound estimate.
+
+| Runtime | Modeled CPU above bare PHP | Modeled total CPU per request | Modeled req/s, 1 worker | Relative to bare PHP |
+|---|---:|---:|---:|---:|
+| Bare PHP | 0 | 80–200 µs | 5k–12k | 1.0× |
+| **Stride (PHP engine)** | 50–200 µs | 150–400 µs | **2.5k–6.5k** | 0.4–0.7× |
+| **Stride (native engine)** | 40–180 µs | 130–380 µs | **2.6k–7.5k** | 0.4–0.8× |
+| Slim 4 | 0.5–1.5 ms | 0.6–1.7 ms | 0.6k–1.7k | 0.08–0.2× |
+| Laravel 11 (cached) | 4–12 ms | 4–12 ms | 80–250 | 0.01–0.03× |
+| Symfony 7 (compiled) | 1.5–5 ms | 1.5–5 ms | 200–650 | 0.02–0.08× |
+| CodeIgniter 4 | 1–3 ms | 1–3 ms | 330–1000 | 0.05–0.12× |
+| CakePHP 5 | 2–5 ms | 2–5 ms | 200–500 | 0.03–0.06× |
+| Yii 2 | 2–5 ms | 2–5 ms | 200–500 | 0.03–0.06× |
+| Laminas / Mezzio | 2–6 ms | 2–6 ms | 170–500 | 0.02–0.06× |
+| Phalcon 5 | 0.4–1.2 ms | 0.5–1.4 ms | 700–2000 | 0.1–0.3× |
+| Hyperf 3 (Swoole worker) | 30–100 µs | 30–100 µs | 10k–30k | 2–4× (worker) |
+| Slim 4 + RoadRunner | 100–300 µs | 100–300 µs | 3k–10k | 0.6–1.2× (worker) |
+
+How to read it:
+
+- **Stride is designed to sit near Slim and Phalcon**, not near Laravel/Symfony, because it
+  boots almost nothing and has no runtime container.
+- **Stride does not beat bare PHP.** It removes framework overhead; it cannot remove the
+  interpreter or FPM.
+- **Hyperf and RoadRunner can beat Stride on raw throughput** because they keep the process
+  alive. Stride's answer to that is M3 worker mode, which is not implemented yet.
+- The **native engine is a small constant-factor change**, not a 10× jump. At low route
+  counts, extension call overhead may erase the gain.
+
+### 3.1 Hot-path costs
+
+| Runtime | Boot per request (warm) | Route match, 20 dynamic routes | Validation, 3 fields | Note |
+|---|---:|---:|---:|---|
+| Bare PHP | 20–100 µs | — | — | no framework |
+| Stride (PHP) | 0.1–0.4 ms | 0.3–0.6 µs | 1–5 µs | artifact include + construct |
+| Stride (native) | 0.1–0.4 ms | 0.6–2.5 µs | 1–5 µs | ext call overhead; wins at scale, not guaranteed at 20 routes |
+| Slim 4 | 1–4 ms | 1–5 µs | 20–100 µs | FastRoute + external validator |
+| Laravel 11 | 4–15 ms | 10–50 µs | 20–100 µs | with config/route cache |
+| Symfony 7 | 1.5–6 ms | 5–20 µs | 20–80 µs | compiled container |
+| CodeIgniter 4 | 1–3 ms | 5–20 µs | 20–80 µs | |
+| CakePHP 5 | 2–5 ms | 10–40 µs | 20–80 µs | |
+| Yii 2 | 2–5 ms | 10–40 µs | 20–80 µs | |
+| Laminas / Mezzio | 2–6 ms | 5–20 µs | 20–80 µs | |
+| Phalcon 5 | 0.4–1.5 ms | 1–3 µs | 5–20 µs | C extension |
+| Hyperf 3 | 100–500 ms once | 1–3 µs | 5–20 µs | worker; ~0 boot per request after warm-up |
+| Slim 4 + RoadRunner | 50–300 ms once | 1–5 µs | 20–100 µs | worker; ~0 boot per request after warm-up |
+
+The native router is expected to shine with **hundreds or thousands of routes**, not with a
+handful. The PHP engine's combined regex is already cheap for small tables. This is exactly
+why the design says native primitives are **benchmark-gated**.
+
+---
+
+## 4. Modeled memory usage
+
+Warm RSS per worker. Actual application classes, extensions, opcache and autoloaded code
+dominate real numbers.
+
+| Runtime | Modeled RSS per worker | Why |
+|---|---:|---|
+| Bare PHP | 2–4 MB | interpreter + minimal extensions |
+| **Stride (PHP)** | **4–8 MB** | tiny runtime, no third-party packages |
+| **Stride (native)** | **5–10 MB** | PHP engine + Rust extension |
+| Slim 4 | 6–12 MB | PSR-7/15 stack + app |
+| Laravel 11 | 18–40 MB | container, facades, providers, framework classes |
+| Symfony 7 | 14–28 MB | compiled container + components |
+| CodeIgniter 4 | 8–16 MB | smaller full-stack framework |
+| CakePHP 5 | 12–22 MB | full-stack MVC |
+| Yii 2 | 10–20 MB | full-stack MVC |
+| Laminas / Mezzio | 12–24 MB | components + middleware stack |
+| Phalcon 5 | 8–16 MB | C extension keeps PHP-side footprint lower |
+| Hyperf 3 | 30–80 MB | Swoole + coroutine runtime + app |
+| Slim 4 + RoadRunner | 15–30 MB PHP worker + 10–20 MB Go server | two processes, one app |
+
+Caveats:
+
+- FPM memory scales with **workers × RSS**. A 30 MB framework at 32 workers needs roughly
+  1 GB before application data.
+- Worker-mode frameworks keep state alive; memory can grow if the app leaks. FPM discards
+  state every request.
+- Opcache shared memory is usually reported separately and is not per-worker RSS.
+
+---
+
+## 5. Other comparison terms
+
+Numeric scores are design-stage opinions, **not measurements**. 0 = absent/unproven,
+5 = excellent.
+
+| Framework | DX | Ecosystem | Runtime simplicity | Type safety | Built-ins | Ops simplicity | Maturity |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Stride (PHP, design)** | 3 | 0 | 5 | 5 | 2 | 5 | 0 |
+| **Stride (native, design)** | 3 | 0 | 4 | 5 | 2 | 4 | 0 |
+| Laravel 11 | 5 | 5 | 2 | 2 | 5 | 3 | 5 |
+| Symfony 7 | 3 | 5 | 2 | 4 | 5 | 3 | 5 |
+| Slim 4 | 4 | 3 | 5 | 3 | 1 | 5 | 5 |
+| CodeIgniter 4 | 5 | 3 | 4 | 2 | 4 | 5 | 5 |
+| CakePHP 5 | 4 | 3 | 3 | 3 | 4 | 4 | 5 |
+| Yii 2 | 3 | 3 | 3 | 2 | 4 | 4 | 5 |
+| Laminas / Mezzio | 2 | 3 | 4 | 3 | 2 | 4 | 5 |
+| Phalcon 5 | 2 | 2 | 4 | 2 | 4 | 2 | 4 |
+| Hyperf 3 | 3 | 2 | 2 | 3 | 4 | 1 | 3 |
+| Slim 4 + RoadRunner | 3 | 3 | 3 | 3 | 1 | 2 | 4 |
+
+What the columns mean:
+
+- **DX:** how quickly a typical developer can build and change an API. Laravel and
+  CodeIgniter lead; Stride is unproven but deliberately NestJS-shaped.
+- **Ecosystem:** packages, integrations, hiring, answers. Stride starts at zero.
+- **Runtime simplicity:** how much machinery runs per request. Stride and Slim are minimal;
+  Laravel and Symfony carry a container and many services.
+- **Type safety:** how much the framework helps catch wiring and DTO mistakes before runtime.
+  Stride's compiler is the differentiator here.
+- **Built-ins:** ORM, auth, queues, mail, events, validation. Stride intentionally has almost
+  none of this; those become packages.
+- **Ops simplicity:** how easy it is to deploy and operate. FPM + plain PHP is the easiest;
+  Swoole/RoadRunner add process management, extensions and state-leak risks.
+- **Maturity:** production history, edge cases, docs. Stride has none yet; this is the
+  biggest honest disadvantage.
+
+### 5.1 Architecture and execution model
+
+| Framework | Wiring | Routing | Validation | Concurrency |
+|---|---|---|---|---|
+| Stride | AOT-compiled graph, no runtime container | static map + combined regex, optional native radix | compiled straight-line validators | process-per-request (FPM); worker mode later |
+| Laravel | runtime container + facades | route collection, regex per route | runtime validator + rule objects | process-per-request |
+| Symfony | compiled container + runtime services | route matcher, compiled matchers | runtime validator + constraints | process-per-request |
+| Slim | PSR-11 container + PSR-15 middleware | FastRoute | external package | process-per-request |
+| CodeIgniter | lightweight runtime services | route collection | runtime validation | process-per-request |
+| CakePHP | runtime container | route collection | runtime validation | process-per-request |
+| Yii | runtime DI container | URL manager + rules | runtime validation | process-per-request |
+| Laminas / Mezzio | PSR-11 container + middleware | FastRoute | external package | process-per-request |
+| Phalcon | C extension + PHP services | C router | C/PHP validation | process-per-request |
+| Hyperf | runtime container + coroutines | C/PHP router | runtime validation | coroutine worker |
+| Slim + RoadRunner | PSR-11 + PSR-15 | FastRoute | external package | PHP worker loop |
+
+Stride's bet is that **wiring is static**, so the first four columns can be resolved at build
+time. Laravel and Symfony already cache parts of this, but they still keep a container and
+runtime service lookups in the request path.
+
+---
+
+## 6. What the numbers mean in a real app
+
+Framework CPU is only one part of request time. If a request spends most of its time waiting
+for PostgreSQL, Redis or an upstream API, a faster framework does little.
+
+Using Amdahl's law:
+
+```text
+T = T_other + T_framework
+speedup = T_old / (T_other + T_framework / k)
+```
+
+Two examples:
+
+| Framework share of request | Framework 5× faster | Overall speedup |
+|---:|---:|---:|
+| 10% | 5× | ~1.09× |
+| 30% | 5× | ~1.32× |
+| 50% | 5× | ~1.67× |
+| 80% | 5× | ~2.78× |
+
+For a typical CRUD API, the framework share is often 10–30%. Stride's advantage is largest
+for **CPU-bound APIs, high route counts, JSON-heavy responses and latency-sensitive
+services** — and smallest for **database-bound CRUD**.
+
+---
+
+## 7. PHP engine vs native engine
+
+These are two implementations of the same Stride runtime primitives. They are **not**
+different PHP versions, and “native” does not mean the controllers are compiled to machine
+code.
+
+### 7.1 PHP engine
+
+The router, JSON handling and other hot primitives are written in plain PHP. The application
+runs on any PHP 8.3+ with no extension.
+
+- Ships by default.
+- Zero build/deployment coupling.
+- Easy to debug, profile and modify.
+- Router: generated static map + one combined PCRE with `(*MARK:id)`.
+- JSON: PHP's `ext/json`.
+- Performance: very fast for an API framework; no extension call overhead.
+
+### 7.2 Native engine
+
+The same primitives are implemented in Rust and exposed to PHP as an extension through
+`ext-php-rs`. The PHP application, controllers and generated artifact are unchanged. Only
+the hot primitive is replaced.
+
+- Optional; loaded as a `.so`.
+- Router: Rust radix tree (`matchit`) with typed validation.
+- JSON: optional Rust codec, shipped only if it beats `ext/json` after zval marshalling.
+- Must match the PHP ABI (8.3/8.4/8.5, Linux/macOS).
+- If missing or incompatible, Stride falls back to the PHP engine.
+- Performance: potentially faster at scale, but every call crosses the PHP ↔ Rust boundary.
+
+**Native engine is not the same as worker mode.** The engine choice is *what runs the
+router/JSON*. Worker mode is *how the process serves requests*. You can run:
+
+| Combination | Per-request boot | Router/JSON |
+|---|---|---|
+| PHP engine + FPM | yes | PHP |
+| Native engine + FPM | yes | Rust |
+| PHP engine + worker | no | PHP |
+| Native engine + worker | no | Rust |
+
+Worker mode is the bigger lever for throughput; the native engine is the smaller,
+benchmark-gated lever.
+
+### 7.3 Which one is better?
+
+**Default answer: the PHP engine.** It is portable, debuggable, has no ABI risk, and is
+already designed to be fast. Most applications will not notice a difference.
+
+Choose the native engine only when **all** of these are true:
+
+1. A real profile shows routing or JSON is a meaningful part of request time.
+2. The benchmark shows a win after marshalling overhead, not just inside Rust.
+3. You can build and ship a PHP-version-specific extension.
+4. You have a tested fallback and a rollback path.
+
+The native engine is most likely to win with:
+
+- very large route tables (hundreds to thousands of routes);
+- JSON-heavy responses where a Rust codec actually beats `ext/json`;
+- high-throughput services where a microsecond per request matters.
+
+It is least likely to win with:
+
+- small route tables, where extension call overhead can dominate;
+- database-bound CRUD;
+- shared hosting or teams that cannot manage PHP extensions.
+
+**Short version:** PHP engine for correctness, portability and most workloads; native engine
+for measured, high-scale hot paths; worker mode for the large throughput jump. None of them
+fixes a slow database.
+
+---
+
+## 8. When each framework is a good fit
+
+| Need | Best fit |
+|---|---|
+| Fast FPM API with NestJS-like structure | **Stride (PHP engine)** — projected |
+| Same, with large route tables or JSON-heavy hot paths | **Stride (native engine)** — projected, benchmark first |
+| Maximum raw throughput and can operate workers | Hyperf, Slim + RoadRunner |
+| Largest ecosystem and fastest product delivery | Laravel |
+| Long-lived enterprise app, reusable components | Symfony |
+| Minimal PSR-7/PSR-15 API | Slim, Mezzio |
+| Simple CRUD, shared hosting, low learning curve | CodeIgniter |
+| Conventional full-stack MVC | CakePHP, Yii |
+| C-extension speed with a smaller ecosystem | Phalcon |
+| Compile-time DI and app-graph checks | **Stride** — projected |
+
+Stride is not trying to replace Laravel or Symfony. It is trying to be the **small, fast,
+compiled core for API services** where those frameworks' runtime machinery is unnecessary.
+
+---
+
+## 9. How to replace these estimates with real numbers
+
+The M1 benchmark plan:
+
+- **Apps:** bare PHP, Stride (PHP engine), Stride (native engine later), Slim 4, Laravel 11,
+  Symfony 7. Same routes, same JSON, same validation.
+- **Scenarios:** `GET /health`, `GET /users/{id}`, `GET /users?page=2`, `POST /users`.
+- **Routing scale:** 10, 100 and 1000 routes.
+- **Methods:** in-process kernel CPU benchmark first; then nginx + PHP-FPM for FPM apps;
+  `oha` or `wrk` for worker mode.
+- **Protocol:** 30 s per run, concurrency 50, three runs, median; CPU pinning with
+  `taskset`; same PHP/opcache settings.
+- **Record:** hardware, OS, PHP version, opcache/JIT settings, framework versions, commit
+  hash and date.
+- **Publish:** raw results under `bench/results/`, no cherry-picking.
+- **Gate:** a native primitive ships only if it beats the PHP engine in the real harness.
+
+Until then, treat every number in this file as a **modeled assumption**.
+
+---
+
+## 10. Summary
+
+- **Stride (PHP)** is modeled as a top-tier FPM API framework: near Slim/Phalcon on CPU,
+  far below Laravel/Symfony on boot cost, while offering compile-time DI and validation.
+- **Stride (native)** is a modest constant-factor improvement, not a rewrite. It may lose on
+  small route tables and win on large ones.
+- **Hyperf and RoadRunner** win raw throughput by removing per-request boot; they pay in
+  operational complexity. Stride's worker mode is the planned answer.
+- **Laravel and Symfony** remain the better choice for ecosystem, built-ins and mature
+  product delivery.
+- In real applications, **database and network time dominate**; framework speed matters most
+  when the workload is CPU-bound or latency-sensitive.
+- **PHP engine is the default and usually the better choice. Native engine is an opt-in
+  optimization for measured hot paths.**
