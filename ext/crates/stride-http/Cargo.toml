@@ -1,0 +1,10 @@
+[package]
+name = "stride-http"
+description = "HTTP/1.1 request head parsing and framing for the Stride worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+httparse = "1"
+thiserror = { workspace = true }

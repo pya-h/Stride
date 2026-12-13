@@ -1,0 +1,358 @@
+//! HTTP/1.1 request head parsing and framing for the experimental worker.
+//!
+//! Only what a request needs before dispatch: the request line, headers, keep-alive
+//! decision and body length. Chunked bodies are rejected until the worker supports them.
+
+use httparse::{EMPTY_HEADER, Request};
+use thiserror::Error;
+
+const MAX_HEADERS: usize = 100;
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+const MAX_BODY_BYTES: usize = 1_048_576;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Limits {
+    pub max_header_bytes: usize,
+    pub max_headers: usize,
+    pub max_body_bytes: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_header_bytes: MAX_HEADER_BYTES,
+            max_headers: MAX_HEADERS,
+            max_body_bytes: MAX_BODY_BYTES,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestHead {
+    pub method: String,
+    pub target: String,
+    pub http_10: bool,
+    /// Names are lowercased; values keep their bytes (HTTP allows obs-text).
+    pub headers: Vec<(String, Vec<u8>)>,
+    pub keep_alive: bool,
+    pub content_length: usize,
+}
+
+impl RequestHead {
+    pub fn header(&self, name: &str) -> Option<&[u8]> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_slice())
+    }
+
+    pub fn expects_continue(&self) -> bool {
+        self.header("expect")
+            .is_some_and(|value| value.eq_ignore_ascii_case(b"100-continue"))
+    }
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum ParseError {
+    #[error("invalid request: {0}")]
+    Invalid(&'static str),
+    #[error("the request head exceeds {0} bytes")]
+    HeaderTooLarge(usize),
+    #[error("the request has more than {0} headers")]
+    TooManyHeaders(usize),
+    #[error("the request body exceeds {0} bytes")]
+    BodyTooLarge(usize),
+    #[error("chunked bodies are not supported yet")]
+    ChunkedBody,
+}
+
+/// Parses one request head. `Ok(None)` means the buffer does not hold a full head yet.
+///
+/// The returned offset is where the body starts.
+pub fn parse_head(
+    buffer: &[u8],
+    limits: &Limits,
+) -> Result<Option<(RequestHead, usize)>, ParseError> {
+    let mut headers = vec![EMPTY_HEADER; limits.max_headers];
+    let mut request = Request::new(&mut headers);
+
+    let status = match request.parse(buffer) {
+        Ok(status) => status,
+        Err(httparse::Error::TooManyHeaders) => {
+            return Err(ParseError::TooManyHeaders(limits.max_headers));
+        }
+        Err(error) => return Err(invalid(error)),
+    };
+
+    let consumed = match status {
+        httparse::Status::Complete(consumed) => consumed,
+        httparse::Status::Partial => {
+            if buffer.len() >= limits.max_header_bytes {
+                return Err(ParseError::HeaderTooLarge(limits.max_header_bytes));
+            }
+
+            return Ok(None);
+        }
+    };
+
+    let method = request
+        .method
+        .ok_or(ParseError::Invalid("missing method"))?;
+    let target = request
+        .path
+        .ok_or(ParseError::Invalid("missing request target"))?;
+    let version = request
+        .version
+        .ok_or(ParseError::Invalid("missing HTTP version"))?;
+
+    let mut parsed = Vec::with_capacity(request.headers.len());
+    for header in request.headers {
+        parsed.push((header.name.to_ascii_lowercase(), header.value.to_vec()));
+    }
+
+    let head = RequestHead {
+        method: method.to_string(),
+        target: target.to_string(),
+        http_10: version == 0,
+        keep_alive: keep_alive(version == 0, &parsed),
+        content_length: body_length(&parsed, limits)?,
+        headers: parsed,
+    };
+
+    if !head.http_10 && head.header("host").is_none() {
+        return Err(ParseError::Invalid("HTTP/1.1 requires a Host header"));
+    }
+
+    Ok(Some((head, consumed)))
+}
+
+fn invalid(error: httparse::Error) -> ParseError {
+    match error {
+        httparse::Error::Version => ParseError::Invalid("unsupported HTTP version"),
+        httparse::Error::Token => ParseError::Invalid("invalid token"),
+        httparse::Error::NewLine => ParseError::Invalid("invalid line ending"),
+        httparse::Error::Status => ParseError::Invalid("invalid status"),
+        httparse::Error::HeaderName => ParseError::Invalid("invalid header name"),
+        httparse::Error::HeaderValue => ParseError::Invalid("invalid header value"),
+        httparse::Error::TooManyHeaders => ParseError::TooManyHeaders(MAX_HEADERS),
+    }
+}
+
+fn keep_alive(http_10: bool, headers: &[(String, Vec<u8>)]) -> bool {
+    let mut keep_alive = !http_10;
+    for (name, value) in headers {
+        if name != "connection" {
+            continue;
+        }
+        for token in value.split(|byte| *byte == b',') {
+            let token = token.trim_ascii();
+            if token.eq_ignore_ascii_case(b"close") {
+                keep_alive = false;
+            } else if token.eq_ignore_ascii_case(b"keep-alive") {
+                keep_alive = true;
+            }
+        }
+    }
+
+    keep_alive
+}
+
+fn body_length(headers: &[(String, Vec<u8>)], limits: &Limits) -> Result<usize, ParseError> {
+    let mut declared: Option<usize> = None;
+    for (name, value) in headers {
+        match name.as_str() {
+            "content-length" => {
+                let text = std::str::from_utf8(value)
+                    .map_err(|_| ParseError::Invalid("invalid Content-Length"))?;
+                let length: usize = text
+                    .trim()
+                    .parse()
+                    .map_err(|_| ParseError::Invalid("invalid Content-Length"))?;
+                if declared.is_some_and(|previous| previous != length) {
+                    return Err(ParseError::Invalid("conflicting Content-Length headers"));
+                }
+                declared = Some(length);
+            }
+            "transfer-encoding"
+                if value
+                    .split(|byte| *byte == b',')
+                    .any(|token| token.trim_ascii().eq_ignore_ascii_case(b"chunked")) =>
+            {
+                if declared.is_some() {
+                    return Err(ParseError::Invalid(
+                        "Content-Length and Transfer-Encoding together",
+                    ));
+                }
+
+                return Err(ParseError::ChunkedBody);
+            }
+            _ => {}
+        }
+    }
+
+    let length = declared.unwrap_or(0);
+    if length > limits.max_body_bytes {
+        return Err(ParseError::BodyTooLarge(limits.max_body_bytes));
+    }
+
+    Ok(length)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(raw: &str) -> Result<Option<(RequestHead, usize)>, ParseError> {
+        parse_head(raw.as_bytes(), &Limits::default())
+    }
+
+    fn head(raw: &str) -> RequestHead {
+        parse(raw).expect("valid head").expect("complete head").0
+    }
+
+    #[test]
+    fn parses_a_get_with_its_target_and_headers() {
+        let head = head(
+            "GET /users?q=ada HTTP/1.1\r\nHost: example.test\r\nAccept: application/json\r\n\r\n",
+        );
+
+        assert_eq!("GET", head.method);
+        assert_eq!("/users?q=ada", head.target);
+        assert!(!head.http_10);
+        assert_eq!(Some(b"example.test".as_slice()), head.header("host"));
+        assert_eq!(Some(b"application/json".as_slice()), head.header("accept"));
+        assert_eq!(0, head.content_length);
+        assert!(head.keep_alive);
+    }
+
+    #[test]
+    fn lowercases_header_names_and_keeps_obs_text_bytes() {
+        let parsed = parse_head(
+            b"GET / HTTP/1.1\r\nHost: x\r\nX-Odd: caf\xC3\xA9\r\n\r\n",
+            &Limits::default(),
+        )
+        .expect("valid head")
+        .expect("complete head")
+        .0;
+
+        assert_eq!(Some("café".as_bytes()), parsed.header("x-odd"));
+    }
+
+    #[test]
+    fn returns_none_until_the_head_is_complete() {
+        assert_eq!(Ok(None), parse("GET / HTTP/1.1\r\nHost: x\r\n"));
+        assert!(
+            parse("GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+                .expect("head")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn reports_the_body_offset() {
+        let raw = "POST /a HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nbody";
+        let (head, offset) = parse(raw).expect("head").expect("complete");
+
+        assert_eq!(4, head.content_length);
+        assert_eq!(raw.len() - 4, offset);
+    }
+
+    #[test]
+    fn http_10_closes_unless_keep_alive_is_asked() {
+        assert!(!head("GET / HTTP/1.0\r\n\r\n").keep_alive);
+        assert!(head("GET / HTTP/1.0\r\nConnection: keep-alive\r\n\r\n").keep_alive);
+        assert!(!head("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").keep_alive);
+    }
+
+    #[test]
+    fn http_11_requires_host() {
+        assert_eq!(
+            Err(ParseError::Invalid("HTTP/1.1 requires a Host header")),
+            parse("GET / HTTP/1.1\r\n\r\n").map(|value| value.map(|(head, _)| head))
+        );
+        assert!(parse("GET / HTTP/1.0\r\n\r\n").is_ok());
+    }
+
+    #[test]
+    fn accepts_repeated_identical_content_length() {
+        let head =
+            head("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nContent-Length: 3\r\n\r\nabc");
+
+        assert_eq!(3, head.content_length);
+    }
+
+    #[test]
+    fn rejects_conflicting_content_length() {
+        assert_eq!(
+            Err(ParseError::Invalid("conflicting Content-Length headers")),
+            parse("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\n"),
+        );
+    }
+
+    #[test]
+    fn rejects_chunked_and_smuggled_framing() {
+        assert_eq!(
+            Err(ParseError::ChunkedBody),
+            parse("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"),
+        );
+        assert_eq!(
+            Err(ParseError::Invalid(
+                "Content-Length and Transfer-Encoding together"
+            )),
+            parse(
+                "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n"
+            ),
+        );
+    }
+
+    #[test]
+    fn enforces_the_declared_limits() {
+        let limits = Limits {
+            max_body_bytes: 2,
+            ..Limits::default()
+        };
+        assert_eq!(
+            Err(ParseError::BodyTooLarge(2)),
+            parse_head(
+                b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\n",
+                &limits
+            ),
+        );
+
+        let small = Limits {
+            max_header_bytes: 16,
+            ..Limits::default()
+        };
+        assert_eq!(
+            Err(ParseError::HeaderTooLarge(16)),
+            parse_head(b"GET / HTTP/1.1\r\nHost: example.test\r\n", &small),
+        );
+
+        let few = Limits {
+            max_headers: 1,
+            ..Limits::default()
+        };
+        assert_eq!(
+            Err(ParseError::TooManyHeaders(1)),
+            parse_head(b"GET / HTTP/1.1\r\nHost: x\r\nAccept: json\r\n\r\n", &few),
+        );
+    }
+
+    #[test]
+    fn rejects_a_bad_request_line() {
+        assert!(matches!(parse("NOPE\r\n\r\n"), Err(ParseError::Invalid(_))));
+        assert!(matches!(
+            parse("GET / HTTP/9.9\r\n\r\n"),
+            Err(ParseError::Invalid(_))
+        ));
+    }
+
+    #[test]
+    fn detects_expect_continue() {
+        let parsed =
+            head("POST / HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 1\r\n\r\n");
+
+        assert!(parsed.expects_continue());
+        assert!(!head("GET / HTTP/1.1\r\nHost: x\r\n\r\n").expects_continue());
+    }
+}
