@@ -78,35 +78,63 @@ final class Router
         }
 
         $segments = $path === '/' ? [] : explode('/', substr($path, 1));
+        $count = count($segments);
+        $index = 0;
         $raw = [];
-        foreach ($segments as $segment) {
-            if ($segment === '') {
+        // a static segment is tried first but may dead-end; remember the param branch to retry it
+        $alternatives = [];
+
+        while (true) {
+            if ($index === $count && isset($node[self::ROUTE_KEY])) {
+                $match = $this->bindParams((int) $node[self::ROUTE_KEY], $raw);
+                if ($match !== null) {
+                    return $match;
+                }
+            }
+
+            if ($index < $count) {
+                $segment = $segments[$index];
+                // NUL never appears in a real URL; internal tree keys are NUL-prefixed
+                if ($segment !== '' && !str_contains($segment, "\0")) {
+                    $static = $node[$segment] ?? null;
+                    $param = $node[self::PARAM_KEY] ?? null;
+                    if (is_array($static)) {
+                        if (is_array($param)) {
+                            $alternatives[] = [$param, $index + 1, array_merge($raw, [$segment])];
+                        }
+                        $node = $static;
+                        $index++;
+                        continue;
+                    }
+                    if (is_array($param)) {
+                        $node = $param;
+                        $raw[] = $segment;
+                        $index++;
+                        continue;
+                    }
+                }
+            }
+
+            if ($alternatives === []) {
                 return null;
             }
-            if ($segment !== self::PARAM_KEY && isset($node[$segment]) && is_array($node[$segment])) {
-                $node = $node[$segment];
-                continue;
-            }
-            if (isset($node[self::PARAM_KEY]) && is_array($node[self::PARAM_KEY])) {
-                $node = $node[self::PARAM_KEY];
-                $raw[] = $segment;
-                continue;
-            }
-
-            return null;
+            [$node, $index, $raw] = array_pop($alternatives);
         }
+    }
 
-        if (!isset($node[self::ROUTE_KEY])) {
-            return null;
-        }
-
-        $routeId = (int) $node[self::ROUTE_KEY];
+    /**
+     * @param list<string> $raw
+     * @return array{route: int, params: array<string, string|null>}|null
+     */
+    private function bindParams(int $routeId, array $raw): ?array
+    {
         $specs = $this->routes[$routeId]['params'] ?? [];
         $params = [];
         $index = 0;
+        $captured = count($raw);
 
         foreach ($specs as $name => $spec) {
-            if ($index < count($raw)) {
+            if ($index < $captured) {
                 $value = $raw[$index];
                 if (!$this->matchesType($value, $spec)) {
                     return null;
@@ -117,14 +145,14 @@ final class Router
             }
 
             if (($spec['optional'] ?? false) === true) {
-                $params[$name] = $spec['hasDefault'] ?? false ? ($spec['default'] ?? null) : null;
+                $params[$name] = ($spec['hasDefault'] ?? false) ? ($spec['default'] ?? null) : null;
                 continue;
             }
 
             return null;
         }
 
-        if ($index !== count($raw)) {
+        if ($index !== $captured) {
             return null;
         }
 

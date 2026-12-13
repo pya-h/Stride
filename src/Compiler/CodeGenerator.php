@@ -12,7 +12,6 @@ final class CodeGenerator
     /** Internal tree keys never collide with a URL segment. */
     private const PARAM_KEY = "\0@";
     private const ROUTE_KEY = "\0route";
-    private const DEFAULTS_KEY = "\0defaults";
 
     /** @var array<string, string> */
     private array $serviceProperties = [];
@@ -605,11 +604,9 @@ final class CodeGenerator
             $lines[] = '    }';
         } else {
             if ($property->type === 'int') {
-                if ($property->hasDefault || true) {
-                    $lines[] = '    if ($coerce && is_string(' . $var . ') && preg_match(\'/^-?\\d+$/\', ' . $var . ') === 1) {';
-                    $lines[] = '        ' . $var . ' = (int) ' . $var . ';';
-                    $lines[] = '    }';
-                }
+                $lines[] = '    if ($coerce && is_string(' . $var . ') && preg_match(\'/^-?\\d+$/\', ' . $var . ') === 1) {';
+                $lines[] = '        ' . $var . ' = (int) ' . $var . ';';
+                $lines[] = '    }';
             } elseif ($property->type === 'float') {
                 $lines[] = '    if ($coerce && is_string(' . $var . ') && is_numeric(' . $var . ')) {';
                 $lines[] = '        ' . $var . ' = (float) ' . $var . ';';
@@ -697,7 +694,6 @@ final class CodeGenerator
                     $paramIndex++;
                     if ($param !== null && $param->optional && $index === $count - 1) {
                         $node[self::ROUTE_KEY] = $route->id;
-                        $node[self::DEFAULTS_KEY] = $this->defaults($route);
                     }
                     if (!isset($node[self::PARAM_KEY])) {
                         $node[self::PARAM_KEY] = [];
@@ -723,19 +719,6 @@ final class CodeGenerator
         }
 
         return $tree;
-    }
-
-    /** @return array<string, mixed> */
-    private function defaults(RouteDefinition $route): array
-    {
-        $defaults = [];
-        foreach ($route->params as $param) {
-            if ($param->optional) {
-                $defaults[$param->name] = $param->hasDefault ? $param->default : null;
-            }
-        }
-
-        return $defaults;
     }
 
     /** @return array<int, array<string, mixed>> */

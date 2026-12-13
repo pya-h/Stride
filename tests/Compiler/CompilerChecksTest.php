@@ -446,3 +446,40 @@ test('a static route declared after its dynamic sibling is not a conflict', func
     assertSame(200, $client->get('/users/me')->status);
     assertSame(['ok' => true], json_decode($client->get('/users/me')->body, true));
 });
+
+test('#[Throws] suggestions flag unmapped thrown exceptions', function (): void {
+    $result = compileFixture('throw-suggestion', [
+        'app/AppModule.php' => moduleSource('controllers: [C::class]'),
+        'app/C.php' => controllerSource('/', "#[Get('')]\n    public function index(): array\n    {\n        throw new \\RuntimeException('boom');\n    }"),
+    ]);
+
+    assertDiagnostic($result, 'unmapped exception thrown: RuntimeException');
+    assertDiagnostic($result, 'add #[Throws(RuntimeException::class, status)]');
+});
+
+test('#[Throws] suggestions skip mapped and framework exceptions', function (): void {
+    $result = compileFixture('throw-mapped', [
+        'app/AppModule.php' => moduleSource('controllers: [C::class]'),
+        'app/Boom.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class Boom extends \\RuntimeException {}\n",
+        'app/C.php' => controllerSource('/', "#[Get('one')]\n    #[Throws(Boom::class, 409)]\n    public function one(): array\n    {\n        throw new Boom('boom');\n    }\n\n    #[Get('two')]\n    public function two(): array\n    {\n        throw new HttpException(400, 'bad');\n    }"),
+    ]);
+
+    assertNoDiagnostics($result);
+});
+
+test('matching falls back from a static dead end to a param sibling', function (): void {
+    [$root, $result] = buildProject('router-fallback', [
+        'app/AppModule.php' => moduleSource('controllers: [C::class]'),
+        'app/C.php' => controllerSource('/', "#[Get('/users/me/profile')]\n    public function meProfile(): array\n    {\n        return ['route' => 'me-profile'];\n    }\n\n    #[Get('/users/{id}/posts')]\n    public function posts(string \$id): array\n    {\n        return ['route' => 'posts', 'id' => \$id];\n    }\n\n    #[Get('/a/static/{x:int}')]\n    public function typed(int \$x): array\n    {\n        return ['route' => 'typed', 'x' => \$x];\n    }\n\n    #[Get('/a/{y}/z')]\n    public function loose(string \$y): array\n    {\n        return ['route' => 'loose', 'y' => \$y];\n    }"),
+    ]);
+
+    assertNoDiagnostics($result);
+    $client = new TestClient(Application::create($result->graph->appModule, root: $root));
+
+    assertSame(['route' => 'me-profile'], json_decode($client->get('/users/me/profile')->body, true));
+    assertSame(['route' => 'posts', 'id' => 'me'], json_decode($client->get('/users/me/posts')->body, true));
+    assertSame(['route' => 'posts', 'id' => '42'], json_decode($client->get('/users/42/posts')->body, true));
+    assertSame(['route' => 'typed', 'x' => 9], json_decode($client->get('/a/static/9')->body, true));
+    assertSame(['route' => 'loose', 'y' => 'static'], json_decode($client->get('/a/static/z')->body, true));
+    assertSame(404, $client->get('/users/me/nope')->status);
+});

@@ -897,7 +897,7 @@ private const ROUTE_TREE = [
 ];
 ```
 
-Internal keys are NUL-prefixed (`"\0route"`, `"\0@", "\0defaults"`), so a URL segment can
+Internal keys are NUL-prefixed (`"\0route"`, `"\0@"`), so a URL segment can
 never collide with router metadata. Parameter names, types and defaults live in the route
 table, not in the tree.
 

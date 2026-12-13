@@ -550,6 +550,7 @@ final class Compiler
                     );
                 }
                 $this->checkThrowOrdering($route, $method);
+                $this->suggestThrows($route, $method);
 
                 $cache = $this->attribute($method, Cache::class);
                 if ($cache instanceof Cache) {
@@ -695,6 +696,57 @@ final class Compiler
                     );
                 }
             }
+        }
+    }
+
+    private function suggestThrows(RouteDefinition $route, ReflectionMethod $method): void
+    {
+        $file = $method->getFileName();
+        $start = $method->getStartLine();
+        $end = $method->getEndLine();
+        if ($file === false || $start === false || $end === false) {
+            return;
+        }
+        $source = @file_get_contents($file);
+        if ($source === false) {
+            return;
+        }
+
+        $mapped = ['HttpException' => true, 'ValidationException' => true];
+        foreach ($route->throws as $mapping) {
+            $mapped[TypeName::short($mapping->exception)] = true;
+        }
+
+        $tokens = array_values(array_filter(
+            token_get_all($source),
+            static fn (array|string $token): bool => !is_array($token) || !in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true),
+        ));
+
+        $count = count($tokens);
+        $suggested = [];
+        for ($index = 0; $index < $count; $index++) {
+            $token = $tokens[$index];
+            if (!is_array($token) || $token[0] !== T_THROW || $token[2] < $start || $token[2] > $end) {
+                continue;
+            }
+            if (($tokens[$index + 1][0] ?? null) !== T_NEW) {
+                continue;
+            }
+            $name = $tokens[$index + 2] ?? null;
+            if (!is_array($name) || !in_array($name[0], [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)) {
+                continue;
+            }
+            $short = TypeName::short(ltrim($name[1], '\\'));
+            if (isset($mapped[$short]) || isset($suggested[$short])) {
+                continue;
+            }
+            $suggested[$short] = true;
+            $this->diagnostics->warning(
+                'unmapped exception thrown: ' . $short,
+                $file,
+                $token[2],
+                'add #[Throws(' . $short . '::class, status)] to map it',
+            );
         }
     }
 
