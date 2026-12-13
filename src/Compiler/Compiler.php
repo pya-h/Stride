@@ -65,6 +65,9 @@ final class Compiler
     /** @var array<string, string> route name => file:line */
     private array $routeNames = [];
 
+    /** @var array<string, list<array{line: int, class: string}>> */
+    private array $thrownExceptions = [];
+
     /** @var array<string, RouteDefinition> method + shape => route */
     private array $routeShapes = [];
 
@@ -78,6 +81,7 @@ final class Compiler
     {
         $this->diagnostics = new Diagnostics();
         $this->graph = new Graph();
+        $this->thrownExceptions = [];
         $this->graph->root = rtrim($this->root, '/');
         $this->graph->config = $this->config;
         $this->graph->appNamespace = (string) ($this->config['namespace'] ?? 'App\\');
@@ -707,26 +711,56 @@ final class Compiler
         if ($file === false || $start === false || $end === false) {
             return;
         }
-        $source = @file_get_contents($file);
-        if ($source === false) {
-            return;
-        }
 
         $mapped = ['HttpException' => true, 'ValidationException' => true];
         foreach ($route->throws as $mapping) {
             $mapped[TypeName::short($mapping->exception)] = true;
         }
 
-        $tokens = array_values(array_filter(
-            token_get_all($source),
-            static fn (array|string $token): bool => !is_array($token) || !in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true),
-        ));
-
-        $count = count($tokens);
         $suggested = [];
+        foreach ($this->thrownInFile($file) as $thrown) {
+            if ($thrown['line'] < $start || $thrown['line'] > $end) {
+                continue;
+            }
+            $short = $thrown['class'];
+            if (isset($mapped[$short]) || isset($suggested[$short])) {
+                continue;
+            }
+            $suggested[$short] = true;
+            $this->diagnostics->warning(
+                'unmapped exception thrown: ' . $short,
+                $file,
+                $thrown['line'],
+                'add #[Throws(' . $short . '::class, status)] to map it',
+            );
+        }
+    }
+
+    /** @return list<array{line: int, class: string}> */
+    private function thrownInFile(string $file): array
+    {
+        if (isset($this->thrownExceptions[$file])) {
+            return $this->thrownExceptions[$file];
+        }
+
+        $source = @file_get_contents($file);
+        if ($source === false) {
+            return $this->thrownExceptions[$file] = [];
+        }
+
+        $tokens = [];
+        foreach (token_get_all($source) as $token) {
+            if (is_array($token) && in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+                continue;
+            }
+            $tokens[] = $token;
+        }
+
+        $thrown = [];
+        $count = count($tokens);
         for ($index = 0; $index < $count; $index++) {
             $token = $tokens[$index];
-            if (!is_array($token) || $token[0] !== T_THROW || $token[2] < $start || $token[2] > $end) {
+            if (!is_array($token) || $token[0] !== T_THROW) {
                 continue;
             }
             if (($tokens[$index + 1][0] ?? null) !== T_NEW) {
@@ -736,18 +770,10 @@ final class Compiler
             if (!is_array($name) || !in_array($name[0], [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)) {
                 continue;
             }
-            $short = TypeName::short(ltrim($name[1], '\\'));
-            if (isset($mapped[$short]) || isset($suggested[$short])) {
-                continue;
-            }
-            $suggested[$short] = true;
-            $this->diagnostics->warning(
-                'unmapped exception thrown: ' . $short,
-                $file,
-                $token[2],
-                'add #[Throws(' . $short . '::class, status)] to map it',
-            );
+            $thrown[] = ['line' => $token[2], 'class' => TypeName::short(ltrim($name[1], '\\'))];
         }
+
+        return $this->thrownExceptions[$file] = $thrown;
     }
 
     private function checkResponseContract(RouteDefinition $route, ReflectionMethod $method): void
