@@ -26,6 +26,7 @@ jobs:
         run: |
           composer validate --strict
           composer validate --strict skeleton/composer.json
+          for example in examples/*/composer.json; do composer validate --strict "$example"; done
       - name: Install dependencies
         run: composer install --no-interaction --prefer-dist
       - name: Lint PHP sources
