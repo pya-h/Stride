@@ -18,6 +18,7 @@ use Stride\Attributes\Header;
 use Stride\Attributes\Middleware;
 use Stride\Attributes\Module;
 use Stride\Attributes\Name;
+use Stride\Attributes\Optional;
 use Stride\Attributes\Patch;
 use Stride\Attributes\Post;
 use Stride\Attributes\Provider;
@@ -82,6 +83,13 @@ final class Compiler
     {
         $this->diagnostics = new Diagnostics();
         $this->graph = new Graph();
+        $this->providerOwners = [];
+        $this->loadingModules = [];
+        $this->loadingServices = [];
+        $this->servicePath = [];
+        $this->resolvedServices = [];
+        $this->routeNames = [];
+        $this->routeShapes = [];
         $this->thrownExceptions = [];
         $this->graph->root = rtrim($this->root, '/');
         $this->graph->config = $this->config;
@@ -559,6 +567,9 @@ final class Compiler
 
                 $cache = $this->attribute($method, Cache::class);
                 if ($cache instanceof Cache) {
+                    if ($cache->maxAge < 0) {
+                        $this->diagnostics->error('#[Cache] maxAge must not be negative', $method->getFileName() ?: null, $method->getStartLine() ?: null);
+                    }
                     $route->cache = new CacheMetadata($cache->maxAge, $cache->public, $cache->etag);
                 }
                 $deprecated = $this->attribute($method, Deprecated::class);
@@ -805,7 +816,7 @@ final class Compiler
                     'a bodyless response has no JSON contract',
                 );
             }
-            if ($declared !== null && !in_array($declared, ['null', 'void', 'never'], true)) {
+            if ($declared !== null && !in_array($declared, ['null', 'void', 'never'], true) && !is_a($declared, \Stride\Http\Response::class, true)) {
                 $this->diagnostics->error(
                     'response status ' . $contract->status . ' has no body but the handler declares ' . $route->returnType,
                     $file,
@@ -1171,23 +1182,50 @@ final class Compiler
 
     private function resolveDependency(ServiceDefinition $service, ReflectionParameter $parameter): void
     {
+        $optional = $this->attribute($parameter, Optional::class) !== null;
         $type = $parameter->getType();
         if ($type === null) {
             if (!$parameter->isDefaultValueAvailable()) {
-                $this->diagnostics->error('constructor parameter $' . $parameter->getName() . ' has no type and no default in ' . $service->class, $service->file, $service->line);
+                if ($optional) {
+                    $this->addNullDependency($service, $parameter, 'mixed');
+                } else {
+                    $this->diagnostics->error('constructor parameter $' . $parameter->getName() . ' has no type and no default in ' . $service->class, $service->file, $service->line);
+                }
             }
 
             return;
         }
         if (!$type instanceof ReflectionNamedType) {
-            $this->diagnostics->error('union and intersection constructor dependencies are not supported: $' . $parameter->getName() . ' in ' . $service->class, $service->file, $service->line);
+            if ($optional && $parameter->isDefaultValueAvailable()) {
+                return;
+            }
+            if ($optional && $type->allowsNull()) {
+                $this->addNullDependency($service, $parameter, 'mixed');
+
+                return;
+            }
+            if ($optional) {
+                $this->diagnostics->error('#[Optional] $' . $parameter->getName() . ' in ' . $service->class . ' must be nullable or have a default', $service->file, $service->line);
+            } else {
+                $this->diagnostics->error('union and intersection constructor dependencies are not supported: $' . $parameter->getName() . ' in ' . $service->class, $service->file, $service->line);
+            }
 
             return;
         }
 
         $name = $type->getName();
         if ($type->isBuiltin()) {
-            if (!$parameter->isDefaultValueAvailable() && !$type->allowsNull()) {
+            if ($parameter->isDefaultValueAvailable()) {
+                return;
+            }
+            if ($type->allowsNull()) {
+                $this->addNullDependency($service, $parameter, $name);
+
+                return;
+            }
+            if ($optional) {
+                $this->diagnostics->error('#[Optional] $' . $parameter->getName() . ' in ' . $service->class . ' must be nullable or have a default', $service->file, $service->line);
+            } else {
                 $this->diagnostics->error('scalar dependency $' . $parameter->getName() . ' needs a default in ' . $service->class, $service->file, $service->line);
             }
 
@@ -1215,9 +1253,15 @@ final class Compiler
                 $target = $this->graph->bindings[$class];
             } elseif (interface_exists($class) || (class_exists($class) && (new ReflectionClass($class))->isAbstract())) {
                 if (!($this->config['inference']['bindings'] ?? true)) {
-                    if (!$parameter->isDefaultValueAvailable() && !$type->allowsNull()) {
-                        $this->diagnostics->error('cannot resolve ' . $class . ' for ' . $service->class, $service->file, $service->line);
+                    if ($parameter->isDefaultValueAvailable()) {
+                        return;
                     }
+                    if ($type->allowsNull()) {
+                        $this->addNullDependency($service, $parameter, $class);
+
+                        return;
+                    }
+                    $this->diagnostics->error('cannot resolve ' . $class . ' for ' . $service->class, $service->file, $service->line);
 
                     return;
                 }
@@ -1230,7 +1274,17 @@ final class Compiler
             }
 
             if (!isset($this->graph->services[$target])) {
-                if ($parameter->isDefaultValueAvailable() || $type->allowsNull()) {
+                if ($parameter->isDefaultValueAvailable()) {
+                    return;
+                }
+                if ($type->allowsNull()) {
+                    $this->addNullDependency($service, $parameter, $class);
+
+                    return;
+                }
+                if ($optional) {
+                    $this->diagnostics->error('#[Optional] $' . $parameter->getName() . ' in ' . $service->class . ' must be nullable or have a default', $service->file, $service->line);
+
                     return;
                 }
                 $this->diagnostics->error(
@@ -1283,6 +1337,18 @@ final class Compiler
         );
     }
 
+    private function addNullDependency(ServiceDefinition $service, ReflectionParameter $parameter, string $type): void
+    {
+        $service->dependencies[] = new Dependency(
+            parameter: $parameter->getName(),
+            type: $type,
+            target: '',
+            kind: 'null',
+            file: $service->file,
+            line: $service->line,
+        );
+    }
+
     private function canSee(string $consumerModule, string $target): bool
     {
         $targetService = $this->graph->services[$target] ?? null;
@@ -1330,6 +1396,11 @@ final class Compiler
                 $query = $this->attribute($parameter, Query::class);
                 $header = $this->attribute($parameter, Header::class);
 
+                if ((($body !== null) + ($query !== null) + ($header !== null)) > 1) {
+                    $this->diagnostics->error('route handler parameter $' . $parameter->getName() . ' cannot combine #[Body], #[Query] and #[Header]', $route->file, $route->line);
+                    continue;
+                }
+
                 if ($body instanceof Body) {
                     $bodyCount++;
                     if (!$this->isDtoClass($typeName)) {
@@ -1337,7 +1408,7 @@ final class Compiler
                         continue;
                     }
                     $this->registerDto($typeName, $route->file, $route->line);
-                    $bindings[] = new HandlerBinding('body', $parameter->getName(), $typeName, nullable: false, hasDefault: false, dto: TypeName::stripNullable($typeName));
+                    $bindings[] = new HandlerBinding('body', $parameter->getName(), $typeName, nullable: $nullable, hasDefault: $hasDefault, default: $default, name: $body->name, dto: TypeName::stripNullable($typeName));
                     continue;
                 }
 
@@ -1390,7 +1461,12 @@ final class Compiler
                         $this->diagnostics->error('route parameter {' . $routeParam->name . ':' . $routeParam->type . '} is incompatible with $' . $parameter->getName() . ':' . $typeName, $route->file, $route->line);
                         continue;
                     }
-                    $routeDefault = $routeParam->hasDefault ? $routeParam->default : ($hasDefault ? $default : ($nullable ? null : null));
+                    if ($routeParam->optional && !$routeParam->hasDefault && !$hasDefault && !$nullable) {
+                        $boundRouteParams[$parameter->getName()] = true;
+                        $this->diagnostics->error('optional route parameter {' . $routeParam->name . '} needs a nullable or defaulted handler parameter $' . $parameter->getName(), $route->file, $route->line);
+                        continue;
+                    }
+                    $routeDefault = $routeParam->hasDefault ? $routeParam->default : ($hasDefault ? $default : null);
                     $bindings[] = new HandlerBinding('route', $parameter->getName(), TypeName::stripNullable($typeName), $nullable, $routeParam->hasDefault || $hasDefault || $nullable, $routeDefault, $routeParam->name, enum: $this->isBackedEnum($typeName) ? $typeName : null);
                     $boundRouteParams[$parameter->getName()] = true;
                     continue;
@@ -1423,7 +1499,7 @@ final class Compiler
                     $isBody = in_array($route->method, ['POST', 'PUT', 'PATCH'], true);
                     if ($isBody) {
                         $bodyCount++;
-                        $bindings[] = new HandlerBinding('body', $parameter->getName(), $typeName, dto: $typeName);
+                        $bindings[] = new HandlerBinding('body', $parameter->getName(), $typeName, nullable: $nullable, hasDefault: $hasDefault, default: $default, dto: $typeName);
                     } else {
                         $bindings[] = new HandlerBinding('query_dto', $parameter->getName(), $typeName, dto: $typeName);
                     }
@@ -1453,11 +1529,11 @@ final class Compiler
 
     private function routeParameterMatches(RouteParam $routeParam, string $typeName, ReflectionNamedType $type): bool
     {
-        if ($routeParam->type === 'int') {
-            return $typeName === 'int';
-        }
         if ($this->isBackedEnum($typeName)) {
             return true;
+        }
+        if ($routeParam->type === 'int') {
+            return $typeName === 'int';
         }
 
         return $typeName === 'string' || $typeName === 'mixed';
@@ -1710,7 +1786,11 @@ final class Compiler
     /** @phpstan-assert-if-true class-string $class */
     private function classExists(string $class): bool
     {
-        return class_exists($class) || interface_exists($class) || enum_exists($class);
+        try {
+            return class_exists($class) || interface_exists($class) || enum_exists($class);
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**

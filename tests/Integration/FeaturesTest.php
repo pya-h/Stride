@@ -388,3 +388,154 @@ test('a lazy provider is constructed once per worker and shared by request scope
     assertSame($first['builds'], $second['builds']);
     assertTrue($first['builds'] >= 1);
 });
+
+test('review regressions: bindings, named body, array query and response contracts', function (): void {
+    [$root, $result] = buildProject('review-bindings', [
+        'app/AppModule.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Attributes\Module;
+
+#[Module(controllers: [C::class])]
+final class AppModule
+{
+}
+PHP,
+        'app/C.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Attributes\Body;
+use Stride\Attributes\Controller;
+use Stride\Attributes\Get;
+use Stride\Attributes\Post;
+use Stride\Attributes\Response;
+
+#[Controller('')]
+final class C
+{
+    #[Get('/maybe')]
+    public function maybe(?string $q): array
+    {
+        return ['q' => $q];
+    }
+
+    #[Get('/enum-opt/{s?}')]
+    public function enumOpt(?Word $s = null): array
+    {
+        return ['s' => $s?->value];
+    }
+
+    #[Get('/collide/{params}/{other}')]
+    public function collide(string $params, string $other): array
+    {
+        return ['params' => $params, 'other' => $other];
+    }
+
+    #[Get('/array-query')]
+    public function arrayQuery(TagsDto $query): array
+    {
+        return ['tags' => $query->tags];
+    }
+
+    #[Post('/named-body')]
+    public function namedBody(#[Body(name: 'payload')] ThingDto $dto): array
+    {
+        return ['x' => $dto->x];
+    }
+
+    #[Get('/typed-response')]
+    #[Response(200, contentType: 'application/vnd.x+json')]
+    public function typedResponse(): array
+    {
+        return ['x' => 1];
+    }
+
+    #[Get('/response-instance')]
+    #[Response(200, ThingDto::class)]
+    public function responseInstance()
+    {
+        return \Stride\Http\Response::json(['x' => 9]);
+    }
+}
+PHP,
+        'app/Word.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nenum Word: string\n{\n    case Alpha = 'alpha';\n}\n",
+        'app/ThingDto.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal readonly class ThingDto\n{\n    public function __construct(public int \$x) {}\n}\n",
+        'app/TagsDto.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal readonly class TagsDto\n{\n    public function __construct(public array \$tags = []) {}\n}\n",
+    ]);
+
+    $client = new TestClient(Application::create($result->graph->appModule, root: $root));
+
+    assertSame(['q' => null], json_decode($client->get('/maybe')->body, true));
+    assertSame(['s' => null], json_decode($client->get('/enum-opt')->body, true));
+    assertSame(['s' => 'alpha'], json_decode($client->get('/enum-opt/alpha')->body, true));
+    assertSame(404, $client->get('/enum-opt/other')->status);
+    assertSame(['params' => 'hello', 'other' => 'world'], json_decode($client->get('/collide/hello/world')->body, true));
+    assertSame(['tags' => ['x', 'y']], json_decode($client->get('/array-query?tags[]=x&tags[]=y')->body, true));
+    assertSame(422, $client->get('/array-query?tags=x')->status);
+    assertSame(['x' => 3], json_decode($client->json('POST', '/named-body', ['payload' => ['x' => 3]])->body, true));
+
+    $typed = $client->get('/typed-response');
+    assertSame('application/vnd.x+json', $typed->headers['content-type']);
+    assertSame(['x' => 9], json_decode($client->get('/response-instance')->body, true));
+});
+
+test('review regressions: nullable and optional constructor dependencies bind null', function (): void {
+    [$root, $result] = buildProject('review-di-nulls', [
+        'app/AppModule.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Attributes\Module;
+
+#[Module(controllers: [C::class], providers: [NullableSvc::class, OptionalSvc::class])]
+final class AppModule
+{
+}
+PHP,
+        'app/NullableSvc.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class NullableSvc\n{\n    public function __construct(private readonly ?string \$token) {}\n\n    public function value(): ?string\n    {\n        return \$this->token;\n    }\n}\n",
+        'app/OptionalSvc.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Optional;\n\nfinal class OptionalSvc\n{\n    public function __construct(#[Optional] private readonly string|int|null \$token = null) {}\n\n    public function value(): string|int|null\n    {\n        return \$this->token;\n    }\n}\n",
+        'app/C.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Attributes\Controller;
+use Stride\Attributes\Get;
+
+#[Controller('')]
+final class C
+{
+    public function __construct(
+        private readonly NullableSvc $nullable,
+        private readonly OptionalSvc $optional,
+    ) {
+    }
+
+    #[Get('/a')]
+    public function a(): array
+    {
+        return ['nullable' => $this->nullable->value(), 'optional' => $this->optional->value()];
+    }
+}
+PHP,
+    ]);
+
+    $client = new TestClient(Application::create($result->graph->appModule, root: $root));
+    $response = $client->get('/a');
+
+    assertSame(200, $response->status);
+    assertSame(['nullable' => null, 'optional' => null], json_decode($response->body, true));
+});

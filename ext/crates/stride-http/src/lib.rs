@@ -42,7 +42,7 @@ impl RequestHead {
     pub fn header(&self, name: &str) -> Option<&[u8]> {
         self.headers
             .iter()
-            .find(|(key, _)| key == name)
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_slice())
     }
 
@@ -81,7 +81,7 @@ pub fn parse_head(
         Err(httparse::Error::TooManyHeaders) => {
             return Err(ParseError::TooManyHeaders(limits.max_headers));
         }
-        Err(error) => return Err(invalid(error)),
+        Err(error) => return Err(invalid(error, limits)),
     };
 
     let consumed = match status {
@@ -94,6 +94,10 @@ pub fn parse_head(
             return Ok(None);
         }
     };
+
+    if consumed > limits.max_header_bytes {
+        return Err(ParseError::HeaderTooLarge(limits.max_header_bytes));
+    }
 
     let method = request
         .method
@@ -119,14 +123,28 @@ pub fn parse_head(
         headers: parsed,
     };
 
-    if !head.http_10 && head.header("host").is_none() {
+    let hosts: Vec<&[u8]> = head
+        .headers
+        .iter()
+        .filter(|(name, _)| name == "host")
+        .map(|(_, value)| value.as_slice())
+        .collect();
+    if hosts.len() > 1 {
+        return Err(ParseError::Invalid("multiple Host headers"));
+    }
+    if !head.http_10 && hosts.is_empty() {
         return Err(ParseError::Invalid("HTTP/1.1 requires a Host header"));
+    }
+    if let Some(host) = hosts.first()
+        && host.trim_ascii().is_empty()
+    {
+        return Err(ParseError::Invalid("empty Host header"));
     }
 
     Ok(Some((head, consumed)))
 }
 
-fn invalid(error: httparse::Error) -> ParseError {
+fn invalid(error: httparse::Error, limits: &Limits) -> ParseError {
     match error {
         httparse::Error::Version => ParseError::Invalid("unsupported HTTP version"),
         httparse::Error::Token => ParseError::Invalid("invalid token"),
@@ -134,7 +152,7 @@ fn invalid(error: httparse::Error) -> ParseError {
         httparse::Error::Status => ParseError::Invalid("invalid status"),
         httparse::Error::HeaderName => ParseError::Invalid("invalid header name"),
         httparse::Error::HeaderValue => ParseError::Invalid("invalid header value"),
-        httparse::Error::TooManyHeaders => ParseError::TooManyHeaders(MAX_HEADERS),
+        httparse::Error::TooManyHeaders => ParseError::TooManyHeaders(limits.max_headers),
     }
 }
 
@@ -164,8 +182,11 @@ fn body_length(headers: &[(String, Vec<u8>)], limits: &Limits) -> Result<usize, 
             "content-length" => {
                 let text = std::str::from_utf8(value)
                     .map_err(|_| ParseError::Invalid("invalid Content-Length"))?;
+                let text = text.trim();
+                if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return Err(ParseError::Invalid("invalid Content-Length"));
+                }
                 let length: usize = text
-                    .trim()
                     .parse()
                     .map_err(|_| ParseError::Invalid("invalid Content-Length"))?;
                 if declared.is_some_and(|previous| previous != length) {
@@ -173,18 +194,22 @@ fn body_length(headers: &[(String, Vec<u8>)], limits: &Limits) -> Result<usize, 
                 }
                 declared = Some(length);
             }
-            "transfer-encoding"
-                if value
-                    .split(|byte| *byte == b',')
-                    .any(|token| token.trim_ascii().eq_ignore_ascii_case(b"chunked")) =>
-            {
+            "transfer-encoding" => {
                 if declared.is_some() {
                     return Err(ParseError::Invalid(
                         "Content-Length and Transfer-Encoding together",
                     ));
                 }
 
-                return Err(ParseError::ChunkedBody);
+                let chunked = value.split(|byte| *byte == b',').any(|token| {
+                    let token = token.split(|byte| *byte == b';').next().unwrap_or(token);
+                    token.trim_ascii().eq_ignore_ascii_case(b"chunked")
+                });
+                if chunked {
+                    return Err(ParseError::ChunkedBody);
+                }
+
+                return Err(ParseError::Invalid("unsupported Transfer-Encoding"));
             }
             _ => {}
         }
@@ -345,6 +370,63 @@ mod tests {
             parse("GET / HTTP/9.9\r\n\r\n"),
             Err(ParseError::Invalid(_))
         ));
+    }
+
+    #[test]
+    fn complete_heads_still_obey_the_header_limit() {
+        let limits = Limits {
+            max_header_bytes: 16,
+            ..Limits::default()
+        };
+
+        assert_eq!(
+            Err(ParseError::HeaderTooLarge(16)),
+            parse_head(b"GET / HTTP/1.1\r\nHost: example.test\r\n\r\n", &limits),
+        );
+    }
+
+    #[test]
+    fn rejects_any_transfer_encoding() {
+        assert_eq!(
+            Err(ParseError::Invalid("unsupported Transfer-Encoding")),
+            parse("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip\r\n\r\n"),
+        );
+        assert_eq!(
+            Err(ParseError::ChunkedBody),
+            parse("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked;foo=bar\r\n\r\n"),
+        );
+        assert_eq!(
+            Err(ParseError::Invalid(
+                "Content-Length and Transfer-Encoding together"
+            )),
+            parse(
+                "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nTransfer-Encoding: gzip\r\n\r\nabc"
+            ),
+        );
+    }
+
+    #[test]
+    fn rejects_non_digit_content_length_and_duplicate_host() {
+        assert_eq!(
+            Err(ParseError::Invalid("invalid Content-Length")),
+            parse("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +3\r\n\r\nabc"),
+        );
+        assert_eq!(
+            Err(ParseError::Invalid("multiple Host headers")),
+            parse("GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n"),
+        );
+        assert_eq!(
+            Err(ParseError::Invalid("empty Host header")),
+            parse("GET / HTTP/1.1\r\nHost:\r\n\r\n"),
+        );
+    }
+
+    #[test]
+    fn header_lookup_is_case_insensitive() {
+        let parsed = head("GET / HTTP/1.1\r\nHost: example.test\r\n\r\n");
+
+        assert_eq!(Some(b"example.test".as_slice()), parsed.header("HOST"));
+        assert_eq!(Some(b"example.test".as_slice()), parsed.header("Host"));
     }
 
     #[test]

@@ -9,8 +9,12 @@ use Throwable;
 
 final class Enums
 {
+    /** @var array<class-string, string|null> */
+    private static array $backingTypes = [];
+
     /**
-     * Accepts the enum case itself, its backing value, or a numeric string for int-backed enums.
+     * Accepts the enum case itself or its backing value in the backing type.
+     * Numeric strings are accepted only for int-backed enums, and only as plain integers.
      *
      * @template T of BackedEnum
      * @param class-string<T> $enum
@@ -21,24 +25,32 @@ final class Enums
         if ($value instanceof $enum) {
             return $value;
         }
-        if (!is_int($value) && !is_string($value)) {
+
+        $backing = self::$backingTypes[$enum] ??= self::backingType($enum);
+        $candidate = match ($backing) {
+            'int' => is_int($value) ? $value : (is_string($value) ? Ints::parse($value) : null),
+            'string' => is_string($value) ? $value : null,
+            default => null,
+        };
+        if ($candidate === null) {
             return null;
         }
 
         try {
-            $converted = $enum::tryFrom($value);
+            return $enum::tryFrom($candidate);
         } catch (Throwable) {
-            $converted = null;
+            return null;
         }
+    }
 
-        if ($converted === null && is_numeric((string) $value)) {
-            try {
-                $converted = $enum::tryFrom((int) $value);
-            } catch (Throwable) {
-                $converted = null;
-            }
+    /** @param class-string<BackedEnum> $enum */
+    private static function backingType(string $enum): ?string
+    {
+        if (!enum_exists($enum) || !is_subclass_of($enum, BackedEnum::class)) {
+            return null;
         }
+        $cases = $enum::cases();
 
-        return $converted;
+        return $cases === [] ? null : (is_int($cases[0]->value) ? 'int' : 'string');
     }
 }

@@ -20,6 +20,9 @@ use Throwable;
 
 final class Application
 {
+    /** @var array<string, bool> */
+    private static array $registeredAutoloaders = [];
+
     private Kernel $kernel;
 
     /** @var Closure(Request): Response */
@@ -154,6 +157,13 @@ final class Application
             $prefixes['App\\'] = $root . '/app';
         }
 
+        uksort($prefixes, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
+        $key = $root . '|' . serialize($prefixes);
+        if (isset(self::$registeredAutoloaders[$key])) {
+            return;
+        }
+        self::$registeredAutoloaders[$key] = true;
+
         spl_autoload_register(static function (string $class) use ($prefixes): void {
             foreach ($prefixes as $prefix => $directory) {
                 if (!str_starts_with($class, $prefix)) {
@@ -162,9 +172,9 @@ final class Application
                 $file = $directory . '/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
                 if (is_file($file)) {
                     require $file;
-                }
 
-                return;
+                    return;
+                }
             }
         });
     }

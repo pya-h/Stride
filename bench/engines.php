@@ -165,7 +165,6 @@ function measure(callable $operation, int $iterations): float
 }
 
 $native = extension_loaded('stride');
-$requestFactory = new ServerRequestFactory();
 $engines = $native ? ['php', 'native'] : ['php'];
 
 echo 'engines: ' . implode(', ', $engines) . ($slim ? ', slim 4' : '') . "\n\n";
@@ -194,6 +193,7 @@ foreach ($sizes as $routes) {
 
     if ($slim) {
         $app = slimApp($pairs);
+        $requestFactory = new ServerRequestFactory();
         $static = $requestFactory->createServerRequest('GET', '/s1');
         $dynamic = $requestFactory->createServerRequest('GET', '/p' . $pairs . '/9');
         $missing = $requestFactory->createServerRequest('GET', '/missing');

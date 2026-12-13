@@ -3,4 +3,5 @@
 /.env
 /.phpunit.cache/
 /.php-cs-fixer.cache
+/.phpactor.json
 /.stuff/

@@ -11,6 +11,7 @@ use Stride\Http\Request;
 use Stride\Http\Response;
 
 use function Stride\Tests\assertContains;
+use function Stride\Tests\assertCount;
 use function Stride\Tests\assertSame;
 use function Stride\Tests\assertThrows;
 use function Stride\Tests\test;
@@ -56,6 +57,26 @@ test('request json decodes once and rejects invalid json', function (): void {
     $error = assertThrows(HttpException::class, static fn (): mixed => $invalid->json());
     assertSame(400, $error->status);
     assertSame('invalid_json', $error->errorCode);
+});
+
+test('request constructor normalizes header names to lowercase', function (): void {
+    $request = new Request('GET', '/', [], ['X-Api-Key' => 'secret', 'Content-Type' => 'text/plain']);
+
+    assertSame('secret', $request->header('x-api-key'));
+    assertSame(['x-api-key' => 'secret', 'content-type' => 'text/plain'], $request->headers);
+});
+
+test('response rejects out of range statuses in constructors', function (): void {
+    assertThrows(InvalidArgumentException::class, static fn (): Response => new Response(99));
+    assertThrows(InvalidArgumentException::class, static fn (): Response => new Response(600));
+    assertThrows(InvalidArgumentException::class, static fn (): HttpException => new HttpException(999, 'bad'));
+});
+
+test('response constructor normalizes duplicate case-variant headers', function (): void {
+    $response = new Response(200, ['X-Test' => 'first', 'x-test' => 'second']);
+
+    assertSame(['x-test' => 'second'], $response->headers);
+    assertCount(1, $response->headers);
 });
 
 test('json encoding failure is reported as a runtime error', function (): void {

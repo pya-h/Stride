@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use stride_core::{RouteTable, Router};
 
@@ -10,12 +8,17 @@ fn table() -> RouteTable {
     RouteTable::parse(ROUTES).expect("fixture routes.json must load")
 }
 
-fn expected_params(value: &Value) -> BTreeMap<String, Option<String>> {
+fn expected_params(value: &Value) -> Vec<(String, Option<Vec<u8>>)> {
     value
         .as_object()
         .expect("params must be an object")
         .iter()
-        .map(|(key, item)| (key.clone(), item.as_str().map(str::to_string)))
+        .map(|(key, item)| {
+            (
+                key.clone(),
+                item.as_str().map(|text| text.as_bytes().to_vec()),
+            )
+        })
         .collect()
 }
 

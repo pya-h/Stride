@@ -10,7 +10,8 @@ const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RouteMatch {
     pub route: u32,
-    pub params: BTreeMap<String, Option<String>>,
+    /// In path order, matching the PHP router's params array order.
+    pub params: Vec<(String, Option<Vec<u8>>)>,
 }
 
 #[derive(Debug, Error)]
@@ -131,21 +132,24 @@ impl Router {
 
     fn bind_params(&self, route_id: u32, raw: &[String]) -> Option<RouteMatch> {
         let route = self.routes.get(&route_id)?;
-        let mut params = BTreeMap::new();
+        let mut params = Vec::new();
         let mut index = 0;
 
-        for (name, spec) in &route.params {
+        // Params bind in path order, not map order: the specs map sorts names
+        // alphabetically, which would swap values for /{z}/{a} style routes.
+        for name in param_names_in_path_order(&route.path) {
+            let spec = route.params.get(&name)?;
             if index < raw.len() {
                 let value = &raw[index];
                 if !matches_spec(value, spec) {
                     return None;
                 }
-                params.insert(name.clone(), Some(percent_decode(value)));
+                params.push((name.clone(), Some(percent_decode(value))));
                 index += 1;
                 continue;
             }
             if spec.optional {
-                params.insert(name.clone(), spec.default_value());
+                params.push((name.clone(), spec.default_value()));
                 continue;
             }
 
@@ -161,6 +165,27 @@ impl Router {
             params,
         })
     }
+}
+
+fn param_names_in_path_order(path: &str) -> Vec<String> {
+    if path == "/" {
+        return Vec::new();
+    }
+
+    path[1..]
+        .split('/')
+        .filter_map(|segment| {
+            let inner = segment.strip_prefix('{')?.strip_suffix('}')?;
+
+            Some(
+                inner
+                    .split([':', '?', '='])
+                    .next()
+                    .unwrap_or(inner)
+                    .to_string(),
+            )
+        })
+        .collect()
 }
 
 fn insert(root: &mut Node, route: &Route) -> Result<(), RouterError> {
@@ -236,18 +261,15 @@ fn matches_spec(value: &str, spec: &ParamSpec) -> bool {
     }
 }
 
-/// Mirrors PHP's `(int)` cast on a numeric string, including clamping on overflow.
+/// Parses only values that fit in an `i64`; larger digit strings do not match,
+/// rather than clamping to the nearest bound.
 fn parse_int(value: &str) -> Option<i64> {
     let digits = value.strip_prefix('-').unwrap_or(value);
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
 
-    Some(value.parse().unwrap_or(if value.starts_with('-') {
-        i64::MIN
-    } else {
-        i64::MAX
-    }))
+    value.parse().ok()
 }
 
 fn is_uuid(value: &str) -> bool {
@@ -281,7 +303,7 @@ fn is_slug(value: &str) -> bool {
 }
 
 /// Same contract as PHP's `rawurldecode`: `%XX` becomes the byte, `+` stays `+`.
-fn percent_decode(value: &str) -> String {
+fn percent_decode(value: &str) -> Vec<u8> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -299,7 +321,7 @@ fn percent_decode(value: &str) -> String {
         index += 1;
     }
 
-    String::from_utf8_lossy(&out).into_owned()
+    out
 }
 
 fn hex_value(byte: u8) -> Option<u8> {
@@ -314,6 +336,14 @@ fn hex_value(byte: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn param(found: &RouteMatch, name: &str) -> Option<Option<Vec<u8>>> {
+        found
+            .params
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+    }
 
     fn router() -> Router {
         let json = r#"{"schema": 2, "routes": [
@@ -354,15 +384,9 @@ mod tests {
     fn optional_params_fill_their_default() {
         let router = router();
         let absent = router.match_route("GET", "/posts").expect("match");
-        assert_eq!(
-            Some(Some("1".to_string())),
-            absent.params.get("page").cloned()
-        );
+        assert_eq!(Some(Some(b"1".to_vec())), param(&absent, "page"));
         let present = router.match_route("GET", "/posts/4").expect("match");
-        assert_eq!(
-            Some(Some("4".to_string())),
-            present.params.get("page").cloned()
-        );
+        assert_eq!(Some(Some(b"4".to_vec())), param(&present, "page"));
     }
 
     #[test]
@@ -396,6 +420,49 @@ mod tests {
     }
 
     #[test]
+    fn params_bind_in_path_order_not_alphabetical_order() {
+        let json = r#"{"schema": 2, "routes": [
+            {"id": 1, "method": "GET", "path": "/a/{z}/{a}", "params": {"z": {"type": "string"}, "a": {"type": "string"}}}
+        ]}"#;
+        let table = RouteTable::parse(json).expect("table");
+        let router = Router::new(&table).expect("router");
+        let found = router.match_route("GET", "/a/first/second").expect("match");
+
+        assert_eq!(Some(Some(b"first".to_vec())), param(&found, "z"));
+        assert_eq!(Some(Some(b"second".to_vec())), param(&found, "a"));
+    }
+
+    #[test]
+    fn int_params_reject_values_outside_i64() {
+        let router = router();
+
+        assert!(
+            router
+                .match_route("GET", "/users/99999999999999999999")
+                .is_none()
+        );
+        assert_eq!(
+            2,
+            router
+                .match_route("GET", "/users/9223372036854775807")
+                .expect("match")
+                .route
+        );
+    }
+
+    #[test]
+    fn percent_decoded_params_keep_non_utf8_bytes() {
+        let json = r#"{"schema": 2, "routes": [
+            {"id": 1, "method": "GET", "path": "/a/{y}", "params": {"y": {"type": "string"}}}
+        ]}"#;
+        let table = RouteTable::parse(json).expect("table");
+        let router = Router::new(&table).expect("router");
+        let found = router.match_route("GET", "/a/%FF").expect("match");
+
+        assert_eq!(Some(Some(vec![0xFF])), param(&found, "y"));
+    }
+
+    #[test]
     fn percent_encoded_params_are_decoded_like_php() {
         let json = r#"{"schema": 2, "routes": [
             {"id": 1, "method": "GET", "path": "/a/{y}/z", "params": {"y": {"type": "string"}}}
@@ -406,9 +473,6 @@ mod tests {
             .match_route("GET", "/a/hello%20world/z")
             .expect("match");
 
-        assert_eq!(
-            Some(Some("hello world".to_string())),
-            found.params.get("y").cloned()
-        );
+        assert_eq!(Some(Some(b"hello world".to_vec())), param(&found, "y"));
     }
 }

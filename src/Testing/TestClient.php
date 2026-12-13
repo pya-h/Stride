@@ -70,7 +70,7 @@ final class TestClient
     {
         $body = json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
-        return $this->request($method, $uri, $body, ['content-type' => 'application/json'] + $headers);
+        return $this->request($method, $uri, $body, array_merge(['content-type' => 'application/json'], $headers));
     }
 
     /** @param array<string, string> $headers */
@@ -83,10 +83,6 @@ final class TestClient
         $queryString = parse_url($uri, PHP_URL_QUERY);
         if (is_string($queryString) && $queryString !== '') {
             parse_str($queryString, $query);
-            $query = array_map(
-                static fn (mixed $value): string => is_array($value) ? '' : (string) $value,
-                $query,
-            );
         }
 
         $normalized = $this->headers;

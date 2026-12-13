@@ -17,9 +17,16 @@ final class Response
         public array $headers = [],
         public string $body = '',
     ) {
+        if ($status < 100 || $status > 599) {
+            throw new \InvalidArgumentException('Response status must be between 100 and 599.');
+        }
+
+        $normalized = [];
         foreach ($headers as $name => $value) {
             self::assertSafeHeader((string) $name, $value);
+            $normalized[strtolower((string) $name)] = $value;
         }
+        $this->headers = $normalized;
     }
 
     public static function json(mixed $data, int $status = 200): self

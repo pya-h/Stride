@@ -8,6 +8,7 @@ use Stride\Http\HttpException;
 use Stride\Http\Request;
 use Stride\Http\Response;
 use Stride\Validation\Enums;
+use Stride\Validation\Ints;
 use Stride\Validation\ValidationException;
 use Throwable;
 
@@ -43,6 +44,9 @@ abstract class AppRuntime
         $value = $request->query[$name];
 
         if ($enum !== null) {
+            if (!is_string($value) && !is_int($value)) {
+                throw new ValidationException([$name => ['enum']]);
+            }
             $converted = $this->enumValue($value, $enum);
             if ($converted === null) {
                 throw new ValidationException([$name => ['enum']]);
@@ -52,19 +56,24 @@ abstract class AppRuntime
         }
 
         if ($type === 'string') {
+            if (!is_string($value)) {
+                throw new ValidationException([$name => ['string']]);
+            }
+
             return $value;
         }
 
         if ($type === 'int') {
-            if (preg_match('/^-?\d+$/', $value) !== 1) {
+            $number = is_string($value) ? Ints::parse($value) : null;
+            if ($number === null) {
                 throw new ValidationException([$name => ['int']]);
             }
 
-            return (int) $value;
+            return $number;
         }
 
         if ($type === 'float') {
-            if (!is_numeric($value)) {
+            if (!is_string($value) || !is_numeric($value) || !is_finite((float) $value)) {
                 throw new ValidationException([$name => ['float']]);
             }
 
@@ -72,6 +81,9 @@ abstract class AppRuntime
         }
 
         if ($type === 'bool') {
+            if (!is_string($value)) {
+                throw new ValidationException([$name => ['bool']]);
+            }
             $converted = match (strtolower($value)) {
                 '1', 'true', 'on', 'yes' => true,
                 '0', 'false', 'off', 'no' => false,
@@ -87,11 +99,16 @@ abstract class AppRuntime
         return $value;
     }
 
-    protected function headerValue(Request $request, string $name, bool $nullable): ?string
+    protected function headerValue(Request $request, string $name, bool $nullable, mixed $default = null, bool $hasDefault = false): mixed
     {
         $value = $request->header($name);
-        if ($value === null && !$nullable) {
-            throw new ValidationException([strtolower($name) => ['required']]);
+        if ($value === null) {
+            if ($hasDefault) {
+                return $default;
+            }
+            if (!$nullable) {
+                throw new ValidationException([strtolower($name) => ['required']]);
+            }
         }
 
         return $value;
@@ -126,7 +143,9 @@ abstract class AppRuntime
             return Response::text($value, $status);
         }
 
-        return Response::json($value, $status);
+        $response = Response::json($value, $status);
+
+        return $contentType === null ? $response : $response->withHeader('content-type', $contentType);
     }
 
     protected function mappedError(Throwable $error, int $status, string $code, ?string $message): Response

@@ -6,7 +6,9 @@ namespace Stride;
 
 use Stride\Config\Env;
 
-function env(string $key, mixed $default = null): mixed
-{
-    return Env::get($key, $default);
+if (!function_exists('Stride\\env')) {
+    function env(string $key, mixed $default = null): mixed
+    {
+        return Env::get($key, $default);
+    }
 }

@@ -81,6 +81,36 @@ test('path parser rejects a non-integer default for int', function (): void {
     assertSame("default for int parameter 'page' must be an integer", $error);
 });
 
+test('path parser rejects a default outside int constraints', function (): void {
+    $error = null;
+    assertNull((new PathParser())->parse('/users/{id:int(min=10)=5}', $error));
+    assertSame("default for int parameter 'id' violates its constraints", $error);
+});
+
+test('path parser rejects typed defaults that fail their type', function (): void {
+    $error = null;
+    assertNull((new PathParser())->parse('/files/{id:uuid=not-a-uuid}', $error));
+    assertSame("default for uuid parameter 'id' must be a valid uuid", $error);
+
+    $error = null;
+    assertNull((new PathParser())->parse('/files/{name:slug=Two_Words}', $error));
+    assertSame("default for slug parameter 'name' must be a valid slug", $error);
+});
+
+test('path parser rejects duplicate and out-of-range int constraints', function (): void {
+    $error = null;
+    assertNull((new PathParser())->parse('/users/{id:int(min=1,min=2)}', $error));
+    assertSame("duplicate constraint 'min' in '{id:int(min=1,min=2)}'", $error);
+
+    $error = null;
+    assertNull((new PathParser())->parse('/users/{id:int(min=99999999999999999999)}', $error));
+    assertSame("invalid constraint 'min=99999999999999999999' in '{id:int(min=99999999999999999999)}'", $error);
+
+    $error = null;
+    assertNull((new PathParser())->parse('/users/{id:int=99999999999999999999}', $error));
+    assertSame("default for int parameter 'id' is out of range", $error);
+});
+
 test('path parser strips trailing slashes and joins parts', function (): void {
     assertSame('/api/v1/users', PathParser::join('/api/', 'v1', '/users/'));
     assertSame('/', PathParser::join());

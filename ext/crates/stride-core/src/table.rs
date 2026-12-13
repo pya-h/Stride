@@ -41,6 +41,12 @@ pub enum TableError {
     UnknownType { id: u32, name: String, kind: String },
     #[error("route {id} parameter '{name}' has min/max constraints but is not an int")]
     Constraint { id: u32, name: String },
+    #[error("route {id} {method} {path} has the same shape as an earlier route")]
+    DuplicateShape {
+        id: u32,
+        method: String,
+        path: String,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -65,9 +71,17 @@ impl RouteTable {
         }
 
         let mut ids = BTreeSet::new();
+        let mut shapes = BTreeSet::new();
         for route in &document.routes {
             if !ids.insert(route.id) {
                 return Err(TableError::DuplicateId(route.id));
+            }
+            if !shapes.insert((route.method.clone(), route_shape(&route.path))) {
+                return Err(TableError::DuplicateShape {
+                    id: route.id,
+                    method: route.method.clone(),
+                    path: route.path.clone(),
+                });
             }
             if !METHODS.contains(&route.method.as_str()) {
                 return Err(TableError::Method {
@@ -102,7 +116,7 @@ fn validate_params(route: &Route) -> Result<(), TableError> {
     let declared = path_param_names(route)?;
 
     let mut seen = BTreeSet::new();
-    for name in &declared {
+    for (name, _) in &declared {
         if !seen.insert(name.clone()) {
             return Err(TableError::DuplicateParam {
                 id: route.id,
@@ -125,12 +139,17 @@ fn validate_params(route: &Route) -> Result<(), TableError> {
         }
     }
 
-    let last = declared.len().saturating_sub(1);
-    for (index, name) in declared.iter().enumerate() {
+    let segment_count = if route.path == "/" {
+        0
+    } else {
+        route.path[1..].split('/').count()
+    };
+    let last_segment = segment_count.saturating_sub(1);
+    for (name, segment_index) in &declared {
         let Some(spec) = route.params.get(name) else {
             continue;
         };
-        if spec.optional && index != last {
+        if spec.optional && *segment_index != last_segment {
             return Err(TableError::OptionalParam {
                 id: route.id,
                 name: name.clone(),
@@ -154,13 +173,32 @@ fn validate_params(route: &Route) -> Result<(), TableError> {
     Ok(())
 }
 
-fn path_param_names(route: &Route) -> Result<Vec<String>, TableError> {
+fn route_shape(path: &str) -> String {
+    if path == "/" {
+        return "/".to_string();
+    }
+
+    let shape: Vec<&str> = path[1..]
+        .split('/')
+        .map(|segment| {
+            if segment.starts_with('{') && segment.ends_with('}') {
+                "{}"
+            } else {
+                segment
+            }
+        })
+        .collect();
+
+    format!("/{}", shape.join("/"))
+}
+
+fn path_param_names(route: &Route) -> Result<Vec<(String, usize)>, TableError> {
     let mut names = Vec::new();
     if route.path == "/" {
         return Ok(names);
     }
 
-    for segment in route.path.trim_start_matches('/').split('/') {
+    for (index, segment) in route.path[1..].split('/').enumerate() {
         if segment.is_empty() {
             return Err(TableError::EmptySegment {
                 id: route.id,
@@ -196,7 +234,7 @@ fn path_param_names(route: &Route) -> Result<Vec<String>, TableError> {
                 path: route.path.clone(),
             });
         }
-        names.push(name.to_string());
+        names.push((name.to_string(), index));
     }
 
     Ok(names)
@@ -308,6 +346,39 @@ mod tests {
         assert!(matches!(
             RouteTable::parse(&json),
             Err(TableError::OptionalParam { id: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_an_optional_param_followed_by_a_static_segment() {
+        let json = document(
+            SCHEMA_VERSION,
+            &route(
+                1,
+                "GET",
+                "/a/{x?}/b",
+                r#""x": {"type": "string", "optional": true}"#,
+            ),
+        );
+
+        assert!(matches!(
+            RouteTable::parse(&json),
+            Err(TableError::OptionalParam { id: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_duplicate_method_and_shape() {
+        let json = document(
+            SCHEMA_VERSION,
+            &(route(1, "GET", "/a/{x}", r#""x": {"type": "string"}"#)
+                + ","
+                + &route(2, "GET", "/a/{y}", r#""y": {"type": "int"}"#)),
+        );
+
+        assert!(matches!(
+            RouteTable::parse(&json),
+            Err(TableError::DuplicateShape { id: 2, .. })
         ));
     }
 

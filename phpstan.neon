@@ -7,5 +7,8 @@ parameters:
     excludePaths:
         analyse:
             - tests/Fixtures
+            - tests/Stubs/RtRouter.php
     treatPhpDocTypesAsCertain: false
     reportUnmatchedIgnoredErrors: true
+    scanFiles:
+        - tests/Stubs/RtRouter.php

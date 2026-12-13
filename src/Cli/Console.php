@@ -8,6 +8,7 @@ use Stride\Compiler\CompilationResult;
 use Stride\Compiler\Compiler;
 use Stride\Compiler\Graph;
 use Stride\Compiler\ServiceDefinition;
+use Stride\Config\Env;
 use Stride\Engine\Engines;
 use Stride\Engine\NativeEngine;
 use Stride\Version\Version;
@@ -37,6 +38,8 @@ final class Console
         $root = $parsed['root'] ?? (getcwd() ?: '.');
         $root = realpath($root) ?: $root;
         $root = rtrim($root, '/');
+
+        Env::load($root);
 
         $configFile = $root . '/config/app.php';
         $config = is_file($configFile) ? require $configFile : [];
@@ -419,8 +422,7 @@ final class Console
             return 1;
         }
 
-        $lastBuild = time();
-        $lastMtime = self::sourceMtime($root, $config);
+        $lastSignature = self::sourceSignature($root, $config);
         while (true) {
             $status = proc_get_status($process);
             if (!$status['running']) {
@@ -430,22 +432,20 @@ final class Console
             }
 
             usleep(500_000);
-            $mtime = self::sourceMtime($root, $config);
-            if ($mtime > $lastMtime) {
-                $lastMtime = $mtime;
+            $signature = self::sourceSignature($root, $config);
+            if ($signature !== $lastSignature) {
+                $lastSignature = $signature;
                 echo "change detected, rebuilding...\n";
                 $code = self::build($root, $config, ['check' => false, 'engine' => $options['engine']]);
                 if ($code !== 0) {
                     echo "build failed; keeping the previous artifact\n";
-                } else {
-                    $lastBuild = time();
                 }
             }
         }
     }
 
     /** @param array<string, mixed> $config */
-    private static function sourceMtime(string $root, array $config): int
+    private static function sourceSignature(string $root, array $config): string
     {
         $paths = (array) ($config['paths'] ?? ['app']);
         $directories = [$root . '/config'];
@@ -453,7 +453,7 @@ final class Console
             $directories[] = str_starts_with((string) $path, '/') ? (string) $path : $root . '/' . ltrim((string) $path, '/');
         }
 
-        $mtime = 0;
+        $entries = [];
         foreach ($directories as $directory) {
             if (!is_dir($directory)) {
                 continue;
@@ -463,12 +463,13 @@ final class Console
             );
             foreach ($iterator as $file) {
                 if ($file->isFile() && $file->getExtension() === 'php') {
-                    $mtime = max($mtime, $file->getMTime());
+                    $entries[] = $file->getPathname() . ':' . $file->getMTime() . ':' . $file->getSize();
                 }
             }
         }
+        sort($entries);
 
-        return $mtime;
+        return sha1(implode("\n", $entries));
     }
 
     /** @return array<string, string> */
@@ -576,8 +577,10 @@ final class Console
 
     private static function help(): void
     {
+        $version = Version::VERSION;
+
         echo <<<TEXT
-        stride 1.0.0
+        stride $version
 
         Usage: stride <command> [options]
 

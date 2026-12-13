@@ -23,20 +23,19 @@ pub struct ParamSpec {
 
 impl ParamSpec {
     /// The value the PHP router binds when an optional parameter is absent.
-    pub fn default_value(&self) -> Option<String> {
+    ///
+    /// Bytes, not text: PHP strings are byte arrays and a percent-decoded segment
+    /// is not required to be valid UTF-8.
+    pub fn default_value(&self) -> Option<Vec<u8>> {
         if !self.has_default {
             return None;
         }
 
         match self.default.as_ref()? {
-            Value::String(text) => Some(text.clone()),
-            Value::Number(number) => Some(number.to_string()),
-            Value::Bool(flag) => Some(if *flag {
-                "1".to_string()
-            } else {
-                String::new()
-            }),
-            other => Some(other.to_string()),
+            Value::String(text) => Some(text.clone().into_bytes()),
+            Value::Number(number) => Some(number.to_string().into_bytes()),
+            Value::Bool(flag) => Some(if *flag { b"1".to_vec() } else { Vec::new() }),
+            other => Some(other.to_string().into_bytes()),
         }
     }
 }

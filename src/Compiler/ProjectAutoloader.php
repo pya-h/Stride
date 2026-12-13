@@ -36,6 +36,7 @@ final class ProjectAutoloader
         self::$registered[$key] = true;
 
         $prefixes = $this->prefixes;
+        uksort($prefixes, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
         spl_autoload_register(static function (string $class) use ($prefixes): void {
             foreach ($prefixes as $prefix => $directory) {
                 if (!str_starts_with($class, $prefix)) {
@@ -44,9 +45,9 @@ final class ProjectAutoloader
                 $file = $directory . '/' . str_replace('\\', '/', substr($class, strlen($prefix))) . '.php';
                 if (is_file($file)) {
                     require $file;
-                }
 
-                return;
+                    return;
+                }
             }
         });
     }

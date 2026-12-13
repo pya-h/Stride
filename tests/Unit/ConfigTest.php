@@ -6,10 +6,14 @@ namespace Stride\Tests\Unit;
 
 use InvalidArgumentException;
 use Stride\Config\Config;
+use Stride\Config\Env;
 
+use function Stride\env;
 use function Stride\Tests\assertSame;
 use function Stride\Tests\assertThrows;
+use function Stride\Tests\tempDirectory;
 use function Stride\Tests\test;
+use function Stride\Tests\writeFiles;
 
 test('config reads dotted paths and typed values', function (): void {
     $config = new Config([
@@ -26,6 +30,20 @@ test('config reads dotted paths and typed values', function (): void {
     assertSame('fallback', $config->get('missing', 'fallback'));
     assertSame(true, $config->has('http.debug'));
     assertSame(false, $config->has('http.missing'));
+});
+
+test('env load honours a second project root', function (): void {
+    $first = tempDirectory('env-first');
+    writeFiles($first, ['.env' => "STRIDE_TEST_VALUE=one\n"]);
+    $second = tempDirectory('env-second');
+    writeFiles($second, ['.env' => "STRIDE_TEST_VALUE=two\nSTRIDE_TEST_OTHER=bee\n"]);
+
+    Env::load($first);
+    assertSame('one', env('STRIDE_TEST_VALUE'));
+
+    Env::load($second);
+    assertSame('two', env('STRIDE_TEST_VALUE'));
+    assertSame('bee', env('STRIDE_TEST_OTHER'));
 });
 
 test('config typed getters reject missing and mistyped values', function (): void {

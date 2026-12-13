@@ -12,7 +12,7 @@ final class Request
     private mixed $jsonValue = null;
 
     /**
-     * @param array<array-key, string> $query
+     * @param array<array-key, mixed> $query
      * @param array<array-key, string> $headers
      * @param array<string, string|null> $params
      */
@@ -26,6 +26,12 @@ final class Request
         public string $remoteIp = '',
     ) {
         $this->method = strtoupper($method);
+
+        $normalized = [];
+        foreach ($headers as $name => $value) {
+            $normalized[strtolower((string) $name)] = is_scalar($value) ? (string) $value : '';
+        }
+        $this->headers = $normalized;
     }
 
     public static function fromGlobals(): self
@@ -53,7 +59,7 @@ final class Request
         return new self(
             method: (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'),
             path: $path,
-            query: array_map(static fn (mixed $value): string => is_array($value) ? '' : (string) $value, $_GET),
+            query: $_GET,
             headers: $headers,
             body: (string) file_get_contents('php://input'),
             remoteIp: (string) ($_SERVER['REMOTE_ADDR'] ?? ''),

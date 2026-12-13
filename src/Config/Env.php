@@ -9,6 +9,8 @@ final class Env
     /** @var array<string, string>|null */
     private static ?array $file = null;
 
+    private static ?string $loadedRoot = null;
+
     public static function get(string $key, mixed $default = null): mixed
     {
         $value = self::read($key);
@@ -24,12 +26,14 @@ final class Env
      */
     public static function load(string $root): void
     {
-        if (self::$file !== null) {
+        $root = rtrim($root, '/');
+        if (self::$loadedRoot === $root) {
             return;
         }
 
+        self::$loadedRoot = $root;
         self::$file = [];
-        $path = rtrim($root, '/') . '/.env';
+        $path = $root . '/.env';
         if (!is_file($path) || !is_readable($path)) {
             return;
         }

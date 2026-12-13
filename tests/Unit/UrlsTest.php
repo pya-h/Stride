@@ -11,6 +11,11 @@ use function Stride\Tests\assertSame;
 use function Stride\Tests\assertThrows;
 use function Stride\Tests\test;
 
+enum UrlStatus: string
+{
+    case Active = 'active';
+}
+
 function urls(): Urls
 {
     return new Urls([
@@ -49,6 +54,12 @@ test('url generation rejects an unknown name', function (): void {
 
 test('url generation rejects a missing required parameter', function (): void {
     assertThrows(InvalidArgumentException::class, static fn (): string => urls()->to('users.show'));
+});
+
+test('url generation accepts backed enum and boolean parameters', function (): void {
+    assertSame('/users/active', urls()->to('users.show', ['id' => UrlStatus::Active]));
+    assertSame('/users/1', urls()->to('users.show', ['id' => true]));
+    assertSame('/users/0', urls()->to('users.show', ['id' => false]));
 });
 
 test('url generation rejects an unknown parameter', function (): void {

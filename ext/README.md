@@ -5,7 +5,8 @@ The Rust side of Stride. Design: `docs/MODEL.md` §13.
 ```text
 Cargo.toml            workspace (edition 2024, toolchain pinned in rust-toolchain.toml)
 crates/stride-core/   route table loader + matcher, parity-tested against the PHP router
-crates/stride-ext/    ext-php-rs binding: Stride\Rt\Router (load/match/allowed/version)
+crates/stride-http/   HTTP/1.1 request head parsing and framing for the worker (M3)
+crates/stride-ext/    ext-php-rs binding: Stride\Rt\Router instances (load/match/allowed/version)
 ```
 
 `stride-core` parses the generated `routes.json` (schema 2) and matches requests with the

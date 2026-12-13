@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Stride\Kernel;
 
 use Stride\Http\HttpException;
+use Stride\Validation\Ints;
 
 final class Router
 {
@@ -16,6 +17,9 @@ final class Router
     private const NATIVE = 'Stride\\Rt\\Router';
 
     private readonly bool $native;
+
+    /** @var \Stride\Rt\Router|null the per-instance native router; each app loads its own table */
+    private mixed $nativeHandler = null;
 
     /**
      * @param array<string, array<string, int>> $static
@@ -34,7 +38,8 @@ final class Router
 
         if ($this->native) {
             $native = self::NATIVE;
-            $native::load($this->nativeRoutes());
+            $this->nativeHandler = new $native();
+            $this->nativeHandler->load($this->nativeRoutes());
         }
     }
 
@@ -49,9 +54,9 @@ final class Router
      */
     public function match(string $method, string $path): array
     {
-        if ($this->native) {
-            $native = self::NATIVE;
-            $found = $native::match($method, $path);
+        $handler = $this->nativeHandler;
+        if ($handler !== null) {
+            $found = $handler->match($method, $path);
             if ($found !== null) {
                 return $found;
             }
@@ -84,10 +89,9 @@ final class Router
     /** @return list<string> */
     public function allow(string $path): array
     {
-        if ($this->native) {
-            $native = self::NATIVE;
-
-            return $native::allowed($path);
+        $handler = $this->nativeHandler;
+        if ($handler !== null) {
+            return $handler->allowed($path);
         }
 
         $allowed = [];
@@ -126,6 +130,10 @@ final class Router
      */
     private function matchMethod(string $method, string $path): ?array
     {
+        if ($path === '' || $path[0] !== '/') {
+            return null;
+        }
+
         if (isset($this->static[$method][$path])) {
             return ['route' => $this->static[$method][$path], 'params' => []];
         }
@@ -237,7 +245,10 @@ final class Router
         }
 
         if (($spec['type'] ?? 'string') === 'int') {
-            $number = (int) $value;
+            $number = Ints::parse($value);
+            if ($number === null) {
+                return false;
+            }
             if (isset($spec['min']) && $number < $spec['min']) {
                 return false;
             }

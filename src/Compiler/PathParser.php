@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Stride\Compiler;
 
+use Stride\Validation\Ints;
+
 final class PathParser
 {
     private const TYPES = ['int', 'uuid', 'slug', 'alpha', 'alnum', 'string'];
@@ -106,19 +108,27 @@ final class PathParser
 
                     return null;
                 }
+                $seenConstraints = [];
                 foreach (explode(',', trim($constraints, '()')) as $constraint) {
                     [$key, $value] = array_pad(explode('=', $constraint, 2), 2, null);
                     $key = trim((string) $key);
                     $value = trim((string) $value);
-                    if (($key !== 'min' && $key !== 'max') || $value === '' || preg_match('/^-?\d+$/', $value) !== 1) {
+                    $parsed = Ints::parse($value);
+                    if (($key !== 'min' && $key !== 'max') || $parsed === null) {
                         $error = "invalid constraint '{$constraint}' in '{$segment}'";
 
                         return null;
                     }
+                    if (isset($seenConstraints[$key])) {
+                        $error = "duplicate constraint '{$key}' in '{$segment}'";
+
+                        return null;
+                    }
+                    $seenConstraints[$key] = true;
                     if ($key === 'min') {
-                        $min = (int) $value;
+                        $min = $parsed;
                     } else {
-                        $max = (int) $value;
+                        $max = $parsed;
                     }
                 }
                 if ($min !== null && $max !== null && $min > $max) {
@@ -135,8 +145,30 @@ final class PathParser
 
                         return null;
                     }
-                    $default = (int) $defaultText;
+                    $default = Ints::parse($defaultText);
+                    if ($default === null) {
+                        $error = "default for int parameter '{$name}' is out of range";
+
+                        return null;
+                    }
+                    if (($min !== null && $default < $min) || ($max !== null && $default > $max)) {
+                        $error = "default for int parameter '{$name}' violates its constraints";
+
+                        return null;
+                    }
                 } else {
+                    $valid = match ($type) {
+                        'uuid' => preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/', $defaultText) === 1,
+                        'slug' => preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $defaultText) === 1,
+                        'alpha' => preg_match('/^[a-zA-Z]+$/', $defaultText) === 1,
+                        'alnum' => preg_match('/^[a-zA-Z0-9]+$/', $defaultText) === 1,
+                        default => true,
+                    };
+                    if (!$valid) {
+                        $error = "default for {$type} parameter '{$name}' must be a valid {$type}";
+
+                        return null;
+                    }
                     $default = $defaultText;
                 }
             } else {

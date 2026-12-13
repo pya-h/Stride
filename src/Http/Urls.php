@@ -13,7 +13,7 @@ final class Urls
      */
     public function __construct(private readonly array $names) {}
 
-    /** @param array<string, scalar|null> $params */
+    /** @param array<string, scalar|\BackedEnum|null> $params */
     public function to(string $name, array $params = []): string
     {
         if (!isset($this->names[$name])) {
@@ -26,7 +26,12 @@ final class Urls
             $param = $match[1];
             $used[$param] = true;
             if (array_key_exists($param, $params) && $params[$param] !== null) {
-                return rawurlencode((string) $params[$param]);
+                $value = $params[$param];
+                $text = $value instanceof \BackedEnum
+                    ? (string) $value->value
+                    : (is_bool($value) ? ($value ? '1' : '0') : (string) $value);
+
+                return rawurlencode($text);
             }
 
             $spec = $route['params'][$param] ?? null;

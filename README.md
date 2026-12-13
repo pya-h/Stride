@@ -6,8 +6,8 @@ The first shippable version is the PHP engine: AOT compilation produces a plain-
 artifact that the PHP router serves, with no runtime reflection, no Composer runtime
 dependency, and no route-count ceiling.
 
-The native core (Rust) is planned for later milestones (M2/M3) and every native piece is
-benchmark-gated.
+The native router (Rust, in `ext/`) is implemented as an optional extension and every
+native piece is benchmark-gated; worker mode (M3) is still planned.
 
 ## Requirements
 
@@ -15,8 +15,8 @@ benchmark-gated.
 - Composer is recommended but not required. The framework ships a PSR-4 fallback
   autoloader (`src/autoload.php`). The plain-PHP test runner (`php tests/run.php`)
   and the benchmark runner (`php bench/run.php`) also work without it.
-- Dev tooling (PHPUnit, PHPStan, php-cs-fixer) is declared in `composer.json`; it cannot
-  run on this machine because Composer is not installed.
+- Dev tooling (PHPUnit, PHPStan, php-cs-fixer) is declared in `composer.json` and runs
+  in CI after `composer install`.
 
 ## Quickstart
 
@@ -41,7 +41,7 @@ app), `tasks` (a multi-module REST API) and `testing` (a `TestClient` suite). Se
 |---|---|
 | `stride build` | Compile the app graph and write the artifact |
 | `stride build --check` | Fail if the artifact is stale |
-| `stride check` | Compile to a temp dir and print all diagnostics |
+| `stride check` | Compile in memory and print all diagnostics |
 | `stride routes` | List routes, methods, params, bindings, middleware and source |
 | `stride routes --json` | Machine-readable route table |
 | `stride graph --boot` | Construction order, lazy edges and request scope |
@@ -105,7 +105,8 @@ tests/               plain-PHP suite (unit, compiler, integration, golden, scale
 bench/               microbenchmark harness and results
 skeleton/            example app
 examples/            focused example apps (hello, tasks, testing)
-ext/                 Rust workspace for the native core (stride-core)
+ext/                 Rust workspace: stride-core (router), stride-ext (PHP extension),
+                     stride-http (worker request parser)
 docs/                MODEL.md, EXAMPLES.md, UPGRADE.md, bench/COMPARISON.md
 root config         phpunit.xml.dist, phpstan.neon, .php-cs-fixer.php, .github/
 .stuff/              private planning notes (never committed)
@@ -127,10 +128,11 @@ routes Slim's dynamic match is ~40× slower (112.7 µs vs 2.73 µs).
 
 ## Limitations (honest)
 
-- Native engine and worker mode are not shipped. The Rust matcher in `ext/` is parity-tested
-  against the PHP router, but the PHP extension needs `php-config` and PHP headers, so it is
-  not built here; `stride doctor` reports whether the `stride` extension is loaded.
+- The native router is implemented and parity-tested against the PHP router, but there
+  is no prebuilt distribution yet: building `stride-ext` needs `php-config` and the PHP
+  headers (see `ext/README.md`). Without the extension the `auto` engine falls back to
+  PHP. Worker mode is not implemented; `stride-http` is only the request-head parser.
 - Streaming, SSE, OpenAPI, auto-lazy providers, lazy interface proxies and conditional
   GET are planned for 1.x or later.
-- PHPUnit/PHPStan/php-cs-fixer run only with Composer installed.
+- PHPUnit/PHPStan/php-cs-fixer require `composer install` (dev dependencies).
 - The benchmark numbers are from one machine and are not portable.

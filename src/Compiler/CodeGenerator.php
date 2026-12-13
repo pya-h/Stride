@@ -330,6 +330,9 @@ PHP;
         if ($dependency->kind === 'request') {
             return '$request';
         }
+        if ($dependency->kind === 'null') {
+            return 'null';
+        }
 
         $target = $this->graph->services[$dependency->target] ?? null;
         if ($target === null) {
@@ -418,7 +421,7 @@ PHP;
 
         $arguments = [];
         foreach ($route->bindings as $binding) {
-            $arguments[] = $binding->parameter . ': $' . $binding->parameter;
+            $arguments[] = $binding->parameter . ': $__stride_' . $binding->parameter;
         }
         $call = '$this->' . $this->serviceProperties[$route->controller] . '->' . $route->handler . '(' . implode(', ', $arguments) . ')';
 
@@ -445,17 +448,20 @@ PHP;
 
     private function bindingCode(HandlerBinding $binding): string
     {
-        $variable = '$' . $binding->parameter;
+        $variable = '$__stride_' . $binding->parameter;
         if ($binding->kind === 'request') {
-            return $binding->parameter === 'request' ? '' : $variable . ' = $request;';
+            return $variable . ' = $request;';
         }
         if ($binding->kind === 'route') {
             $name = var_export($binding->name, true);
             $default = $this->literal($binding->default);
             if ($binding->enum !== null) {
-                return $variable . ' = $this->enumValue((string) ($params[' . $name . '] ?? \'\'), \\' . $binding->enum . '::class);' . "\n"
-                    . 'if (' . $variable . ' === null) {' . "\n"
-                    . '    throw new \\Stride\\Http\\HttpException(404, \'Not found.\', \'not_found\');' . "\n"
+                return $variable . ' = $params[' . $name . '] ?? ' . $default . ";\n"
+                    . 'if (' . $variable . ' !== null && !(' . $variable . ' instanceof \\' . $binding->enum . ')) {' . "\n"
+                    . '    ' . $variable . ' = $this->enumValue((string) ' . $variable . ', \\' . $binding->enum . '::class);' . "\n"
+                    . '    if (' . $variable . ' === null) {' . "\n"
+                    . '        throw new \\Stride\\Http\\HttpException(404, \'Not found.\', \'not_found\');' . "\n"
+                    . '    }' . "\n"
                     . '}';
             }
             if ($binding->type === 'int') {
@@ -471,13 +477,29 @@ PHP;
                 . '}';
         }
         if ($binding->kind === 'query') {
-            return $variable . ' = $this->queryValue($request, ' . var_export($binding->name ?? $binding->parameter, true) . ', ' . var_export($binding->type, true) . ', ' . $this->literal($binding->default) . ', ' . ($binding->hasDefault ? 'true' : 'false') . ', ' . ($binding->enum !== null ? '\\' . $binding->enum . '::class' : 'null') . ');';
+            return $variable . ' = $this->queryValue($request, ' . var_export($binding->name ?? $binding->parameter, true) . ', ' . var_export($binding->type, true) . ', ' . $this->literal($binding->default) . ', ' . (($binding->hasDefault || $binding->nullable) ? 'true' : 'false') . ', ' . ($binding->enum !== null ? '\\' . $binding->enum . '::class' : 'null') . ');';
         }
         if ($binding->kind === 'header') {
-            return $variable . ' = $this->headerValue($request, ' . var_export($binding->name, true) . ', ' . ($binding->nullable ? 'true' : 'false') . ');';
+            return $variable . ' = $this->headerValue($request, ' . var_export($binding->name, true) . ', ' . ($binding->nullable ? 'true' : 'false') . ', ' . $this->literal($binding->default) . ', ' . ($binding->hasDefault ? 'true' : 'false') . ');';
         }
         if ($binding->kind === 'body') {
-            return $variable . ' = $this->' . $this->validatorProperties[(string) $binding->dto] . '->validate($request->json());';
+            $validate = '$this->' . $this->validatorProperties[(string) $binding->dto] . '->validate($request->json())';
+            $prefix = '';
+            if ($binding->name !== null) {
+                $prefix = '$__strideBody = $request->json();' . "\n"
+                    . '$__strideBody = is_array($__strideBody) && array_key_exists(' . var_export($binding->name, true) . ', $__strideBody) ? $__strideBody[' . var_export($binding->name, true) . '] : null;' . "\n";
+                $validate = '$this->' . $this->validatorProperties[(string) $binding->dto] . '->validate($__strideBody)';
+            }
+            if ($binding->nullable || $binding->hasDefault) {
+                if ($binding->name === null) {
+                    $prefix = '$__strideBody = $request->json();' . "\n";
+                    $validate = '$this->' . $this->validatorProperties[(string) $binding->dto] . '->validate($__strideBody)';
+                }
+
+                return $prefix . $variable . ' = $__strideBody === null ? ' . $this->literal($binding->default) . ' : ' . $validate . ';';
+            }
+
+            return $prefix . $variable . ' = ' . $validate . ';';
         }
         if ($binding->kind === 'query_dto') {
             return $variable . ' = $this->' . $this->validatorProperties[(string) $binding->dto] . '->validate($request->query, true, \'query\');';
@@ -506,7 +528,7 @@ PHP;
             $method = $this->serializerMethods[$contract->shape] ?? null;
             if ($method !== null) {
                 $lines = [];
-                $lines[] = '$data = $this->' . $method . '($result);';
+                $lines[] = '$data = $result instanceof \\Stride\\Http\\Response ? $result : $this->' . $method . '($result);';
                 $lines[] = '$response = $this->toResponse($data, ' . $status . ', ' . $contentArgument . ');';
             } else {
                 $lines = ['$response = $this->toResponse($result, ' . $status . ', ' . $contentArgument . ');'];
@@ -624,11 +646,11 @@ PHP;
             $lines[] = '    }';
         } else {
             if ($property->type === 'int') {
-                $lines[] = '    if ($coerce && is_string(' . $var . ') && preg_match(\'/^-?\\d+$/\', ' . $var . ') === 1) {';
-                $lines[] = '        ' . $var . ' = (int) ' . $var . ';';
+                $lines[] = '    if ($coerce && is_string(' . $var . ')) {';
+                $lines[] = '        ' . $var . ' = \\Stride\\Validation\\Ints::parse(' . $var . ') ?? ' . $var . ';';
                 $lines[] = '    }';
             } elseif ($property->type === 'float') {
-                $lines[] = '    if ($coerce && is_string(' . $var . ') && is_numeric(' . $var . ')) {';
+                $lines[] = '    if ($coerce && is_string(' . $var . ') && is_numeric(' . $var . ') && is_finite((float) ' . $var . ')) {';
                 $lines[] = '        ' . $var . ' = (float) ' . $var . ';';
                 $lines[] = '    }';
             } elseif ($property->type === 'bool') {
@@ -847,7 +869,6 @@ PHP;
             'app_class' => $appClass,
             'app_file' => 'app.php',
             'namespace' => $namespace,
-            'root' => $this->graph->root,
             'engine' => $this->graph->engine,
             'source_hash' => sha1(implode('', $hashes)),
             'boot' => $boot,

@@ -6,6 +6,7 @@ namespace Stride\Tests\Compiler;
 
 use Stride\Application;
 use Stride\Compiler\CompilationResult;
+use Stride\Compiler\Compiler;
 use Stride\Testing\TestClient;
 
 use function Stride\Tests\assertDiagnostic;
@@ -486,4 +487,77 @@ test('matching falls back from a static dead end to a param sibling', function (
     assertSame(['route' => 'typed', 'x' => 9], json_decode($client->get('/a/static/9')->body, true));
     assertSame(['route' => 'loose', 'y' => 'static'], json_decode($client->get('/a/static/z')->body, true));
     assertSame(404, $client->get('/users/me/nope')->status);
+});
+
+test('an optional route parameter needs a nullable or defaulted handler parameter', function (): void {
+    $result = compileFixture('optional-route-handler', [
+        'app/AppModule.php' => moduleSource('controllers: [C::class]'),
+        'app/C.php' => controllerSource('/', "#[Get('/users/{page:int?}')]\n    public function page(int \$page): array\n    {\n        return [];\n    }"),
+    ]);
+
+    assertDiagnostic($result, 'optional route parameter {page} needs a nullable or defaulted handler parameter $page');
+});
+
+test('a negative cache max-age is rejected', function (): void {
+    $result = compileFixture('negative-cache', [
+        'app/AppModule.php' => moduleSource('controllers: [C::class]'),
+        'app/C.php' => controllerSource('/', "#[Get('')]\n    #[Cache(maxAge: -5)]\n    public function index(): array\n    {\n        return [];\n    }", "use Stride\\Attributes\\Cache;\n"),
+    ]);
+
+    assertDiagnostic($result, '#[Cache] maxAge must not be negative');
+});
+
+test('combining body query and header attributes is rejected', function (): void {
+    $result = compileFixture('combined-binding-attrs', [
+        'app/AppModule.php' => moduleSource('controllers: [C::class]'),
+        'app/C.php' => controllerSource('/', "#[Post('')]\n    public function create(#[Body] #[Query] Dto \$dto): array\n    {\n        return [];\n    }", "use Stride\\Attributes\\Query;\n"),
+        'app/Dto.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal readonly class Dto\n{\n    public function __construct(public string \$name) {}\n}\n",
+    ]);
+
+    assertDiagnostic($result, 'cannot combine #[Body], #[Query] and #[Header]');
+});
+
+test('a 204 handler may declare a Response return type', function (): void {
+    $result = compileFixture('204-response-return', [
+        'app/AppModule.php' => moduleSource('controllers: [C::class]'),
+        'app/C.php' => controllerSource('/', "#[Post('')]\n    #[Response(204)]\n    public function create(): \\Stride\\Http\\Response\n    {\n        return \\Stride\\Http\\Response::empty(204);\n    }"),
+    ]);
+
+    assertNoDiagnostics($result);
+});
+
+test('one compiler instance can compile the same project twice', function (): void {
+    $root = project('compiler-reuse', [
+        'app/AppModule.php' => moduleSource('controllers: [C::class]'),
+        'app/C.php' => simpleController(),
+    ]);
+    $compiler = new Compiler($root, require $root . '/config/app.php');
+
+    assertSame(true, $compiler->compile()->ok());
+    $second = $compiler->compile();
+    assertSame(true, $second->ok());
+    assertSame($second->appFile, $compiler->compile()->appFile);
+});
+
+test('a syntax error in a source file is a diagnostic not a crash', function (): void {
+    $result = compileFixture('syntax-error', [
+        'app/AppModule.php' => moduleSource('controllers: [C::class]'),
+        'app/C.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Controller;\n\n#[Controller('')]\nfinal class C\n{\n    public function index( { }\n}\n",
+    ]);
+
+    assertDiagnostic($result, 'cannot be autoloaded');
+});
+
+test('an int-backed enum binds from an int route segment at runtime', function (): void {
+    [$root, $result] = buildProject('int-enum-route', [
+        'app/AppModule.php' => moduleSource('controllers: [C::class]'),
+        'app/C.php' => controllerSource('/', "#[Get('/status/{s:int}')]\n    public function status(IntStatus \$s): array\n    {\n        return ['s' => \$s->value];\n    }"),
+        'app/IntStatus.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nenum IntStatus: int\n{\n    case One = 1;\n}\n",
+    ]);
+
+    assertNoDiagnostics($result);
+    $client = new TestClient(Application::create($result->graph->appModule, root: $root));
+    assertSame(['s' => 1], json_decode($client->get('/status/1')->body, true));
+    assertSame(404, $client->get('/status/2')->status);
+    assertSame(404, $client->get('/status/nope')->status);
 });
