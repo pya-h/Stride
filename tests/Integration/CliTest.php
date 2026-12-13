@@ -12,7 +12,6 @@ use function Stride\Tests\project;
 use function Stride\Tests\repositoryRoot;
 use function Stride\Tests\runCommand;
 use function Stride\Tests\test;
-use function Stride\Tests\writeFiles;
 
 function cliProject(string $name = 'cli-app'): string
 {
@@ -74,6 +73,10 @@ PHP,
     ]);
 }
 
+/**
+ * @param list<string> $arguments
+ * @return array{code: int, stdout: string, stderr: string}
+ */
 function stride(array $arguments): array
 {
     return runCommand([PHP_BINARY, repositoryRoot() . '/bin/stride', ...$arguments]);

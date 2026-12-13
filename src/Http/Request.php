@@ -12,9 +12,9 @@ final class Request
     private mixed $jsonValue = null;
 
     /**
-     * @param array<string, string> $query
-     * @param array<string, string> $headers
-     * @param array<string, string> $params
+     * @param array<array-key, string> $query
+     * @param array<array-key, string> $headers
+     * @param array<string, string|null> $params
      */
     public function __construct(
         public string $method,

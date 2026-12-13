@@ -6,14 +6,15 @@ namespace Stride\Cli;
 
 use Stride\Compiler\CompilationResult;
 use Stride\Compiler\Compiler;
-use Stride\Compiler\Dependency;
-use Stride\Compiler\Diagnostic;
 use Stride\Compiler\Graph;
 use Stride\Compiler\ServiceDefinition;
 use Stride\Engine\Engines;
 use Stride\Engine\NativeEngine;
 use Stride\Version\Version;
 
+/**
+ * @phpstan-type CliOptions array{command: ?string, root: ?string, check: bool, json: bool, boot: bool, engine: ?string, host: string, port: int, workers: int, error: ?string}
+ */
 final class Console
 {
     /** @param list<string> $argv */
@@ -66,7 +67,7 @@ final class Console
 
     /**
      * @param list<string> $args
-     * @return array{command: ?string, root: ?string, check: bool, json: bool, boot: bool, engine: ?string, host: string, port: int, workers: int, error: ?string}
+     * @return CliOptions
      */
     private static function parse(array $args): array
     {
@@ -140,7 +141,7 @@ final class Console
         return $result;
     }
 
-    /** @param array<string, mixed> $result */
+    /** @param CliOptions $result */
     private static function setOption(array &$result, string $name, string $value): void
     {
         switch ($name) {
@@ -164,7 +165,10 @@ final class Console
         }
     }
 
-    /** @param array<string, mixed> $config */
+    /**
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $options
+     */
     private static function build(string $root, array $config, array $options): int
     {
         $started = hrtime(true);
@@ -255,7 +259,10 @@ final class Console
         return 0;
     }
 
-    /** @param array<string, mixed> $config */
+    /**
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $options
+     */
     private static function routes(string $root, array $config, array $options): int
     {
         $result = (new Compiler($root, $config))->compile();
@@ -306,7 +313,10 @@ final class Console
         return 0;
     }
 
-    /** @param array<string, mixed> $config */
+    /**
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $options
+     */
     private static function graph(string $root, array $config, array $options): int
     {
         $result = (new Compiler($root, $config))->compile();
@@ -380,7 +390,10 @@ final class Console
         return 0;
     }
 
-    /** @param array<string, mixed> $config */
+    /**
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $options
+     */
     private static function dev(string $root, array $config, array $options): int
     {
         $entry = $root . '/public/index.php';

@@ -51,7 +51,10 @@ final class ProjectAutoloader
         });
     }
 
-    /** @return list<string> */
+    /**
+     * @param array<string, mixed> $config
+     * @return list<string>
+     */
     public function paths(array $config): array
     {
         $paths = $config['paths'] ?? ['app'];

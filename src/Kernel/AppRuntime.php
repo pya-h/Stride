@@ -13,6 +13,17 @@ use Throwable;
 
 abstract class AppRuntime
 {
+    /** @param array<string, string|null> $params */
+    abstract public function dispatch(int $route, Request $request, array $params): Response;
+
+    abstract public function router(): Router;
+
+    /** @return list<\Stride\Http\MiddlewareInterface> */
+    abstract public function globalMiddleware(): array;
+
+    abstract public function exceptionHandler(): ?\Stride\Http\ExceptionHandler;
+
+    /** @param class-string<\BackedEnum>|null $enum */
     protected function queryValue(
         Request $request,
         string $name,
@@ -30,12 +41,9 @@ abstract class AppRuntime
         }
 
         $value = $request->query[$name];
-        if (!is_scalar($value)) {
-            throw new ValidationException([$name => ['scalar']]);
-        }
 
         if ($enum !== null) {
-            $converted = $this->enumValue(is_string($value) ? $value : (string) $value, $enum);
+            $converted = $this->enumValue($value, $enum);
             if ($converted === null) {
                 throw new ValidationException([$name => ['enum']]);
             }
@@ -44,11 +52,11 @@ abstract class AppRuntime
         }
 
         if ($type === 'string') {
-            return (string) $value;
+            return $value;
         }
 
         if ($type === 'int') {
-            if (preg_match('/^-?\d+$/', (string) $value) !== 1) {
+            if (preg_match('/^-?\d+$/', $value) !== 1) {
                 throw new ValidationException([$name => ['int']]);
             }
 
@@ -56,7 +64,7 @@ abstract class AppRuntime
         }
 
         if ($type === 'float') {
-            if (!is_numeric((string) $value)) {
+            if (!is_numeric($value)) {
                 throw new ValidationException([$name => ['float']]);
             }
 
@@ -64,7 +72,7 @@ abstract class AppRuntime
         }
 
         if ($type === 'bool') {
-            $converted = match (strtolower((string) $value)) {
+            $converted = match (strtolower($value)) {
                 '1', 'true', 'on', 'yes' => true,
                 '0', 'false', 'off', 'no' => false,
                 default => null,
@@ -89,7 +97,11 @@ abstract class AppRuntime
         return $value;
     }
 
-    /** @template T of \BackedEnum @param class-string<T> $enum @return T|null */
+    /**
+     * @template T of \BackedEnum
+     * @param class-string<T> $enum
+     * @return T|null
+     */
     protected function enumValue(int|string $value, string $enum): ?\BackedEnum
     {
         return Enums::from($value, $enum);

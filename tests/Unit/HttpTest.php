@@ -33,7 +33,7 @@ test('response header mutation clones instead of mutating', function (): void {
 
 test('response rejects crlf and invalid header names', function (): void {
     assertThrows(InvalidArgumentException::class, static fn (): Response => Response::text('x')->withHeader('X-Test', "a\r\nInjected: 1"));
-    assertThrows(InvalidArgumentException::class, static fn (): Response => Response::text('x')->withHeader("Bad Name", 'x'));
+    assertThrows(InvalidArgumentException::class, static fn (): Response => Response::text('x')->withHeader('Bad Name', 'x'));
 });
 
 test('request headers are case insensitive', function (): void {

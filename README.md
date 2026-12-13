@@ -119,7 +119,9 @@ root config         phpunit.xml.dist, phpstan.neon, .php-cs-fixer.php, .github/
 are measured on one machine (Intel i7-4720HQ, Linux, PHP 8.4.28 CLI, opcache off for
 CLI), not modeled; raw output is in `bench/results/`. Key facts: matching stays flat
 (~0.2 µs static, ~1.3 µs dynamic, ~1.9 µs for a miss) up to 5,000 routes; the warm boot
-is ~80 µs.
+is ~80 µs. A router-only native comparison (`bench/native.php`, extension required) shows
+the native engine ~1.7× faster on dynamic matches and ~1.5× on misses, but ~2× slower on
+static lookups at 5,000 routes, so it stays optional.
 
 ## Limitations (honest)
 

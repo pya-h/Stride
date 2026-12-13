@@ -5,8 +5,8 @@ declare(strict_types=1);
 require dirname(__DIR__) . '/src/autoload.php';
 
 use Stride\Application;
-use Stride\Compiler\Compiler;
 use Stride\Compiler\CompilationResult;
+use Stride\Compiler\Compiler;
 use Stride\Http\Request;
 use Stride\Http\Response;
 

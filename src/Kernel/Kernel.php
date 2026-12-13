@@ -12,7 +12,7 @@ use Throwable;
 final class Kernel
 {
     public function __construct(
-        private readonly object $app,
+        private readonly AppRuntime $app,
         private readonly Router $router,
         private readonly ExceptionHandler $exceptionHandler,
     ) {}

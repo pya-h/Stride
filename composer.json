@@ -22,7 +22,11 @@
     "autoload-dev": {
         "psr-4": {
             "Stride\\Tests\\": "tests/",
-            "Stride\\PhpUnit\\": "phpunit/"
+            "Stride\\PhpUnit\\": "phpunit/",
+            "App\\": "skeleton/app/",
+            "Example\\Hello\\": "examples/hello/app/",
+            "Example\\Tasks\\": "examples/tasks/app/",
+            "Example\\Testing\\": "examples/testing/app/"
         }
     },
     "bin": [

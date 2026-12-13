@@ -15,6 +15,7 @@ use function Stride\Tests\assertTrue;
 use function Stride\Tests\buildProject;
 use function Stride\Tests\test;
 
+/** @return array<string, string> */
 function featureFiles(): array
 {
     return [
@@ -260,7 +261,7 @@ PHP,
 }
 
 /**
- * @return array{Stride\Testing\TestClient, string}
+ * @return array{\Stride\Testing\TestClient, string}
  */
 function featureClient(bool $debug = false): array
 {

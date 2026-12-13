@@ -70,6 +70,10 @@ function simpleController(string $method = ''): string
     return controllerSource('/', $method);
 }
 
+/**
+ * @param array<string, string> $files
+ * @param array<string, mixed> $config
+ */
 function compileFixture(string $name, array $files, array $config = []): CompilationResult
 {
     return compileProject(project($name, $files, $config));
@@ -362,7 +366,7 @@ test('literal Urls::to calls must include required and only known parameters', f
         'app/Linker.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Http\\Urls;\n\nfinal class Linker\n{\n    public function __construct(private readonly Urls \$urls) {}\n\n    public function one(): string\n    {\n        return \$this->urls->to('users.show');\n    }\n\n    public function two(): string\n    {\n        return \$this->urls->to('users.show', ['tab' => 'posts']);\n    }\n\n    public function three(): string\n    {\n        return \$this->urls->to('users.show', ['id' => 1, 'extra' => 2]);\n    }\n}\n",
     ]);
 
-    assertDiagnostic($result, "missing required parameters");
+    assertDiagnostic($result, 'missing required parameters');
     assertDiagnostic($result, "missing required parameter 'id'");
     assertDiagnostic($result, "unknown parameter 'extra'");
 });

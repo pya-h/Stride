@@ -7,6 +7,4 @@ namespace Stride\Attributes;
 use Attribute;
 
 #[Attribute(Attribute::TARGET_PARAMETER)]
-final readonly class Optional
-{
-}
+final readonly class Optional {}

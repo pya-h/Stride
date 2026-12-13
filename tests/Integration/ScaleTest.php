@@ -11,6 +11,7 @@ use function Stride\Tests\assertSame;
 use function Stride\Tests\buildProject;
 use function Stride\Tests\test;
 
+/** @return array<string, string> */
 function manyRoutes(): array
 {
     $methods = '';

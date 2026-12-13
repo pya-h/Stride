@@ -4,5 +4,8 @@ parameters:
         - src
         - tests
         - phpunit
+    excludePaths:
+        analyse:
+            - tests/Fixtures
     treatPhpDocTypesAsCertain: false
     reportUnmatchedIgnoredErrors: true

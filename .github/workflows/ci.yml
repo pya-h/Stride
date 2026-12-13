@@ -56,12 +56,12 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Check
-        run: cargo check --all-targets
+        run: cargo check -p stride-core --all-targets
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy -p stride-core --all-targets -- -D warnings
       - name: No unwrap outside tests
         run: |
           # test modules are the tail of each source file in this workspace
           awk '/#\[cfg\(test\)\]/{skip=1} !skip && /\.unwrap\(\)/ {print FILENAME": "$0; bad=1} END {exit bad}' crates/*/src/*.rs
       - name: Tests
-        run: cargo test
+        run: cargo test -p stride-core

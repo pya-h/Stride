@@ -44,7 +44,10 @@ final class Config
         return $this->typed($path, 'bool', $default, static fn (mixed $v): bool => is_bool($v));
     }
 
-    /** @return array<mixed> */
+    /**
+     * @param array<mixed>|null $default
+     * @return array<mixed>
+     */
     public function array(string $path, ?array $default = null): array
     {
         return $this->typed($path, 'array', $default, static fn (mixed $v): bool => is_array($v));

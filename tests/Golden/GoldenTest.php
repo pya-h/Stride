@@ -17,6 +17,7 @@ use function Stride\Tests\repositoryRoot;
 use function Stride\Tests\test;
 use function Stride\Tests\writeFiles;
 
+/** @return array<string, string> */
 function goldenFiles(): array
 {
     return [
@@ -150,6 +151,17 @@ test('routes.json has stable ids and sorted routes', function (): void {
     assertSame('POST', $routes['routes'][1]['method']);
     assertSame(1, $routes['routes'][0]['id']);
     assertSame(2, $routes['routes'][1]['id']);
+});
+
+test('the preload script boots the autoloader before the app', function (): void {
+    $root = project('golden-preload', goldenFiles());
+    $result = compileProject($root);
+    writeFiles($root, ['var/cache/stride/preload.php' => $result->preloadFile]);
+
+    assertContains('$root = dirname(__DIR__, 3);', $result->preloadFile);
+    assertContains('vendor/autoload.php', $result->preloadFile);
+    assertContains("require_once __DIR__ . '/app.php';", $result->preloadFile);
+    assertContains('No syntax errors', lintFile($root . '/var/cache/stride/preload.php'));
 });
 
 test('the runtime has no reflection', function (): void {

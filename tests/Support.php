@@ -100,6 +100,7 @@ function project(string $name, array $files, array $config = []): string
     return $root;
 }
 
+/** @param array<string, mixed>|null $config */
 function compileProject(string $root, ?array $config = null): CompilationResult
 {
     $config ??= require $root . '/config/app.php';
@@ -107,6 +108,11 @@ function compileProject(string $root, ?array $config = null): CompilationResult
     return (new Compiler($root, $config))->compile();
 }
 
+/**
+ * @param array<string, string> $files
+ * @param array<string, mixed> $config
+ * @return array{string, CompilationResult}
+ */
 function buildProject(string $name, array $files, array $config = []): array
 {
     $root = project($name, $files, $config);
@@ -220,7 +226,10 @@ function assertNoDiagnostics(CompilationResult $result): void
     }
 }
 
-/** @return array{code: int, stdout: string, stderr: string} */
+/**
+ * @param list<string> $command
+ * @return array{code: int, stdout: string, stderr: string}
+ */
 function runCommand(array $command, ?string $cwd = null): array
 {
     $descriptors = [

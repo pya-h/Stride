@@ -35,7 +35,27 @@ final class CodeGenerator
         $app = $this->generateApp($namespace, $appClass);
         $routesJson = $this->generateRoutesJson();
         $manifest = $this->generateManifest($namespace, $appClass);
-        $preload = "<?php\n\ndeclare(strict_types=1);\n\nrequire_once __DIR__ . '/app.php';\n";
+        $preload = <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+// opcache.preload runs before the app, so it has to find the autoloader itself
+$root = dirname(__DIR__, 3);
+$autoload = getenv('STRIDE_AUTOLOAD');
+if (is_string($autoload) && $autoload !== '' && is_file($autoload)) {
+    require $autoload;
+} elseif (is_file($root . '/vendor/autoload.php')) {
+    require $root . '/vendor/autoload.php';
+} elseif (is_file(dirname($root) . '/src/autoload.php')) {
+    require dirname($root) . '/src/autoload.php';
+} else {
+    return;
+}
+
+require_once __DIR__ . '/app.php';
+
+PHP;
 
         return [$app, $routesJson, $manifest, $preload];
     }
@@ -178,7 +198,7 @@ final class CodeGenerator
 
         $lines[] = '    public function router(): \\Stride\\Kernel\\Router';
         $lines[] = '    {';
-        $lines[] = '        return new \\Stride\\Kernel\\Router(self::ROUTE_STATIC, self::ROUTE_TREE, self::ROUTE_TABLE);';
+        $lines[] = '        return new \\Stride\\Kernel\\Router(self::ROUTE_STATIC, self::ROUTE_TREE, self::ROUTE_TABLE, ' . var_export($this->graph->engine, true) . ');';
         $lines[] = '    }';
         $lines[] = '';
 
@@ -475,7 +495,7 @@ final class CodeGenerator
     private function finishCode(RouteDefinition $route): string
     {
         $contract = $route->response;
-        $status = $contract?->status ?? 200;
+        $status = $contract === null ? 200 : $contract->status;
         $contentType = $contract?->contentType;
         $contentArgument = $contentType === null ? 'null' : var_export($contentType, true);
 

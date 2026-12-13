@@ -8,7 +8,7 @@ final class PathParser
 {
     private const TYPES = ['int', 'uuid', 'slug', 'alpha', 'alnum', 'string'];
 
-    /** @param list<string> $parts */
+    /** @param string ...$parts */
     public static function join(string ...$parts): string
     {
         $path = '';
@@ -180,7 +180,6 @@ final class PathParser
         return $path === '' ? '/' : $path;
     }
 
-    /** @param list<RouteParam> $params */
     public static function parentShape(string $shape): string
     {
         $position = strrpos($shape, '/');

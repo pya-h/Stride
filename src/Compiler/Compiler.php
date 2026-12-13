@@ -24,6 +24,7 @@ use Stride\Attributes\Provider;
 use Stride\Attributes\Put;
 use Stride\Attributes\Query;
 use Stride\Attributes\Response;
+use Stride\Attributes\RouteVerb;
 use Stride\Attributes\Throws;
 use Stride\Attributes\Version;
 use Stride\Http\ExceptionHandler;
@@ -146,7 +147,10 @@ final class Compiler
         return $this->result();
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * @param array<string, mixed> $config
+     * @return array<string, mixed>
+     */
     private function mergeConfig(array $config): array
     {
         $defaults = [
@@ -187,11 +191,7 @@ final class Compiler
             if (!$this->classExists($class->class)) {
                 continue;
             }
-            try {
-                $reflection = new ReflectionClass($class->class);
-            } catch (Throwable) {
-                continue;
-            }
+            $reflection = new ReflectionClass($class->class);
             $attribute = $this->attribute($reflection, Module::class);
             if ($attribute === null) {
                 continue;
@@ -444,8 +444,8 @@ final class Compiler
                 $declared = [];
                 foreach ($verbs as $attributeClass => $verbName) {
                     $attribute = $this->attribute($method, $attributeClass);
-                    if ($attribute !== null) {
-                        $declared[] = [$verbName, $attribute->path];
+                    if ($attribute instanceof RouteVerb) {
+                        $declared[] = [$verbName, $attribute->path()];
                     }
                 }
                 if (count($declared) > 1) {
@@ -471,6 +471,7 @@ final class Compiler
                     [$verb, $path] = $inferred;
                 }
 
+                $pathError = null;
                 $parsed = (new PathParser())->parse(
                     PathParser::join(
                         (string) ($this->config['prefix'] ?? ''),
@@ -478,10 +479,10 @@ final class Compiler
                         $controller->prefix,
                         (string) $path,
                     ),
-                    $error,
+                    $pathError,
                 );
                 if ($parsed === null) {
-                    $this->diagnostics->error('invalid route path: ' . $error, $method->getFileName() ?: null, $method->getStartLine() ?: null);
+                    $this->diagnostics->error('invalid route path: ' . $pathError, $method->getFileName() ?: null, $method->getStartLine() ?: null);
 
                     continue;
                 }
@@ -571,6 +572,10 @@ final class Compiler
         }
     }
 
+    /**
+     * @param ReflectionClass<object>|ReflectionMethod $reflection
+     * @return list<class-string>
+     */
     private function middlewareClasses(ReflectionClass|ReflectionMethod $reflection, string $module): array
     {
         $classes = [];
@@ -587,6 +592,10 @@ final class Compiler
         return $classes;
     }
 
+    /**
+     * @param ReflectionClass<object> $controller
+     * @return array{0: string, 1: string}|null
+     */
     private function inferConventionRoute(ReflectionClass $controller, ReflectionMethod $method, Controller $attribute): ?array
     {
         $enabled = $attribute->inferRoutes || (bool) ($this->config['inference']['convention_routing'] ?? false);
@@ -1006,7 +1015,7 @@ final class Compiler
         }
         $body = substr($literal, 1, -1);
 
-        return $quote === '"' ? stripcslashes($body) : str_replace(["\\\\", "\\'"], ["\\", "'"], $body);
+        return $quote === '"' ? stripcslashes($body) : str_replace(['\\\\', "\\'"], ['\\', "'"], $body);
     }
 
     private function checkControllerRegistration(): void
@@ -1015,11 +1024,7 @@ final class Compiler
             if ($class->kind !== 'class' || !$this->classExists($class->class)) {
                 continue;
             }
-            try {
-                $reflection = new ReflectionClass($class->class);
-            } catch (Throwable) {
-                continue;
-            }
+            $reflection = new ReflectionClass($class->class);
             if ($this->attribute($reflection, Controller::class) === null) {
                 continue;
             }
@@ -1515,76 +1520,66 @@ final class Compiler
                 }
             }
             foreach ($parameter->getAttributes() as $attribute) {
-                $name = TypeName::short($attribute->getName());
                 try {
                     $instance = $attribute->newInstance();
                 } catch (Throwable $error) {
                     $this->diagnostics->error('invalid validation attribute on $' . $parameter->getName() . ': ' . $error->getMessage(), $file, $line);
                     continue;
                 }
-                switch ($name) {
-                    case 'Min':
-                    case 'Max':
-                        if (!in_array($typeName, ['int', 'float'], true)) {
-                            $this->diagnostics->error($name . ' requires an int or float property: $' . $parameter->getName(), $file, $line);
+                if ($instance instanceof Min || $instance instanceof Max) {
+                    if (!in_array($typeName, ['int', 'float'], true)) {
+                        $this->diagnostics->error(TypeName::short($instance::class) . ' requires an int or float property: $' . $parameter->getName(), $file, $line);
+                        continue;
+                    }
+                    $rules[] = ['rule' => $instance instanceof Min ? 'min' : 'max', 'arg' => $instance->value];
+                } elseif ($instance instanceof MinLength || $instance instanceof MaxLength) {
+                    if ($typeName !== 'string') {
+                        $this->diagnostics->error(TypeName::short($instance::class) . ' requires a string property: $' . $parameter->getName(), $file, $line);
+                        continue;
+                    }
+                    $rules[] = ['rule' => $instance instanceof MinLength ? 'minLength' : 'maxLength', 'arg' => $instance->value];
+                } elseif ($instance instanceof Email) {
+                    if ($typeName !== 'string') {
+                        $this->diagnostics->error('Email requires a string property: $' . $parameter->getName(), $file, $line);
+                        continue;
+                    }
+                    $rules[] = ['rule' => 'email', 'arg' => null];
+                } elseif ($instance instanceof Regex) {
+                    if ($typeName !== 'string') {
+                        $this->diagnostics->error('Regex requires a string property: $' . $parameter->getName(), $file, $line);
+                        continue;
+                    }
+                    if (@preg_match($instance->pattern, '') === false) {
+                        $this->diagnostics->error('invalid regex pattern on $' . $parameter->getName(), $file, $line);
+                        continue;
+                    }
+                    $rules[] = ['rule' => 'regex', 'arg' => $instance->pattern];
+                } elseif ($instance instanceof In) {
+                    if ($typeName === 'array') {
+                        $this->diagnostics->error('In requires a scalar or enum property: $' . $parameter->getName(), $file, $line);
+                        continue;
+                    }
+                    $backing = $enum === null ? $typeName : $this->enumBackingType($enum);
+                    foreach ($instance->values as $value) {
+                        $compatible = match ($backing) {
+                            'int' => is_int($value),
+                            'float' => is_int($value) || is_float($value),
+                            'string' => is_string($value),
+                            'bool' => is_bool($value),
+                            default => false,
+                        };
+                        if (!$compatible) {
+                            $this->diagnostics->error('In values must match the ' . $typeName . ' property type: $' . $parameter->getName(), $file, $line);
                             continue 2;
                         }
-                        $rules[] = ['rule' => strtolower($name), 'arg' => $instance->value];
-                        break;
-                    case 'MinLength':
-                    case 'MaxLength':
-                        if ($typeName !== 'string') {
-                            $this->diagnostics->error($name . ' requires a string property: $' . $parameter->getName(), $file, $line);
-                            continue 2;
-                        }
-                        $rules[] = ['rule' => $name === 'MinLength' ? 'minLength' : 'maxLength', 'arg' => $instance->value];
-                        break;
-                    case 'Email':
-                        if ($typeName !== 'string') {
-                            $this->diagnostics->error('Email requires a string property: $' . $parameter->getName(), $file, $line);
-                            continue 2;
-                        }
-                        $rules[] = ['rule' => 'email', 'arg' => null];
-                        break;
-                    case 'Regex':
-                        if ($typeName !== 'string') {
-                            $this->diagnostics->error('Regex requires a string property: $' . $parameter->getName(), $file, $line);
-                            continue 2;
-                        }
-                        if (@preg_match($instance->pattern, '') === false) {
-                            $this->diagnostics->error('invalid regex pattern on $' . $parameter->getName(), $file, $line);
-                            continue 2;
-                        }
-                        $rules[] = ['rule' => 'regex', 'arg' => $instance->pattern];
-                        break;
-                    case 'In':
-                        if ($typeName === 'array') {
-                            $this->diagnostics->error('In requires a scalar or enum property: $' . $parameter->getName(), $file, $line);
-                            continue 2;
-                        }
-                        $backing = $enum === null ? $typeName : $this->enumBackingType($enum);
-                        foreach ($instance->values as $value) {
-                            $compatible = match ($backing) {
-                                'int' => is_int($value),
-                                'float' => is_int($value) || is_float($value),
-                                'string' => is_string($value),
-                                'bool' => is_bool($value),
-                                default => false,
-                            };
-                            if (!$compatible) {
-                                $this->diagnostics->error('In values must match the ' . $typeName . ' property type: $' . $parameter->getName(), $file, $line);
-                                continue 3;
-                            }
-                        }
-                        $rules[] = ['rule' => 'in', 'arg' => $instance->values];
-                        break;
-                    case 'Nullable':
-                        if (!$nullable) {
-                            $this->diagnostics->error('#[Nullable] requires a nullable property type (?type): $' . $parameter->getName(), $file, $line);
-                            continue 2;
-                        }
-                        $nullable = true;
-                        break;
+                    }
+                    $rules[] = ['rule' => 'in', 'arg' => $instance->values];
+                } elseif ($instance instanceof Nullable) {
+                    if (!$nullable) {
+                        $this->diagnostics->error('#[Nullable] requires a nullable property type (?type): $' . $parameter->getName(), $file, $line);
+                        continue;
+                    }
+                    $nullable = true;
                 }
             }
 
@@ -1680,6 +1675,7 @@ final class Compiler
         return false;
     }
 
+    /** @phpstan-assert-if-true class-string<\BackedEnum> $class */
     private function isBackedEnum(string $class): bool
     {
         return enum_exists($class) && is_subclass_of($class, \BackedEnum::class);
@@ -1711,11 +1707,18 @@ final class Compiler
         };
     }
 
+    /** @phpstan-assert-if-true class-string $class */
     private function classExists(string $class): bool
     {
         return class_exists($class) || interface_exists($class) || enum_exists($class);
     }
 
+    /**
+     * @template T of object
+     * @param ReflectionClass<object>|ReflectionMethod|ReflectionParameter $reflection
+     * @param class-string<T> $class
+     * @return T|null
+     */
     private function attribute(ReflectionClass|ReflectionMethod|ReflectionParameter $reflection, string $class): ?object
     {
         $attributes = $reflection->getAttributes($class);

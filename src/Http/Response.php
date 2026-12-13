@@ -8,7 +8,7 @@ use JsonException;
 
 final class Response
 {
-    /** reserved for 1.x streaming; null for buffered responses */
+    /** @var iterable<string>|null reserved for 1.x streaming; null for buffered responses */
     public ?iterable $stream = null;
 
     /** @param array<string, string> $headers */

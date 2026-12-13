@@ -10,7 +10,10 @@ use function Stride\Tests\buildSkeleton;
 use function Stride\Tests\repositoryRoot;
 use function Stride\Tests\test;
 
-/** @return array{0: int, 1: string, 2: list<string>} */
+/**
+ * @param array<string, string> $headers
+ * @return array{0: int, 1: string, 2: list<string>}
+ */
 function httpRequest(string $method, string $url, string $body = '', array $headers = []): array
 {
     $lines = [];
@@ -27,7 +30,7 @@ function httpRequest(string $method, string $url, string $body = '', array $head
         ],
     ]);
     $responseBody = @file_get_contents($url, false, $context);
-    $responseHeaders = $http_response_header ?? [];
+    $responseHeaders = $http_response_header;
     $status = 0;
     foreach ($responseHeaders as $line) {
         if (preg_match('#^HTTP/\S+\s+(\d{3})#', $line, $match) === 1) {

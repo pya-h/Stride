@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace Stride\Tests;
 
-final class AssertionFailed extends \RuntimeException
-{
-}
+final class AssertionFailed extends \RuntimeException {}
 
 final class Harness
 {
@@ -71,11 +69,13 @@ function assertNotNull(mixed $actual, string $message = ''): void
     }
 }
 
+/** @param array<mixed> $actual */
 function assertCount(int $expected, array $actual, string $message = ''): void
 {
     assertSame($expected, count($actual), $message);
 }
 
+/** @param array<mixed> $array */
 function assertKey(string $key, array $array, string $message = ''): void
 {
     Harness::$assertions++;
@@ -109,6 +109,11 @@ function assertMatches(string $pattern, string $value, string $message = ''): vo
 }
 
 /** @return \Throwable */
+/**
+ * @template T of \Throwable
+ * @param class-string<T> $class
+ * @return T
+ */
 function assertThrows(string $class, callable $callback, string $message = ''): \Throwable
 {
     Harness::$assertions++;

@@ -12,6 +12,11 @@ final class Router
     private const PARAM_KEY = "\0@";
     private const ROUTE_KEY = "\0route";
 
+    /** @var class-string|string the extension class; only loaded when the extension is */
+    private const NATIVE = 'Stride\\Rt\\Router';
+
+    private readonly bool $native;
+
     /**
      * @param array<string, array<string, int>> $static
      * @param array<string, array<string, mixed>> $tree
@@ -21,13 +26,44 @@ final class Router
         private readonly array $static,
         private readonly array $tree,
         private readonly array $routes,
-    ) {}
+        string $engine = 'auto',
+    ) {
+        $this->native = $engine !== 'php'
+            && extension_loaded(\Stride\Engine\NativeEngine::EXTENSION)
+            && class_exists(self::NATIVE);
+
+        if ($this->native) {
+            $native = self::NATIVE;
+            $native::load($this->nativeRoutes());
+        }
+    }
+
+    /** Which matcher this app instance actually uses: 'php' or 'native'. */
+    public function engine(): string
+    {
+        return $this->native ? 'native' : 'php';
+    }
 
     /**
      * @return array{route: int, params: array<string, string|null>}
      */
     public function match(string $method, string $path): array
     {
+        if ($this->native) {
+            $native = self::NATIVE;
+            $found = $native::match($method, $path);
+            if ($found !== null) {
+                return $found;
+            }
+
+            $allow = $this->allow($path);
+            if ($allow !== []) {
+                throw new HttpException(405, 'Method not allowed.', 'method_not_allowed', ['allow' => implode(', ', $allow)]);
+            }
+
+            throw new HttpException(404, 'Not found.', 'not_found');
+        }
+
         $result = $this->matchMethod($method, $path);
         if ($result === null && $method === 'HEAD') {
             $result = $this->matchMethod('GET', $path);
@@ -48,6 +84,12 @@ final class Router
     /** @return list<string> */
     public function allow(string $path): array
     {
+        if ($this->native) {
+            $native = self::NATIVE;
+
+            return $native::allowed($path);
+        }
+
         $allowed = [];
         foreach (['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as $method) {
             if ($this->matchMethod($method, $path) !== null) {
@@ -61,6 +103,22 @@ final class Router
         sort($allowed);
 
         return $allowed;
+    }
+
+    private function nativeRoutes(): string
+    {
+        $document = ['schema' => 2, 'routes' => []];
+        foreach ($this->routes as $id => $route) {
+            $document['routes'][] = [
+                'id' => $id,
+                'method' => $route['method'],
+                'path' => $route['path'],
+                'params' => (object) $route['params'],
+                'name' => $route['name'],
+            ];
+        }
+
+        return json_encode($document, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
     }
 
     /**

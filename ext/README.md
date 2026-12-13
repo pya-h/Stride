@@ -5,6 +5,7 @@ The Rust side of Stride. Design: `docs/MODEL.md` §13.
 ```text
 Cargo.toml            workspace (edition 2024, toolchain pinned in rust-toolchain.toml)
 crates/stride-core/   route table loader + matcher, parity-tested against the PHP router
+crates/stride-ext/    ext-php-rs binding: Stride\Rt\Router (load/match/allowed/version)
 ```
 
 `stride-core` parses the generated `routes.json` (schema 2) and matches requests with the
@@ -15,13 +16,32 @@ The shared fixtures in `../tests/Fixtures/native/` are consumed by both this cra
 (`cargo test -p stride-core --test parity`) and the PHP suite
 (`tests/Integration/NativeParityTest.php`), so a semantic drift fails on either side.
 
+## Build and test
+
 ```bash
 cd ext
 cargo test
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
+cargo build --release -p stride-ext
 ```
 
-**Not built here:** the `stride-ext` PHP extension (`ext-php-rs`) needs `php-config`,
-`phpize` and the PHP headers, which are not installed on every machine. Until they are,
-the native engine stays unavailable and Stride runs on the PHP engine.
+Building `stride-ext` needs `php-config`, `phpize` and the PHP headers (`php8.4-dev` on
+Debian/Kali), plus a C toolchain.
+
+## Loading the extension
+
+The extension is loaded per process; nothing is installed system-wide:
+
+```bash
+php -d extension=$PWD/ext/target/release/libstride_ext.so bin/stride check --root skeleton
+php -d extension=$PWD/ext/target/release/libstride_ext.so tests/run.php
+php -d extension=$PWD/ext/target/release/libstride_ext.so bench/native.php
+```
+
+The module registers as `stride` (`extension_loaded('stride')`); `stride doctor` reports
+whether it is loaded and which engine an artifact selects. With `engine: auto` the
+compiled app uses the native router when the extension is loaded and the PHP router
+otherwise; `--engine=php` forces the PHP engine.
+
+A PIE package is the planned distribution path once the extension is stable.

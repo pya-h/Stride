@@ -7,6 +7,4 @@ namespace Parity;
 use Stride\Attributes\Module;
 
 #[Module(controllers: [C::class])]
-final class AppModule
-{
-}
+final class AppModule {}

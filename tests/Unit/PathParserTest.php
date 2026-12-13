@@ -9,11 +9,11 @@ use Stride\Compiler\PathParser;
 use function Stride\Tests\assertCount;
 use function Stride\Tests\assertNull;
 use function Stride\Tests\assertSame;
-use function Stride\Tests\assertThrows;
+use function Stride\Tests\fail;
 use function Stride\Tests\test;
 
 test('path parser accepts a static path', function (): void {
-    $parsed = (new PathParser())->parse('/users');
+    $parsed = (new PathParser())->parse('/users') ?? fail('cannot parse /users');
 
     assertSame('/users', $parsed->path);
     assertSame('/users', $parsed->shape);
@@ -21,7 +21,7 @@ test('path parser accepts a static path', function (): void {
 });
 
 test('path parser records typed parameters and shapes', function (): void {
-    $parsed = (new PathParser())->parse('/users/{id:int}/posts/{slug:slug}');
+    $parsed = (new PathParser())->parse('/users/{id:int}/posts/{slug:slug}') ?? fail('cannot parse the typed path');
 
     assertSame('/users/{id:int}/posts/{slug:slug}', $parsed->path);
     assertSame('/users/{}/posts/{}', $parsed->shape);
@@ -32,7 +32,7 @@ test('path parser records typed parameters and shapes', function (): void {
 });
 
 test('path parser accepts an optional final parameter with a default', function (): void {
-    $parsed = (new PathParser())->parse('/users/{page:int=2}');
+    $parsed = (new PathParser())->parse('/users/{page:int=2}') ?? fail('cannot parse the optional path');
 
     assertCount(1, $parsed->params);
     assertSame(true, $parsed->params[0]->optional);
@@ -41,7 +41,7 @@ test('path parser accepts an optional final parameter with a default', function 
 });
 
 test('path parser accepts int range constraints', function (): void {
-    $parsed = (new PathParser())->parse('/users/{id:int(min=1,max=99)}');
+    $parsed = (new PathParser())->parse('/users/{id:int(min=1,max=99)}') ?? fail('cannot parse the ranged path');
 
     assertSame(1, $parsed->params[0]->min);
     assertSame(99, $parsed->params[0]->max);

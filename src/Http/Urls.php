@@ -35,9 +35,10 @@ final class Urls
             }
 
             throw new InvalidArgumentException("Missing parameter '{$param}' for route '{$name}'.");
-        }, $route['path']);
+        }, $route['path']) ?? throw new InvalidArgumentException('Cannot build the URL path.');
 
-        $path = preg_replace('#/+#', '/', (string) $path);
+        $path = preg_replace('#/+#', '/', $path)
+            ?? throw new InvalidArgumentException('Cannot normalize the generated URL path.');
         if ($path === '') {
             $path = '/';
         }

@@ -13,6 +13,7 @@ use Stride\Http\HttpException;
 use Stride\Http\MiddlewareInterface;
 use Stride\Http\Request;
 use Stride\Http\Response;
+use Stride\Kernel\AppRuntime;
 use Stride\Kernel\Kernel;
 use Stride\Kernel\Router;
 use Throwable;
@@ -24,9 +25,9 @@ final class Application
     /** @var Closure(Request): Response */
     private Closure $pipeline;
 
-    /** @param array<string, mixed> $config */
+    /** @param list<MiddlewareInterface> $globalMiddleware */
     private function __construct(
-        private readonly object $app,
+        private readonly AppRuntime $app,
         private readonly Config $config,
         Router $router,
         ExceptionHandler $exceptionHandler,
@@ -87,6 +88,9 @@ final class Application
 
         $config = new Config($configValues);
         $app = $appClass::create($configValues);
+        if (!$app instanceof AppRuntime) {
+            throw new \RuntimeException('Stride artifact class is not an app runtime: ' . $appClass . '; rebuild it.');
+        }
 
         $exceptionHandler = $app->exceptionHandler();
         if (!$exceptionHandler instanceof ExceptionHandler) {

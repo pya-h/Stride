@@ -1,0 +1,14 @@
+[package]
+name = "stride-ext"
+description = "PHP extension exposing the Stride native router"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "stride_ext"
+crate-type = ["cdylib"]
+
+[dependencies]
+ext-php-rs = "0.16"
+stride-core = { path = "../stride-core" }

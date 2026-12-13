@@ -9,6 +9,7 @@ final class ServiceDefinition
     /** @var list<Dependency> */
     public array $dependencies = [];
 
+    /** @param class-string $class @param class-string $module */
     public function __construct(
         public readonly string $class,
         public readonly string $module,

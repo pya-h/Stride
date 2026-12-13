@@ -16,7 +16,7 @@ final class PhpEngine implements Engine
         return true;
     }
 
-    public function version(): ?string
+    public function version(): string
     {
         return PHP_VERSION;
     }
