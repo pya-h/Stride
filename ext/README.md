@@ -36,7 +36,7 @@ The extension is loaded per process; nothing is installed system-wide:
 ```bash
 php -d extension=$PWD/ext/target/release/libstride_ext.so bin/stride check --root skeleton
 php -d extension=$PWD/ext/target/release/libstride_ext.so tests/run.php
-php -d extension=$PWD/ext/target/release/libstride_ext.so bench/native.php
+php -d extension=$PWD/ext/target/release/libstride_ext.so bench/engines.php
 ```
 
 The module registers as `stride` (`extension_loaded('stride')`); `stride doctor` reports
