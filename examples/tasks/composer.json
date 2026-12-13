@@ -1,0 +1,27 @@
+{
+    "name": "stride/example-tasks",
+    "description": "A multi-module Stride REST API",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "stride/framework": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "Example\\Tasks\\": "app/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../..",
+            "options": {
+                "symlink": true
+            }
+        }
+    ]
+}

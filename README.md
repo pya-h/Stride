@@ -31,6 +31,10 @@ php bin/stride dev --root skeleton
 `dev` builds the app and serves it with `php -S`. The skeleton also has
 `skeleton/public/index.php` and `skeleton/server.php` for manual serving.
 
+Smaller, focused apps live in [`examples/`](examples/): `hello` (the smallest complete
+app), `tasks` (a multi-module REST API) and `testing` (a `TestClient` suite). See
+[`examples/README.md`](examples/README.md).
+
 ## CLI
 
 | Command | Purpose |
@@ -100,6 +104,7 @@ src/                 framework: Attributes, Compiler, Kernel, Http, Validation,
 tests/               plain-PHP suite (unit, compiler, integration, golden, scale)
 bench/               microbenchmark harness and results
 skeleton/            example app
+examples/            focused example apps (hello, tasks, testing)
 docs/                MODEL.md, EXAMPLES.md, UPGRADE.md, bench/COMPARISON.md
 root config         phpunit.xml.dist, phpstan.neon, .php-cs-fixer.php, .github/
 .stuff/              private planning notes (never committed)

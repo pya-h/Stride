@@ -1,0 +1,27 @@
+# Stride examples
+
+Runnable apps that show how the framework is used. Each example is its own project root
+with `config/app.php`, `app/` sources and a `composer.json` PSR-4 mapping. Composer is not
+required: without `vendor/autoload.php` the framework falls back to its own autoloader.
+
+| Example | What it shows |
+|---|---|
+| [`hello/`](hello/) | The smallest complete app: one module, one controller, static and typed dynamic routes, query parameters with defaults. |
+| [`tasks/`](tasks/) | A multi-module REST API: interface binding, DTO validation with enums, `#[Throws]`, `#[Response]` shapes, middleware, named routes + `Urls::to()`, a request-scoped provider, `#[Cache]`. |
+| [`testing/`](testing/) | A small app with a plain-PHP `TestClient` suite: status codes, JSON shapes, validation errors, `HEAD`, `OPTIONS`. |
+
+Build and check any example with the repository CLI:
+
+```bash
+php bin/stride build --root examples/hello
+php bin/stride check --root examples/tasks
+php bin/stride routes --root examples/tasks
+```
+
+Serve one with the PHP built-in server (the front controller acts as the router):
+
+```bash
+php -S 127.0.0.1:8080 examples/hello/public/index.php
+```
+
+Every example has its own `README.md` with its routes and commands.

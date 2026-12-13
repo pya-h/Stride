@@ -7,6 +7,7 @@ namespace Stride\Kernel;
 use Stride\Http\HttpException;
 use Stride\Http\Request;
 use Stride\Http\Response;
+use Stride\Validation\Enums;
 use Stride\Validation\ValidationException;
 use Throwable;
 
@@ -91,21 +92,7 @@ abstract class AppRuntime
     /** @template T of \BackedEnum @param class-string<T> $enum @return T|null */
     protected function enumValue(int|string $value, string $enum): ?\BackedEnum
     {
-        try {
-            $converted = $enum::tryFrom(is_int($value) ? $value : (string) $value);
-        } catch (Throwable) {
-            $converted = null;
-        }
-
-        if ($converted === null && is_numeric((string) $value)) {
-            try {
-                $converted = $enum::tryFrom((int) $value);
-            } catch (Throwable) {
-                $converted = null;
-            }
-        }
-
-        return $converted;
+        return Enums::from($value, $enum);
     }
 
     protected function toResponse(mixed $value, int $status, ?string $contentType = null): Response

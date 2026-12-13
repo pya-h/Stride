@@ -596,7 +596,7 @@ final class CodeGenerator
 
         if ($property->enumClass !== null) {
             $lines[] = '    if (is_string(' . $var . ') || is_int(' . $var . ')) {';
-            $lines[] = '        ' . $var . ' = $this->enumValue(' . $var . ', \\' . $property->enumClass . '::class);';
+            $lines[] = '        ' . $var . ' = \\Stride\\Validation\\Enums::from(' . $var . ', \\' . $property->enumClass . '::class);';
             $lines[] = '    }';
             $lines[] = '    if (!' . $var . ' instanceof \\' . $property->enumClass . ') {';
             $lines[] = '        $errors[' . $key . '][] = \'enum\';';
@@ -703,7 +703,10 @@ final class CodeGenerator
                         $node[self::PARAM_KEY] = [];
                     }
                     $node = &$node[self::PARAM_KEY];
-                    $node[self::ROUTE_KEY] = $route->id;
+                    // a param node can also be a prefix of longer routes; only the route that ends here owns it
+                    if ($index === $count - 1) {
+                        $node[self::ROUTE_KEY] = $route->id;
+                    }
                     continue;
                 }
 

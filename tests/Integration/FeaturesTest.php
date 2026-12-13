@@ -42,11 +42,13 @@ declare(strict_types=1);
 
 namespace {{NS}};
 
+use Stride\Attributes\Body;
 use Stride\Attributes\Cache;
 use Stride\Attributes\Controller;
 use Stride\Attributes\Deprecated;
 use Stride\Attributes\Get;
 use Stride\Attributes\Name;
+use Stride\Attributes\Post;
 use Stride\Attributes\Response;
 use Stride\Attributes\Version;
 use Stride\Http\Urls;
@@ -126,6 +128,42 @@ final class C
     {
         return ['q' => $query->q, 'page' => $query->page, 'limit' => $query->limit];
     }
+
+    #[Get('/tree/{id:int}')]
+    public function tree(int $id): array
+    {
+        return ['route' => 'show', 'id' => $id];
+    }
+
+    #[Get('/tree/{id:int}/link')]
+    public function treeLink(int $id): array
+    {
+        return ['route' => 'link', 'id' => $id];
+    }
+
+    #[Post('/enum-body')]
+    public function enumBody(#[Body] StatusDto $dto): array
+    {
+        return ['status' => $dto->status->value, 'tag' => $dto->tag];
+    }
+}
+PHP,
+        'app/StatusDto.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Validation\Attributes\In;
+
+final readonly class StatusDto
+{
+    public function __construct(
+        public Status $status,
+        #[In(['a', 'b'])]
+        public string $tag = 'a',
+    ) {}
 }
 PHP,
         'app/Status.php' => <<<'PHP'
@@ -253,6 +291,27 @@ test('backed enum query parameters are converted', function (): void {
     assertSame(['status' => 'active'], json_decode($client->get('/status?status=active')->body, true));
     assertSame(422, $client->get('/status?status=nope')->status);
     assertSame(422, $client->get('/status')->status);
+});
+
+test('backed enum DTO properties are converted by the validator', function (): void {
+    [$client] = featureClient();
+
+    $response = $client->json('POST', '/enum-body', ['status' => 'active']);
+    assertSame(200, $response->status);
+    assertSame(['status' => 'active', 'tag' => 'a'], json_decode($response->body, true));
+
+    $response = $client->json('POST', '/enum-body', ['status' => 'active', 'tag' => 'b']);
+    assertSame(['status' => 'active', 'tag' => 'b'], json_decode($response->body, true));
+
+    assertSame(422, $client->json('POST', '/enum-body', ['status' => 'nope'])->status);
+    assertSame(422, $client->json('POST', '/enum-body', [])->status);
+});
+
+test('a route sharing a param prefix does not shadow its shorter sibling', function (): void {
+    [$client] = featureClient();
+
+    assertSame(['route' => 'show', 'id' => 7], json_decode($client->get('/tree/7')->body, true));
+    assertSame(['route' => 'link', 'id' => 7], json_decode($client->get('/tree/7/link')->body, true));
 });
 
 test('#[Cache] emits cache-control headers', function (): void {

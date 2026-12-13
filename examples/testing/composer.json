@@ -1,0 +1,28 @@
+{
+    "name": "stride/example-testing",
+    "description": "Testing a Stride app with TestClient",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "stride/framework": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "Example\\Testing\\": "app/",
+            "Example\\Testing\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../..",
+            "options": {
+                "symlink": true
+            }
+        }
+    ]
+}
