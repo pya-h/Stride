@@ -28,7 +28,11 @@ cargo build --release -p stride-ext
 ```
 
 Building `stride-ext` needs `php-config`, `phpize` and the PHP headers (`php8.4-dev` on
-Debian/Kali), plus a C toolchain.
+Debian/Kali), a C toolchain, and libclang for bindgen. On machines with several LLVM
+versions installed, point `LIBCLANG_PATH` (and `LLVM_CONFIG_PATH`) at one matching
+installation: bindgen must parse the PHP headers with the builtin headers of the
+libclang it loads, or it fails inside clang's own `xmmintrin.h`. CI pins LLVM 17
+the same way.
 
 ## Loading the extension
 
