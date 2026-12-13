@@ -734,7 +734,7 @@ final class Compiler
         if ($shape === null || $declared === null) {
             return;
         }
-        if (in_array($declared, ['array', 'mixed', 'object', 'stdClass', 'JsonSerializable', 'iterable', 'Traversable', 'Stride\\Http\\Response', 'Response'], true)) {
+        if (in_array($declared, ['array', 'mixed', 'object', 'stdClass', 'JsonSerializable', 'iterable', 'Traversable'], true)) {
             return;
         }
         if (in_array($declared, ['null', 'void', 'never', 'int', 'float', 'string', 'bool'], true)) {
@@ -747,14 +747,16 @@ final class Compiler
 
             return;
         }
-        if (!class_exists($declared) && !interface_exists($declared)) {
-            return;
-        }
-        if (interface_exists($declared) || (class_exists($declared) && (new ReflectionClass($declared))->isAbstract())) {
-            return;
-        }
-        if (is_a($declared, $shape, true) || is_a($shape, $declared, true)) {
-            return;
+        if (class_exists($declared) || interface_exists($declared)) {
+            if (interface_exists($declared) || (new ReflectionClass($declared))->isAbstract()) {
+                return;
+            }
+            if (is_a($declared, 'Stride\\Http\\Response', true)
+                || is_a('Stride\\Http\\Response', $declared, true)
+                || is_a($declared, $shape, true)
+                || is_a($shape, $declared, true)) {
+                return;
+            }
         }
 
         $this->diagnostics->error(
