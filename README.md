@@ -105,6 +105,7 @@ tests/               plain-PHP suite (unit, compiler, integration, golden, scale
 bench/               microbenchmark harness and results
 skeleton/            example app
 examples/            focused example apps (hello, tasks, testing)
+ext/                 Rust workspace for the native core (stride-core)
 docs/                MODEL.md, EXAMPLES.md, UPGRADE.md, bench/COMPARISON.md
 root config         phpunit.xml.dist, phpstan.neon, .php-cs-fixer.php, .github/
 .stuff/              private planning notes (never committed)
@@ -117,12 +118,14 @@ root config         phpunit.xml.dist, phpstan.neon, .php-cs-fixer.php, .github/
 `Response::json` baseline, plus routing scale at 20/100/1,000/5,000 routes. All numbers
 are measured on one machine (Intel i7-4720HQ, Linux, PHP 8.4.28 CLI, opcache off for
 CLI), not modeled; raw output is in `bench/results/`. Key facts: matching stays flat
-(~0.2 µs static, ~1.1 µs dynamic, ~1.7 µs for a miss) up to 5,000 routes; the warm boot
-is ~79 µs.
+(~0.2 µs static, ~1.3 µs dynamic, ~1.9 µs for a miss) up to 5,000 routes; the warm boot
+is ~80 µs.
 
 ## Limitations (honest)
 
-- Native engine and worker mode are not shipped; they are design targets only.
+- Native engine and worker mode are not shipped. The Rust matcher in `ext/` is parity-tested
+  against the PHP router, but the PHP extension needs `php-config` and PHP headers, so it is
+  not built here; `stride doctor` reports whether the `stride` extension is loaded.
 - Streaming, SSE, OpenAPI, auto-lazy providers, lazy interface proxies and conditional
   GET are planned for 1.x or later.
 - PHPUnit/PHPStan/php-cs-fixer run only with Composer installed.

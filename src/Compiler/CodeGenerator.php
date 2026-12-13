@@ -726,31 +726,38 @@ final class CodeGenerator
     {
         $table = [];
         foreach ($this->graph->routes as $route) {
-            $params = [];
-            foreach ($route->params as $param) {
-                $spec = [
-                    'type' => $param->type,
-                    'optional' => $param->optional,
-                    'hasDefault' => $param->hasDefault,
-                    'default' => $param->default,
-                ];
-                if ($param->min !== null) {
-                    $spec['min'] = $param->min;
-                }
-                if ($param->max !== null) {
-                    $spec['max'] = $param->max;
-                }
-                $params[$param->name] = $spec;
-            }
             $table[$route->id] = [
                 'method' => $route->method,
                 'path' => $route->path,
-                'params' => $params,
+                'params' => $this->paramSpecs($route),
                 'name' => $route->name,
             ];
         }
 
         return $table;
+    }
+
+    /** @return array<string, array<string, mixed>> */
+    private function paramSpecs(RouteDefinition $route): array
+    {
+        $params = [];
+        foreach ($route->params as $param) {
+            $spec = [
+                'type' => $param->type,
+                'optional' => $param->optional,
+                'hasDefault' => $param->hasDefault,
+                'default' => $param->default,
+            ];
+            if ($param->min !== null) {
+                $spec['min'] = $param->min;
+            }
+            if ($param->max !== null) {
+                $spec['max'] = $param->max;
+            }
+            $params[$param->name] = $spec;
+        }
+
+        return $params;
     }
 
     /** @return array<string, array{path: string, params: array<string, array{optional: bool, default?: mixed}>}> */
@@ -768,22 +775,18 @@ final class CodeGenerator
     {
         $routes = [];
         foreach ($this->graph->routes as $route) {
-            $types = [];
-            foreach ($route->params as $param) {
-                $types[$param->name] = $param->type;
-            }
             $routes[] = [
                 'id' => $route->id,
                 'method' => $route->method,
                 'path' => $route->path,
-                'types' => $types,
+                'params' => $this->paramSpecs($route),
                 'name' => $route->name,
                 'handler' => $route->controller . '::' . $route->handler,
                 'source' => $route->file === null ? null : $route->file . ':' . $route->line,
             ];
         }
 
-        return json_encode(['schema' => 1, 'routes' => $routes], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+        return json_encode(['schema' => 2, 'routes' => $routes], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
     }
 
     private function generateManifest(string $namespace, string $appClass): string

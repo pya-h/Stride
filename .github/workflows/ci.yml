@@ -42,3 +42,26 @@ jobs:
         run: php bin/stride build --root skeleton
       - name: Check the artifact is current
         run: php bin/stride build --check --root skeleton
+
+  native:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ext
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Check
+        run: cargo check --all-targets
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: No unwrap outside tests
+        run: |
+          # test modules are the tail of each source file in this workspace
+          awk '/#\[cfg\(test\)\]/{skip=1} !skip && /\.unwrap\(\)/ {print FILENAME": "$0; bad=1} END {exit bad}' crates/*/src/*.rs
+      - name: Tests
+        run: cargo test

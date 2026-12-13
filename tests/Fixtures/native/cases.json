@@ -1,0 +1,167 @@
+{
+    "cases": [
+        {
+            "method": "GET",
+            "path": "/health",
+            "status": 200,
+            "handler": "health",
+            "params": {}
+        },
+        {
+            "method": "GET",
+            "path": "/users",
+            "status": 200,
+            "handler": "users.index",
+            "params": {}
+        },
+        {
+            "method": "GET",
+            "path": "/users/me",
+            "status": 200,
+            "handler": "users.me",
+            "params": {}
+        },
+        {
+            "method": "GET",
+            "path": "/users/7",
+            "status": 200,
+            "handler": "users.show",
+            "params": {
+                "id": "7"
+            }
+        },
+        {
+            "method": "GET",
+            "path": "/users/nope",
+            "status": 404,
+            "handler": null,
+            "params": {}
+        },
+        {
+            "method": "GET",
+            "path": "/files/550e8400-e29b-41d4-a716-446655440000",
+            "status": 200,
+            "handler": "files.show",
+            "params": {
+                "name": "550e8400-e29b-41d4-a716-446655440000"
+            }
+        },
+        {
+            "method": "GET",
+            "path": "/files/nope",
+            "status": 404,
+            "handler": null,
+            "params": {}
+        },
+        {
+            "method": "GET",
+            "path": "/posts",
+            "status": 200,
+            "handler": "posts.index",
+            "params": {
+                "page": "1"
+            }
+        },
+        {
+            "method": "GET",
+            "path": "/posts/3",
+            "status": 200,
+            "handler": "posts.index",
+            "params": {
+                "page": "3"
+            }
+        },
+        {
+            "method": "GET",
+            "path": "/posts/abc",
+            "status": 404,
+            "handler": null,
+            "params": {}
+        },
+        {
+            "method": "GET",
+            "path": "/ranges/5",
+            "status": 200,
+            "handler": "ranges.show",
+            "params": {
+                "n": "5"
+            }
+        },
+        {
+            "method": "GET",
+            "path": "/ranges/1",
+            "status": 404,
+            "handler": null,
+            "params": {}
+        },
+        {
+            "method": "GET",
+            "path": "/ranges/10",
+            "status": 404,
+            "handler": null,
+            "params": {}
+        },
+        {
+            "method": "GET",
+            "path": "/a/static/9",
+            "status": 200,
+            "handler": "a.typed",
+            "params": {
+                "x": "9"
+            }
+        },
+        {
+            "method": "GET",
+            "path": "/a/static/z",
+            "status": 200,
+            "handler": "a.loose",
+            "params": {
+                "y": "static"
+            }
+        },
+        {
+            "method": "POST",
+            "path": "/users",
+            "status": 200,
+            "handler": "users.create",
+            "params": {}
+        },
+        {
+            "method": "DELETE",
+            "path": "/users/1",
+            "status": 405,
+            "handler": null,
+            "params": {}
+        },
+        {
+            "method": "GET",
+            "path": "/nope",
+            "status": 404,
+            "handler": null,
+            "params": {}
+        },
+        {
+            "method": "GET",
+            "path": "/users/",
+            "status": 404,
+            "handler": null,
+            "params": {}
+        },
+        {
+            "method": "GET",
+            "path": "/users//7",
+            "status": 404,
+            "handler": null,
+            "params": {}
+        },
+        {
+            "method": "GET",
+            "path": "/a/hello%20world/z",
+            "status": 200,
+            "handler": "a.loose",
+            "params": {
+                "y": "hello world"
+            }
+        }
+    ]
+}

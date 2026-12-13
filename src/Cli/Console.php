@@ -10,6 +10,8 @@ use Stride\Compiler\Dependency;
 use Stride\Compiler\Diagnostic;
 use Stride\Compiler\Graph;
 use Stride\Compiler\ServiceDefinition;
+use Stride\Engine\Engines;
+use Stride\Engine\NativeEngine;
 use Stride\Version\Version;
 
 final class Console
@@ -229,7 +231,10 @@ final class Console
         foreach ($files as $name => $content) {
             echo '  wrote var/cache/stride/' . str_pad($name, 14) . ' (' . self::size(strlen($content)) . ")\n";
         }
-        echo '  engine: ' . $graph->engine . ' (native core not loaded)' . "\n";
+        $choice = Engines::select($graph->engine);
+        echo '  engine: ' . $graph->engine
+            . ($choice->engine->name() === $graph->engine ? '' : ' -> ' . $choice->engine->name())
+            . ($choice->fallbackReason === null ? '' : ' (' . $choice->fallbackReason . ')') . "\n";
         echo '  built in ' . number_format($elapsed, 1) . " ms\n";
 
         return 0;
@@ -358,12 +363,15 @@ final class Console
             . ', enable=' . (ini_get('opcache.enable') ?: '0')
             . ', cli=' . (ini_get('opcache.enable_cli') ?: '0') . "\n";
         echo '  preload: ' . ((string) ini_get('opcache.preload') !== '' ? (string) ini_get('opcache.preload') : 'none') . "\n";
-        echo '  native extension: ' . (extension_loaded('stride') ? 'loaded' : 'not loaded') . "\n";
+        $native = new NativeEngine();
+        echo '  native extension: ' . ($native->available() ? 'loaded (' . ($native->version() ?? 'unknown') . ')' : 'not loaded') . "\n";
         echo '  artifact: ' . (is_file($artifact) ? 'present' : 'missing') . "\n";
         if (is_file($artifact)) {
             /** @var array<string, mixed> $manifest */
             $manifest = require $artifact;
-            echo '    engine: ' . (string) ($manifest['engine'] ?? 'unknown')
+            $choice = Engines::select((string) ($manifest['engine'] ?? 'auto'));
+            echo '    engine: ' . $choice->engine->name()
+                . ($choice->fallbackReason === null ? '' : ' (requested ' . $choice->requested . ': ' . $choice->fallbackReason . ')')
                 . ', app: ' . (string) ($manifest['app_class'] ?? 'unknown') . "\n";
         }
         echo '  cache dir: ' . (is_dir($cache) ? (is_writable($cache) ? 'writable' : 'not writable') : 'missing') . "\n";

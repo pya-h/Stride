@@ -789,12 +789,13 @@ The binding column is the compiler's inference; explicit attributes show the sam
 
 ```json
 {
+  "schema": 2,
   "routes": [
-    {"id": 1, "method": "GET", "path": "/health", "types": {}},
-    {"id": 2, "method": "GET", "path": "/users", "types": {}},
-    {"id": 3, "method": "GET", "path": "/users/{id}", "types": {"id": "int"}, "name": "users.show"},
-    {"id": 4, "method": "POST", "path": "/users", "types": {}, "name": "users.create"},
-    {"id": 5, "method": "GET", "path": "/users/me", "types": {}}
+    {"id": 1, "method": "GET", "path": "/health", "params": {}},
+    {"id": 2, "method": "GET", "path": "/users", "params": {}},
+    {"id": 3, "method": "GET", "path": "/users/{id}", "params": {"id": {"type": "int", "optional": false, "hasDefault": false, "default": null}}, "name": "users.show"},
+    {"id": 4, "method": "POST", "path": "/users", "params": {}, "name": "users.create"},
+    {"id": 5, "method": "GET", "path": "/users/me", "params": {}}
   ]
 }
 ```

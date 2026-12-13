@@ -142,7 +142,7 @@ test('routes.json has stable ids and sorted routes', function (): void {
     $result = compileProject($root);
     $routes = json_decode($result->routesJson, true);
 
-    assertSame(1, $routes['schema']);
+    assertSame(2, $routes['schema']);
     assertSame(2, count($routes['routes']));
     assertSame('GET', $routes['routes'][0]['method']);
     assertSame('/things/{id:int}', $routes['routes'][0]['path']);

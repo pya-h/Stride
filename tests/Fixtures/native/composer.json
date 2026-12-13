@@ -1,0 +1,11 @@
+{
+    "name": "stride/parity-fixture",
+    "description": "Shared route fixture for the PHP and native routers",
+    "type": "project",
+    "license": "MIT",
+    "autoload": {
+        "psr-4": {
+            "Parity\\": "app/"
+        }
+    }
+}

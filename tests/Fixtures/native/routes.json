@@ -1,0 +1,119 @@
+{
+    "schema": 2,
+    "routes": [
+        {
+            "id": 1,
+            "method": "GET",
+            "path": "/a/static/{x:int}",
+            "params": {
+                "x": {
+                    "type": "int",
+                    "optional": false,
+                    "hasDefault": false,
+                    "default": null
+                }
+            },
+            "name": "a.typed"
+        },
+        {
+            "id": 2,
+            "method": "GET",
+            "path": "/a/{y}/z",
+            "params": {
+                "y": {
+                    "type": "string",
+                    "optional": false,
+                    "hasDefault": false,
+                    "default": null
+                }
+            },
+            "name": "a.loose"
+        },
+        {
+            "id": 3,
+            "method": "GET",
+            "path": "/files/{name:uuid}",
+            "params": {
+                "name": {
+                    "type": "uuid",
+                    "optional": false,
+                    "hasDefault": false,
+                    "default": null
+                }
+            },
+            "name": "files.show"
+        },
+        {
+            "id": 4,
+            "method": "GET",
+            "path": "/health",
+            "params": {},
+            "name": "health"
+        },
+        {
+            "id": 5,
+            "method": "GET",
+            "path": "/posts/{page:int=1}",
+            "params": {
+                "page": {
+                    "type": "int",
+                    "optional": true,
+                    "hasDefault": true,
+                    "default": 1
+                }
+            },
+            "name": "posts.index"
+        },
+        {
+            "id": 6,
+            "method": "GET",
+            "path": "/ranges/{n:int(min=2,max=9)}",
+            "params": {
+                "n": {
+                    "type": "int",
+                    "optional": false,
+                    "hasDefault": false,
+                    "default": null,
+                    "min": 2,
+                    "max": 9
+                }
+            },
+            "name": "ranges.show"
+        },
+        {
+            "id": 7,
+            "method": "GET",
+            "path": "/users",
+            "params": {},
+            "name": "users.index"
+        },
+        {
+            "id": 8,
+            "method": "GET",
+            "path": "/users/me",
+            "params": {},
+            "name": "users.me"
+        },
+        {
+            "id": 9,
+            "method": "GET",
+            "path": "/users/{id:int}",
+            "params": {
+                "id": {
+                    "type": "int",
+                    "optional": false,
+                    "hasDefault": false,
+                    "default": null
+                }
+            },
+            "name": "users.show"
+        },
+        {
+            "id": 10,
+            "method": "POST",
+            "path": "/users",
+            "params": {},
+            "name": "users.create"
+        }
+    ]
+}

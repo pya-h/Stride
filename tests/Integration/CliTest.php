@@ -125,7 +125,7 @@ test('stride routes and routes --json expose the compiled table', function (): v
     $json = stride(['routes', '--json', '--root', $root]);
     assertSame(0, $json['code']);
     $decoded = json_decode($json['stdout'], true);
-    assertSame(1, $decoded['schema']);
+    assertSame(2, $decoded['schema']);
     assertSame('/api/hello', $decoded['routes'][0]['path']);
     assertSame('hello', $decoded['routes'][0]['name']);
 });
