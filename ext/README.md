@@ -36,7 +36,7 @@ the same way.
 
 ## Loading the extension
 
-The extension is loaded per process; nothing is installed system-wide:
+Per process, nothing installed:
 
 ```bash
 php -d extension=$PWD/ext/target/release/libstride_ext.so bin/stride check --root skeleton
@@ -44,10 +44,23 @@ php -d extension=$PWD/ext/target/release/libstride_ext.so tests/run.php
 php -d extension=$PWD/ext/target/release/libstride_ext.so bench/engines.php
 ```
 
+Installed system-wide from a CI prebuilt artifact (the `native` job uploads
+`stride-<os>-php<version>` artifacts for Linux/macOS × PHP 8.3/8.4/8.5; pick the
+one matching your PHP version exactly — extension binaries are bound to the PHP
+API version and are not interchangeable):
+
+```bash
+cp libstride_ext.so "$(php-config --extension-dir)/stride.so"   # .dylib on macOS
+printf 'extension=stride\n' | sudo tee "$(php-config --ini-dir)/99-stride.ini"
+php -m | grep -i stride
+php bin/stride doctor   # reports the loaded extension and selected engine
+```
+
 The module registers as `stride` (`extension_loaded('stride')`); `stride doctor` reports
 whether it is loaded and which engine an artifact selects. With `engine: auto` the
 compiled app uses the native router when the extension is loaded and the PHP router
-otherwise; `--engine=php` forces the PHP engine.
+otherwise; `--engine=php` forces the PHP engine. Worker mode with more than one
+worker additionally needs `ext-pcntl`.
 
 ## Worker mode (experimental)
 

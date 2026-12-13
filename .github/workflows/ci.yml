@@ -47,7 +47,12 @@ jobs:
         run: php bin/stride build --check --root skeleton
 
   native:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        php: ['8.3', '8.4', '8.5']
     defaults:
       run:
         working-directory: ext
@@ -58,17 +63,20 @@ jobs:
           components: rustfmt, clippy
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.4'
+          php-version: ${{ matrix.php }}
           coverage: none
       # ubuntu-latest ships several LLVM versions and bindgen mismatches libclang
       # with another version's builtin headers (xmmintrin errors); pin one libclang
-      # and point clang-sys at it, as ext-php-rs's own CI does.
+      # and point clang-sys at it, as ext-php-rs's own CI does. macOS runners use
+      # the Xcode libclang instead, also as ext-php-rs's CI does.
       - name: Install LLVM
+        if: runner.os == 'Linux'
         uses: KyleMayes/install-llvm-action@v2
         with:
           version: '17'
           directory: ${{ runner.temp }}/llvm-17
       - name: Configure Clang
+        if: runner.os == 'Linux'
         run: |
           echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-17/lib" >> $GITHUB_ENV
           echo "LLVM_CONFIG_PATH=${{ runner.temp }}/llvm-17/bin/llvm-config" >> $GITHUB_ENV
@@ -88,4 +96,15 @@ jobs:
         run: cargo build --release -p stride-ext
       - name: PHP suite on the native engine
         working-directory: .
-        run: php -d extension=${{ github.workspace }}/ext/target/release/libstride_ext.so tests/run.php
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then ext=dylib; else ext=so; fi
+          php -d extension=${{ github.workspace }}/ext/target/release/libstride_ext.$ext tests/run.php
+      - name: Upload the prebuilt extension
+        uses: actions/upload-artifact@v4
+        with:
+          name: stride-${{ matrix.os }}-php${{ matrix.php }}
+          path: |
+            ext/target/release/libstride_ext.so
+            ext/target/release/libstride_ext.dylib
+          if-no-files-found: error
+          retention-days: 30
