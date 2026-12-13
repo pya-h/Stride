@@ -1,11 +1,11 @@
 # Stride examples
 
-**Status:** design draft v0.1, 2026-12-12. These examples describe the intended API. They
+**Status:** design v1.0 (unified), 2026-12-12. These examples describe the intended API. They
 are the contract for the first implementation; small details may change when code meets
 reality.
 
-The design rationale is in [`.stuff/MODEL.md`](.stuff/MODEL.md). This file is the
-developer-facing walkthrough.
+The design rationale is in [`MODEL.md`](MODEL.md). This file is the developer-facing
+walkthrough. Examples show the concise inferred form; every explicit form still works.
 
 ---
 
@@ -270,8 +270,8 @@ declare(strict_types=1);
 namespace App\Users;
 
 use App\Http\Middleware\RequireApiKey;
-use Stride\Attributes\{Body, Controller, Get, Header, Middleware, Post, Query};
-use Stride\Http\Response;
+use Stride\Attributes\{Body, Controller, Get, Header, Middleware, Name, Post, Response, Throws};
+use Stride\Http\Response as HttpResponse;
 
 #[Controller('/users')]
 final class UserController
@@ -279,21 +279,27 @@ final class UserController
     public function __construct(private readonly UserService $users) {}
 
     #[Get('')]
-    public function index(#[Query] string $q = '', #[Query] int $page = 1): array
+    #[Name('users.index')]
+    public function index(string $q = '', int $page = 1): array
     {
         return $this->users->search($q, $page);
     }
 
     #[Get('/{id:int}')]
+    #[Name('users.show')]
+    #[Response(200, UserDto::class)]
     public function show(int $id): array
     {
         return $this->users->findOrFail($id);
     }
 
     #[Post('')]
-    public function create(#[Body] CreateUserDto $dto): Response
+    #[Name('users.create')]
+    #[Response(201, UserDto::class)]
+    #[Throws(EmailAlreadyUsed::class, 409)]
+    public function create(CreateUserDto $dto): HttpResponse
     {
-        return Response::json($this->users->create($dto), 201);
+        return HttpResponse::json($this->users->create($dto), 201);
     }
 
     #[Get('/me')]
@@ -307,16 +313,28 @@ final class UserController
 
 Notes:
 
-- `#[Controller('/users')]` is the prefix. `#[Get('')]` and `#[Get('/')]` both mean
+- `#[Controller('/users')]` is the prefix. `#[Get]`, `#[Get('')]` and `#[Get('/')]` all mean
   `GET /users`.
 - Route parameters bind by name. The route declares the type inline (`{id:int}`), and the
   compiler checks it against the method signature.
-- `#[Query]` parameters are coerced from strings. Defaults are respected.
-- `#[Header('Name')]` binds a request header. The parameter is required unless nullable.
-- `#[Body] Dto` runs the generated validator and passes the DTO.
-- Returning an `array` becomes JSON 200. Return a `Response` when status or headers matter.
+- `string $q` and `int $page` are inferred as query parameters because they are not route
+  parameters and have defaults. They are coerced from strings. The explicit form is
+  `#[Query] string $q = ''`; explicit attributes always win.
+- `CreateUserDto $dto` is inferred as a body DTO on `POST`. The explicit form is
+  `#[Body] CreateUserDto $dto`.
+- `#[Header('Name')]` is never inferred; a request header name rarely matches a PHP variable
+  name. The parameter is required unless nullable.
+- Returning an `array` becomes JSON 200. Return an HTTP `Response` when status or headers
+  matter. When a controller both declares `#[Response]` and returns the HTTP `Response`, the
+  two classes share a short name; alias one import, as this file aliases
+  `Stride\Http\Response as HttpResponse`. The attribute keeps its name `#[Response]`.
+- `#[Response(200, UserDto::class)]` adds a checked response contract and OpenAPI schema.
+  It is optional; without it the normal return rules apply.
+- `#[Throws(EmailAlreadyUsed::class, 409)]` compiles a `catch` block for that exception.
+  Unmapped exceptions still reach the configured `ExceptionHandler`.
 - `GET /users/me` is static, so it wins over `GET /users/{id:int}`; the compiler allows
-  this and will warn if a dynamic route is fully shadowed.
+  this and warns if a dynamic route is fully shadowed.
+- `stride routes` prints every inferred binding, so nothing is hidden.
 
 A controller-level `#[Middleware(...)]` applies to every method in the class:
 
@@ -328,6 +346,16 @@ final class AdminController
     // ...
 }
 ```
+
+Optional and constrained route parameters:
+
+```php
+#[Get('/search/{term:slug?}')]              // /search and /search/{term}
+#[Get('/page/{page:int=1}')]                // /page and /page/{n}; default 1
+#[Get('/page/{page:int(min=1,max=500)}')]   // numeric constraint, checked after the walk
+public function page(int $page = 1): array { /* ... */ }
+```
+
 
 ---
 
@@ -394,9 +422,102 @@ Order:
 A middleware used by a controller is implicitly a singleton provider in that controller's
 module. Its constructor dependencies must be visible there. `Config` is always available.
 
+The compiler knows the exact middleware list per route and generates one handler per route.
+The `$next` chain is built the first time a route is used and cached on the app instance: in
+FPM that is one build per request; in worker mode it is reused for the life of the process.
+No new middleware interface is required.
+
 ---
 
-## 7. Errors
+## 7. Providers: lazy and request-scoped
+
+By default every provider is an eager worker singleton. Two opt-in options cover the cases
+NestJS handles with `LazyModule` and `Scope.REQUEST`.
+
+### 7.1 Lazy providers
+
+```php
+#[Provider(lazy: true)]
+final class StripeClient
+{
+    public function __construct(private readonly Config $config) {}
+}
+```
+
+The generated app holds a nullable `StripeClient` and constructs it on first use, once per
+worker. Routes that never call it never pay for it. A lazy provider may be injected into
+another lazy provider, but not into an eager provider unless the optional interface-proxy
+mode is enabled (MODEL §9.3). The compiler prints the boot plan:
+
+```bash
+vendor/bin/stride graph --boot
+```
+
+### 7.2 Request-scoped providers
+
+```php
+#[Provider(scope: 'request')]
+final class CurrentUser
+{
+    public function __construct(private readonly Request $request) {}
+
+    public function id(): int
+    {
+        return (int) ($this->request->header('x-user-id') ?? 0);
+    }
+}
+```
+
+A request-scoped provider is constructed once per request, on first use, into a local scope
+array owned by the generated handler. Handlers receive it as a method parameter:
+
+```php
+#[Get('/me')]
+public function me(CurrentUser $user): array
+{
+    return ['id' => $user->id()];
+}
+```
+
+Rules the compiler enforces:
+
+- a request-scoped provider may inject `Request`, worker singletons and other
+  request-scoped providers;
+- a worker singleton, controller or middleware may **not** inject a request-scoped
+  provider;
+- nothing request-scoped is ever stored on the app object, so worker mode cannot leak it.
+
+### 7.3 URL generation
+
+`#[Name('users.show')]` registers a name. The built-in `Urls` provider (available like
+`Config`) generates paths and validates parameters:
+
+```php
+final class UserController
+{
+    public function __construct(
+        private readonly UserService $users,
+        private readonly Urls $urls,
+    ) {}
+
+    #[Post('')]
+    #[Name('users.create')]
+    public function create(CreateUserDto $dto): Response
+    {
+        $user = $this->users->create($dto);
+
+        return Response::json($user, 201)
+            ->withHeader('Location', $this->urls->to('users.show', ['id' => $user['id']]));
+    }
+}
+```
+
+Unknown names, missing parameters and extra parameters are compile errors when the call uses
+literal arguments; dynamic calls throw a clear exception at runtime.
+
+---
+
+## 8. Errors
 
 Register a custom handler in config:
 
@@ -462,9 +583,55 @@ Router errors carry stable shapes:
 
 The 405 response includes an `Allow` header.
 
+### 8.1 Compiled exception mapping
+
+Declare the exceptions a route can raise; the compiler generates the `catch` blocks:
+
+```php
+#[Post('/charge')]
+#[Throws(StripeCardDeclined::class, 402, code: 'card_declined', message: 'Card declined.')]
+#[Throws(StripeApiDown::class, 502)]
+#[Throws(ValidationException::class, 422)]
+public function charge(CreateChargeDto $dto): Response
+{
+    return $this->payments->charge($dto);
+}
+```
+
+- The status is required; the code defaults to the snake_case exception short name; the
+  message defaults to a safe public message.
+- Catches are ordered most-specific-first; shadowed mappings are compile errors.
+- Unmapped exceptions still reach the custom `ExceptionHandler`.
+- `try/catch` costs nothing on the success path in PHP; the gain is a simpler error path and
+  a generated error contract, not raw speed.
+
+### 8.2 Typed response contracts
+
+```php
+#[Get('/{id:int}')]
+#[Response(200, UserDto::class)]
+public function show(int $id): array
+{
+    return $this->users->findOrFail($id);
+}
+
+#[Delete('/{id:int}')]
+#[Response(204)]
+public function remove(int $id): null
+{
+    $this->users->remove($id);
+    return null;
+}
+```
+
+The generated serializer checks and orders the declared fields, filters unknown ones and
+feeds OpenAPI. It is a contract and safety feature, not a speed feature: mapping a small
+array costs slightly more than encoding it directly (MODEL §8.8). `#[Throws]` owns error
+shapes, so there is one error-description mechanism.
+
 ---
 
-## 8. Configuration
+## 9. Configuration
 
 ```php
 <?php
@@ -518,7 +685,7 @@ $limit = $config->int('http.max_body_bytes');
 
 ---
 
-## 9. Bootstrap
+## 10. Bootstrap
 
 FPM / built-in server (`public/index.php`):
 
@@ -559,7 +726,7 @@ model changes.
 
 ---
 
-## 10. CLI
+## 11. CLI
 
 ```bash
 vendor/bin/stride build
@@ -567,6 +734,8 @@ vendor/bin/stride build --check
 vendor/bin/stride build --engine=php
 vendor/bin/stride check
 vendor/bin/stride routes
+vendor/bin/stride routes --json
+vendor/bin/stride graph --boot
 vendor/bin/stride dev
 vendor/bin/stride doctor
 ```
@@ -574,14 +743,15 @@ vendor/bin/stride doctor
 `stride build` output:
 
 ```text
-stride 0.1.0
+stride 1.0.0
   discovered 34 classes in 18 ms
   checked 3 modules, 4 controllers, 12 routes, 9 providers
-  wrote var/cache/stride/app.php          (21.4 kB)
-  wrote var/cache/stride/routes.json      (1.8 kB)
-  wrote var/cache/stride/manifest.php     (0.6 kB)
+  inferred 2 bindings, 11 parameter bindings
+  wrote var/cache/stride/app.php          (24.1 kB)
+  wrote var/cache/stride/routes.json      (1.9 kB)
+  wrote var/cache/stride/manifest.php     (0.7 kB)
   engine: php (native core not loaded)
-  built in 41 ms
+  built in 42 ms
 ```
 
 `stride check` failure:
@@ -603,15 +773,17 @@ error: cannot resolve App\Billing\StripeClient for App\Users\UserService
 
 ```text
 GET     /health              App\HealthController::index
-GET     /users               App\Users\UserController::index        q, page
-GET     /users/{id:int}      App\Users\UserController::show
-POST    /users               App\Users\UserController::create       body: CreateUserDto
-GET     /users/me            App\Users\UserController::me           middleware: RequireApiKey
+GET     /users               App\Users\UserController::index        q: query<int>, page: query<int=1>   name: users.index
+GET     /users/{id:int}      App\Users\UserController::show         id: route<int>                      name: users.show
+POST    /users               App\Users\UserController::create       body: CreateUserDto                 name: users.create
+GET     /users/me            App\Users\UserController::me           header: X-Api-Key                   middleware: RequireApiKey
 ```
+
+The binding column is the compiler's inference; explicit attributes show the same way.
 
 ---
 
-## 11. What the compiler emits
+## 12. What the compiler emits
 
 `var/cache/stride/routes.json`:
 
@@ -620,8 +792,8 @@ GET     /users/me            App\Users\UserController::me           middleware: 
   "routes": [
     {"id": 1, "method": "GET", "path": "/health", "types": {}},
     {"id": 2, "method": "GET", "path": "/users", "types": {}},
-    {"id": 3, "method": "GET", "path": "/users/{id}", "types": {"id": "int"}},
-    {"id": 4, "method": "POST", "path": "/users", "types": {}},
+    {"id": 3, "method": "GET", "path": "/users/{id}", "types": {"id": "int"}, "name": "users.show"},
+    {"id": 4, "method": "POST", "path": "/users", "types": {}, "name": "users.create"},
     {"id": 5, "method": "GET", "path": "/users/me", "types": {}}
   ]
 }
@@ -637,6 +809,7 @@ declare(strict_types=1);
 namespace App\Generated\G7f3a1c9e;
 
 use App\Users\CreateUserDtoValidator;
+use App\Users\EmailAlreadyUsed;
 use App\Users\InMemoryUserRepository;
 use App\Users\UserController;
 use App\Users\UserService;
@@ -647,6 +820,9 @@ final class CompiledApp
 {
     public const SHOW_USER = 3;
     public const CREATE_USER = 4;
+
+    /** @var array<int, \Closure> per-route middleware pipelines, built once */
+    private array $pipelines = [];
 
     public function __construct(
         private readonly UserController $userController,
@@ -667,26 +843,76 @@ final class CompiledApp
     public function dispatch(int $route, Request $request, array $params): Response
     {
         return match ($route) {
-            self::SHOW_USER => Response::json(
-                $this->userController->show((int) $params['id']),
-            ),
-            self::CREATE_USER => $this->userController->create(
-                $this->createUserValidator->validate($request->json()),
-            ),
-            // ...
+            self::SHOW_USER => $this->handleShowUser((int) $params['id'], $request),
+            self::CREATE_USER => $this->handleCreateUser($request),
+            default => throw new \LogicException('unreachable route'),
         };
+    }
+
+    private function handleShowUser(int $id, Request $request): Response
+    {
+        $pipeline = $this->pipelines[self::SHOW_USER] ??= $this->buildShowUserPipeline();
+
+        return $pipeline($id, $request);
+    }
+
+    private function buildShowUserPipeline(): \Closure
+    {
+        return function (int $id, Request $request): Response {
+            return Response::json($this->userController->show($id));
+        };
+    }
+
+    private function handleCreateUser(Request $request): Response
+    {
+        $dto = $this->createUserValidator->validate($request->json());
+
+        try {
+            return $this->userController->create($dto);
+        } catch (EmailAlreadyUsed $e) {
+            return Response::json(['error' => [
+                'code' => 'email_already_used',
+                'message' => 'That email is already registered.',
+            ]], 409);
+        }
     }
 }
 ```
 
+The generated radix tree lives in the same file (or a sibling `routes.php` if size demands):
+
+```php
+/** @var array<string, array> */
+private const ROUTE_TREE = [
+    'GET' => [
+        'users' => [
+            'me' => ["\0route" => 5],
+            "\0@" => ["\0route" => 3],
+        ],
+        'health' => ["\0route" => 1],
+    ],
+    'POST' => [
+        'users' => ["\0route" => 4],
+    ],
+];
+```
+
+Internal keys are NUL-prefixed (`"\0route"`, `"\0@", "\0defaults"`), so a URL segment can
+never collide with router metadata. Parameter names, types and defaults live in the route
+table, not in the tree.
+
 This is the whole trick. The wiring is plain PHP, generated once, readable in production,
-and free of reflection and container lookups. The namespace hash is stable for the project
-root, so multiple apps can be loaded in one process (useful in tests); `manifest.php`
-records the generated FQCN.
+and free of reflection, container lookups and route-count ceilings. The namespace hash is
+stable for the project root, so multiple apps can be loaded in one process (useful in
+tests); `manifest.php` records the generated FQCN.
+
+Trailing slashes are strict: `/users/` does not match the `/users` route and is a 404.
+There is no redirect.
+
 
 ---
 
-## 12. Testing
+## 13. Testing
 
 `Stride\Testing\TestClient` boots the compiled app once and dispatches requests without
 touching a SAPI:
@@ -738,7 +964,7 @@ of the native milestone.
 
 ---
 
-## 13. NestJS to Stride
+## 14. NestJS to Stride
 
 | NestJS | Stride |
 |---|---|
@@ -747,32 +973,37 @@ of the native milestone.
 | `@Get(':id')` | `#[Get('/{id:int}')]` |
 | `@Post()` | `#[Post('')]` |
 | `@Injectable()` | not needed; `providers: [Service::class]` is the declaration |
-| `@Inject(TOKEN)` | interface type + `bindings:` |
-| `@Body()` | `#[Body]` |
-| `@Query('page')` | `#[Query] int $page = 1` |
+| `@Inject(TOKEN)` | interface type + explicit `bindings:` or one-implementation inference |
+| `@Body()` | `#[Body]`; inferred on POST/PUT/PATCH for DTO parameters |
+| `@Query('page')` | `#[Query] int $page = 1`; inferred for scalars with defaults |
 | `@Param('id')` | route param by name; no attribute |
-| `@Headers('x-key')` | `#[Header('X-Key')]` |
+| `@Headers('x-key')` | `#[Header('X-Key')]`; never inferred |
 | `@UseGuards()` | `#[Middleware(...)]` |
+| `Scope.REQUEST` | `#[Provider(scope: 'request')]` + handler parameter |
+| `LazyModule` | `#[Provider(lazy: true)]` |
 | `ValidationPipe` + `class-validator` | compiled DTO validator |
+| `@nestjs/swagger` | emitted from routes + DTOs; no second annotation layer |
 | `main.ts` | `public/index.php` |
 | `nest build` | `stride build` |
 | `nest start --watch` | `stride dev` |
 | `@nestjs/testing` | `Stride\Testing\TestClient` |
 
 The mapping is deliberate, but the execution model is not NestJS's: attributes are read at
-build time, not at request time.
+build time, not at request time, and inference removes ceremony rather than adding a runtime
+container.
 
 ---
 
-## 14. What is intentionally absent
+## 15. What is intentionally absent
 
 - No ORM, migrations, query builder or database abstraction. Those are libraries.
 - No auth, sessions or CSRF. Auth is middleware; sessions are a later package.
 - No templating. Stride is a backend/API framework; return JSON or a `Response`.
 - No PSR-7 request/response in the core. Adapters can be added.
 - No file uploads/multipart parsing in 1.0.
-- No queues, cron, WebSockets or streaming.
+- No queues, cron or WebSockets. Streaming and SSE are 1.x, opt-in.
 - No runtime reflection, no facades, no service locator, no annotations.
+- No runtime module registration or dynamic provider graphs.
 
 If an app needs one of these, it should be a package, not core. That keeps the framework
 small and the request path honest.

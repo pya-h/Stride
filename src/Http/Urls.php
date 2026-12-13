@@ -1,0 +1,56 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Stride\Http;
+
+use InvalidArgumentException;
+
+final class Urls
+{
+    /**
+     * @param array<string, array{path: string, params: array<string, array{optional: bool, default?: mixed}>}> $names
+     */
+    public function __construct(private readonly array $names) {}
+
+    /** @param array<string, scalar|null> $params */
+    public function to(string $name, array $params = []): string
+    {
+        if (!isset($this->names[$name])) {
+            throw new InvalidArgumentException('Unknown route name: ' . $name);
+        }
+
+        $route = $this->names[$name];
+        $used = [];
+        $path = preg_replace_callback('/\{([A-Za-z_][A-Za-z0-9_]*)\}/', function (array $match) use ($name, $params, $route, &$used): string {
+            $param = $match[1];
+            $used[$param] = true;
+            if (array_key_exists($param, $params) && $params[$param] !== null) {
+                return rawurlencode((string) $params[$param]);
+            }
+
+            $spec = $route['params'][$param] ?? null;
+            if ($spec !== null && $spec['optional']) {
+                return '';
+            }
+
+            throw new InvalidArgumentException("Missing parameter '{$param}' for route '{$name}'.");
+        }, $route['path']);
+
+        $path = preg_replace('#/+#', '/', (string) $path);
+        if ($path === '') {
+            $path = '/';
+        }
+        if (strlen($path) > 1) {
+            $path = rtrim($path, '/');
+        }
+
+        foreach ($params as $key => $value) {
+            if (!isset($used[$key])) {
+                throw new InvalidArgumentException("Unknown parameter '{$key}' for route '{$name}'.");
+            }
+        }
+
+        return $path;
+    }
+}

@@ -43,17 +43,22 @@ Measured on this machine on 2026-12-12: Intel i7-4720HQ, Linux 7.1.5, PHP 8.4.28
 
 | Operation | Measured cost |
 |---|---|
-| Static route map lookup (100 routes) | ~52 ns |
-| Combined regex, 20 dynamic routes | ~0.3–0.6 µs |
-| Per-route regex loop, 20 routes | ~2.5 µs |
-| Construct 3-object dependency graph | ~0.43 µs |
-| `json_encode`, small object | ~0.26 µs |
-| `json_decode`, small object | ~0.63 µs |
-| 20-arm `match` dispatch | ~57 ns |
+| Static route map lookup (100 or 1,000 keys) | ~40–42 ns |
+| Combined regex, 20 dynamic routes | ~1.08 µs |
+| Per-route regex loop, 20 routes | ~2.30 µs |
+| Radix tree, 20–1,000 dynamic routes | ~0.35–0.38 µs |
+| Construct 3-object dependency graph | ~0.38–0.39 µs |
+| `json_encode`, small object | ~0.27 µs |
+| `json_decode`, small object | ~0.72 µs |
+| 1,000-arm `match` dispatch | ~63 ns |
 
-The important conclusion: **router and dispatch costs are small; boot, autoloading, I/O and
-framework setup dominate.** That is why Stride removes the runtime container and compiles
-the graph instead of micro-optimizing PHP syntax.
+The combined regex also has a hard ceiling: it fails with PCRE `Internal error` above roughly
+1,600 routes because the 8-bit pattern-size limit is about 64 KiB. The radix tree is therefore
+the production router, not a micro-optimization.
+
+The important conclusion: **route matching, dispatch and object construction are small; boot,
+autoloading, I/O and framework setup dominate.** That is why Stride removes the runtime
+container and compiles the graph instead of micro-optimizing PHP syntax.
 
 ---
 
@@ -94,8 +99,8 @@ How to read it:
 | Runtime | Boot per request (warm) | Route match, 20 dynamic routes | Validation, 3 fields | Note |
 |---|---:|---:|---:|---|
 | Bare PHP | 20–100 µs | — | — | no framework |
-| Stride (PHP) | 0.1–0.4 ms | 0.3–0.6 µs | 1–5 µs | artifact include + construct |
-| Stride (native) | 0.1–0.4 ms | 0.6–2.5 µs | 1–5 µs | ext call overhead; wins at scale, not guaranteed at 20 routes |
+| Stride (PHP) | 0.1–0.4 ms | ~0.35–0.38 µs | 1–5 µs | artifact include + construct; radix router |
+| Stride (native) | 0.1–0.4 ms | ~0.35–2.5 µs | 1–5 µs | ext call overhead; wins at scale, not guaranteed at 20 routes |
 | Slim 4 | 1–4 ms | 1–5 µs | 20–100 µs | FastRoute + external validator |
 | Laravel 11 | 4–15 ms | 10–50 µs | 20–100 µs | with config/route cache |
 | Symfony 7 | 1.5–6 ms | 5–20 µs | 20–80 µs | compiled container |
@@ -108,8 +113,9 @@ How to read it:
 | Slim 4 + RoadRunner | 50–300 ms once | 1–5 µs | 20–100 µs | worker; ~0 boot per request after warm-up |
 
 The native router is expected to shine with **hundreds or thousands of routes**, not with a
-handful. The PHP engine's combined regex is already cheap for small tables. This is exactly
-why the design says native primitives are **benchmark-gated**.
+handful. The PHP radix router is already flat across route counts, so native routing is a
+constant-factor play; the PHP engine no longer needs the extension for route scale. This is
+exactly why native primitives are **benchmark-gated**.
 
 ---
 
@@ -184,7 +190,7 @@ What the columns mean:
 
 | Framework | Wiring | Routing | Validation | Concurrency |
 |---|---|---|---|---|
-| Stride | AOT-compiled graph, no runtime container | static map + combined regex, optional native radix | compiled straight-line validators | process-per-request (FPM); worker mode later |
+| Stride | AOT-compiled graph, no runtime container | static map + generated radix tree, optional native radix | compiled straight-line validators | process-per-request (FPM); worker mode later |
 | Laravel | runtime container + facades | route collection, regex per route | runtime validator + rule objects | process-per-request |
 | Symfony | compiled container + runtime services | route matcher, compiled matchers | runtime validator + constraints | process-per-request |
 | Slim | PSR-11 container + PSR-15 middleware | FastRoute | external package | process-per-request |
@@ -243,7 +249,7 @@ runs on any PHP 8.3+ with no extension.
 - Ships by default.
 - Zero build/deployment coupling.
 - Easy to debug, profile and modify.
-- Router: generated static map + one combined PCRE with `(*MARK:id)`.
+- Router: generated static map + radix tree (no combined PCRE; no route-count ceiling).
 - JSON: PHP's `ext/json`.
 - Performance: very fast for an API framework; no extension call overhead.
 
@@ -330,7 +336,8 @@ The M1 benchmark plan:
 - **Apps:** bare PHP, Stride (PHP engine), Stride (native engine later), Slim 4, Laravel 11,
   Symfony 7. Same routes, same JSON, same validation.
 - **Scenarios:** `GET /health`, `GET /users/{id}`, `GET /users?page=2`, `POST /users`.
-- **Routing scale:** 10, 100 and 1000 routes.
+- **Routing scale:** 10, 100, 1,000 and 5,000 routes; the 5,000-route case proves the PHP
+  radix engine has no combined-PCRE ceiling (the old design fails above ~1,600).
 - **Methods:** in-process kernel CPU benchmark first; then nginx + PHP-FPM for FPM apps;
   `oha` or `wrk` for worker mode.
 - **Protocol:** 30 s per run, concurrency 50, three runs, median; CPU pinning with

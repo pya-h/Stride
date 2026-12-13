@@ -1,0 +1,32 @@
+{
+    "name": "stride/skeleton",
+    "description": "Stride application skeleton",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "stride/framework": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "app/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "App\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "..",
+            "options": {
+                "symlink": true
+            }
+        }
+    ]
+}

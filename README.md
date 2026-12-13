@@ -1,0 +1,124 @@
+# Stride
+
+Stride is a compiled PHP framework with a NestJS-like model: modules, controllers,
+providers and DTOs, with dependencies and route parameters inferred at compile time.
+The first shippable version is the PHP engine: AOT compilation produces a plain-PHP
+artifact that the PHP router serves, with no runtime reflection, no Composer runtime
+dependency, and no route-count ceiling.
+
+The native core (Rust) is planned for later milestones (M2/M3) and every native piece is
+benchmark-gated.
+
+## Requirements
+
+- PHP 8.3 or newer.
+- Composer is recommended but not required. The framework ships a PSR-4 fallback
+  autoloader (`src/autoload.php`). The plain-PHP test runner (`php tests/run.php`)
+  and the benchmark runner (`php bench/run.php`) also work without it.
+- Dev tooling (PHPUnit, PHPStan, php-cs-fixer) is declared in `composer.json`; it cannot
+  run on this machine because Composer is not installed.
+
+## Quickstart
+
+Build the bundled skeleton app:
+
+```bash
+php bin/stride build --root skeleton
+php bin/stride check --root skeleton
+php bin/stride dev --root skeleton
+```
+
+`dev` builds the app and serves it with `php -S`. The skeleton also has
+`skeleton/public/index.php` and `skeleton/server.php` for manual serving.
+
+## CLI
+
+| Command | Purpose |
+|---|---|
+| `stride build` | Compile the app graph and write the artifact |
+| `stride build --check` | Fail if the artifact is stale |
+| `stride check` | Compile to a temp dir and print all diagnostics |
+| `stride routes` | List routes, methods, params, bindings, middleware and source |
+| `stride routes --json` | Machine-readable route table |
+| `stride graph --boot` | Construction order, lazy edges and request scope |
+| `stride dev` | Build and serve with `php -S`, rebuilding on source changes |
+| `stride doctor` | PHP version, opcache, artifact and permissions |
+
+Run `stride --help` for the full option list, including `--engine php|auto|native`.
+
+## What is implemented (1.0, PHP engine)
+
+- **AOT compilation**: class discovery by scanning configured PSR-4 paths, metadata
+  extraction with `token_get_all`, dependency graph inference, compile-time checks,
+  and code generation into `var/cache/stride/{app.php,routes.json,manifest.php,preload.php}`.
+  Reflection is used only in `src/Compiler`, never at runtime.
+- **NestJS-style model**: `Module`, `Controller`, `Provider`, `Middleware`,
+  `ExceptionHandler`, DTOs and attributes: `Get`, `Post`, `Put`, `Patch`, `Delete`,
+  `Body`, `Query`, `Header`, `Provider`, `Optional`, `Response`, `Throws`, `Name`,
+  `Version`, `Cache`, `Deprecated`.
+- **DI inference**: constructor graph, single-implementation binding inference,
+  explicit `bindings:` winning, request-scoped providers (injectable as handler
+  parameters, memoized per request), lazy providers, module imports/exports, and
+  module-visibility checks (an unexported provider cannot be injected from another
+  module).
+- **Routes**: the route grammar subset (`{id:int}`, `{id?}`, `{id:int=1}`), static
+  paths beat dynamic ones, optional parameters fall back to defaults, and conflicting
+  shapes (same method and same parameter shape) are rejected. The router is a static
+  path map plus a radix tree with NUL-prefixed internal keys, so matching is flat up to
+  5,000 routes; a combined PCRE pattern fails near ~1,600 routes and is not used.
+- **Validation**: DTOs with native types, defaults, nullability, enums, and the
+  `Email`, `Regex`, `In`, `Nullable`, `Min`, `Max`, `MinLength`, `MaxLength` rule
+  attributes. Rules must match the property type (compiler-checked).
+- **Responses and errors**: `#[Response(status, Dto::class)]` contract checks against
+  the declared return type; bodyless statuses (204/205/304) must not declare a shape
+  or return a body; `#[Throws(Class::class, status)]` maps exceptions to status and
+  error code; unknown exceptions become a generic 500 (with details in debug).
+- **Middleware**: global and route middleware pipelines (cached per route); each layer
+  must implement `MiddlewareInterface`. Pipeless `Filter` middleware was measured and
+  rejected for 1.0.
+- **URLs, config**: `Urls::to()` with named routes (required and known parameters are
+  compiler-checked against literal calls), typed `Config` with an `env()` loader.
+- **HTTP behavior**: 404, 405 with `Allow`, `HEAD` falls back to `GET`, `OPTIONS`
+  returns 204 + `Allow`, and trailing slashes are strict (`/users/` is a 404, no
+  redirect). The `http.max_body_bytes` limit is enforced in `handle()`, so the in-process
+  test client sees it too.
+
+## Testing
+
+- `php tests/run.php` runs the plain-PHP suite (unit, compiler checks, integration,
+  golden, scale). It needs no Composer.
+- `phpunit.xml.dist` + `phpunit/StrideHarnessTest.php` bridge the plain-PHP runner to
+  PHPUnit once dependencies are installed.
+- `php bench/run.php` runs the microbenchmarks and writes `bench/results/`.
+
+## Layout
+
+```text
+bin/stride            CLI
+src/                 framework: Attributes, Compiler, Kernel, Http, Validation,
+                     Config, Cli, Testing, Application
+tests/               plain-PHP suite (unit, compiler, integration, golden, scale)
+bench/               microbenchmark harness and results
+skeleton/            example app
+docs/                MODEL.md, EXAMPLES.md, UPGRADE.md, bench/COMPARISON.md
+root config         phpunit.xml.dist, phpstan.neon, .php-cs-fixer.php, .github/
+.stuff/              private planning notes (never committed)
+```
+
+## Benchmark summary
+
+`bench/run.php` measures the in-process kernel: boot, routing, a few requests
+(`/health`, `/users`, `/users/me`, `POST /users`, a 404, `OPTIONS`) and the bare
+`Response::json` baseline, plus routing scale at 20/100/1,000/5,000 routes. All numbers
+are measured on one machine (Intel i7-4720HQ, Linux, PHP 8.4.28 CLI, opcache off for
+CLI), not modeled; raw output is in `bench/results/`. Key facts: matching stays flat
+(~0.2 µs static, ~1.1 µs dynamic, ~1.7 µs for a miss) up to 5,000 routes; the warm boot
+is ~79 µs.
+
+## Limitations (honest)
+
+- Native engine and worker mode are not shipped; they are design targets only.
+- Streaming, SSE, OpenAPI, auto-lazy providers, lazy interface proxies and conditional
+  GET are planned for 1.x or later.
+- PHPUnit/PHPStan/php-cs-fixer run only with Composer installed.
+- The benchmark numbers are from one machine and are not portable.

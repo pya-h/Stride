@@ -1,0 +1,330 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Stride\Tests\Integration;
+
+use Stride\Application;
+use Stride\Testing\TestClient;
+
+use function Stride\Tests\assertContains;
+use function Stride\Tests\assertFalse;
+use function Stride\Tests\assertNotContains;
+use function Stride\Tests\assertSame;
+use function Stride\Tests\assertTrue;
+use function Stride\Tests\buildProject;
+use function Stride\Tests\test;
+
+function featureFiles(): array
+{
+    return [
+        'app/AppModule.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Attributes\Module;
+
+#[Module(
+    providers: [Heavy::class, RequestCounter::class],
+    controllers: [C::class],
+)]
+final class AppModule
+{
+}
+PHP,
+        'app/C.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Attributes\Cache;
+use Stride\Attributes\Controller;
+use Stride\Attributes\Deprecated;
+use Stride\Attributes\Get;
+use Stride\Attributes\Name;
+use Stride\Attributes\Response;
+use Stride\Attributes\Version;
+use Stride\Http\Urls;
+
+#[Controller('')]
+final class C
+{
+    public function __construct(private readonly Urls $urls) {}
+
+    #[Get('/optional/{page:int=1}')]
+    public function optional(int $page = 1): array
+    {
+        return ['page' => $page];
+    }
+
+    #[Get('/range/{id:int(min=2,max=9)}')]
+    public function range(int $id): array
+    {
+        return ['id' => $id];
+    }
+
+    #[Get('/status')]
+    public function status(Status $status): array
+    {
+        return ['status' => $status->value];
+    }
+
+    #[Get('/cached')]
+    #[Cache(maxAge: 60, public: true)]
+    public function cached(): array
+    {
+        return ['cached' => true];
+    }
+
+    #[Get('/deprecated')]
+    #[Deprecated(replacedBy: '/v2/deprecated')]
+    public function deprecated(): array
+    {
+        return ['deprecated' => true];
+    }
+
+    #[Get('/version')]
+    #[Version('v1')]
+    #[Name('version')]
+    public function versioned(): array
+    {
+        return ['version' => 'v1'];
+    }
+
+    #[Get('/url')]
+    public function url(): array
+    {
+        return ['url' => $this->urls->to('version')];
+    }
+
+    #[Get('/serialize')]
+    #[Response(200, UserDto::class)]
+    public function serialize(): array
+    {
+        return ['id' => 1, 'name' => 'Ada', 'secret' => 'hidden'];
+    }
+
+    #[Get('/boom')]
+    public function boom(): array
+    {
+        throw new \RuntimeException('do not leak this');
+    }
+
+    #[Get('/lazy')]
+    public function lazy(RequestCounter $counter): array
+    {
+        return ['builds' => Heavy::$builds, 'seen' => $counter->heavy->value()];
+    }
+
+    #[Get('/search')]
+    public function search(SearchDto $query): array
+    {
+        return ['q' => $query->q, 'page' => $query->page, 'limit' => $query->limit];
+    }
+}
+PHP,
+        'app/Status.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+enum Status: string
+{
+    case Active = 'active';
+    case Disabled = 'disabled';
+}
+PHP,
+        'app/Heavy.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Attributes\Provider;
+
+#[Provider(lazy: true)]
+final class Heavy
+{
+    public static int $builds = 0;
+
+    public function __construct()
+    {
+        self::$builds++;
+    }
+
+    public function value(): string
+    {
+        return 'heavy';
+    }
+}
+PHP,
+        'app/RequestCounter.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Attributes\Provider;
+
+#[Provider(scope: 'request')]
+final class RequestCounter
+{
+    public function __construct(public readonly Heavy $heavy) {}
+}
+PHP,
+        'app/UserDto.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+final readonly class UserDto
+{
+    public function __construct(
+        public int $id,
+        public string $name,
+    ) {
+    }
+}
+PHP,
+        'app/SearchDto.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Validation\Attributes\Max;
+use Stride\Validation\Attributes\Min;
+
+final readonly class SearchDto
+{
+    public function __construct(
+        public string $q = 'all',
+        public int $page = 1,
+        #[Min(1), Max(50)]
+        public int $limit = 10,
+    ) {
+    }
+}
+PHP,
+    ];
+}
+
+/**
+ * @return array{Stride\Testing\TestClient, string}
+ */
+function featureClient(bool $debug = false): array
+{
+    [$root, $result] = buildProject('features-' . ($debug ? 'debug' : 'prod'), featureFiles(), ['debug' => $debug]);
+
+    return [new TestClient(Application::create($result->graph->appModule, root: $root)), $root];
+}
+
+test('optional route parameters fall back to their declared default', function (): void {
+    [$client] = featureClient();
+
+    assertSame(['page' => 1], json_decode($client->get('/optional')->body, true));
+    assertSame(['page' => 4], json_decode($client->get('/optional/4')->body, true));
+});
+
+test('int route constraints reject out-of-range values with 404', function (): void {
+    [$client] = featureClient();
+
+    assertSame(200, $client->get('/range/5')->status);
+    assertSame(404, $client->get('/range/1')->status);
+    assertSame(404, $client->get('/range/10')->status);
+    assertSame(404, $client->get('/range/nope')->status);
+});
+
+test('backed enum query parameters are converted', function (): void {
+    [$client] = featureClient();
+
+    assertSame(['status' => 'active'], json_decode($client->get('/status?status=active')->body, true));
+    assertSame(422, $client->get('/status?status=nope')->status);
+    assertSame(422, $client->get('/status')->status);
+});
+
+test('#[Cache] emits cache-control headers', function (): void {
+    $response = featureClient()[0]->get('/cached');
+
+    assertSame(200, $response->status);
+    assertSame('public, max-age=60', $response->headers['cache-control']);
+});
+
+test('#[Deprecated] emits the deprecation and link headers', function (): void {
+    $response = featureClient()[0]->get('/deprecated');
+
+    assertSame('true', $response->headers['deprecation']);
+    assertSame('</v2/deprecated>; rel="deprecation"', $response->headers['link']);
+});
+
+test('#[Version] prefixes the route path', function (): void {
+    [$client] = featureClient();
+
+    assertSame(404, $client->get('/version')->status);
+    assertSame(['version' => 'v1'], json_decode($client->get('/v1/version')->body, true));
+});
+
+test('the generated Urls provider builds named routes', function (): void {
+    $response = featureClient()[0]->get('/url');
+
+    assertSame(['url' => '/v1/version'], json_decode($response->body, true));
+});
+
+test('#[Response] serializes only declared dto fields', function (): void {
+    $response = featureClient()[0]->get('/serialize');
+
+    assertSame(200, $response->status);
+    assertSame(['id' => 1, 'name' => 'Ada'], json_decode($response->body, true));
+    assertNotContains('secret', $response->body);
+});
+
+test('an unmapped exception becomes a generic 500 in production', function (): void {
+    $response = featureClient(false)[0]->get('/boom');
+
+    assertSame(500, $response->status);
+    assertNotContains('do not leak this', $response->body);
+    assertFalse(str_contains($response->body, 'RuntimeException'));
+});
+
+test('debug mode adds the exception class and location to a 500', function (): void {
+    [$client, $root] = featureClient(true);
+    $response = $client->get('/boom');
+
+    assertSame(500, $response->status);
+    assertContains('RuntimeException', $response->body);
+    assertContains($root, $response->body);
+});
+
+test('query dto binding reuses the compiled validator in coercion mode', function (): void {
+    [$client] = featureClient();
+
+    assertSame(['q' => 'all', 'page' => 2, 'limit' => 5], json_decode($client->get('/search?page=2&limit=5')->body, true));
+    $bad = $client->get('/search?page=nope&limit=99');
+    assertSame(422, $bad->status);
+    $details = json_decode($bad->body, true)['error']['details'];
+    assertSame(['int'], $details['page']);
+    assertSame(['max:50'], $details['limit']);
+});
+
+test('a lazy provider is constructed once per worker and shared by request scopes', function (): void {
+    [$client] = featureClient();
+
+    $first = json_decode($client->get('/lazy')->body, true);
+    $second = json_decode($client->get('/lazy')->body, true);
+
+    assertSame('heavy', $first['seen']);
+    assertSame($first['builds'], $second['builds']);
+    assertTrue($first['builds'] >= 1);
+});

@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          tools: composer:v2
+      - name: Validate Composer files
+        run: |
+          composer validate --strict
+          composer validate --strict skeleton/composer.json
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist
+      - name: Lint PHP sources
+        run: |
+          find src tests bench phpunit -name '*.php' -print0 | xargs -0 -n1 php -l
+          php -l bin/stride
+      - name: PHPStan
+        run: vendor/bin/phpstan analyse --no-progress
+      - name: Tests
+        run: php tests/run.php
+      - name: PHPUnit bridge
+        run: vendor/bin/phpunit
+      - name: Build the example app
+        run: php bin/stride build --root skeleton
+      - name: Check the artifact is current
+        run: php bin/stride build --check --root skeleton
