@@ -3,6 +3,8 @@
 //! Only what a request needs before dispatch: the request line, headers, keep-alive
 //! decision and body length. Chunked bodies are rejected until the worker supports them.
 
+pub mod server;
+
 use httparse::{EMPTY_HEADER, Request};
 use thiserror::Error;
 
@@ -436,5 +438,51 @@ mod tests {
 
         assert!(parsed.expects_continue());
         assert!(!head("GET / HTTP/1.1\r\nHost: x\r\n\r\n").expects_continue());
+    }
+
+    #[test]
+    fn arbitrary_bytes_never_panic_the_parser() {
+        // deterministic fuzz-lite: `cargo-fuzz` proper needs a nightly
+        // toolchain, so until then random and mutated inputs must at least
+        // prove the parser always returns a result instead of panicking.
+        fn next(state: &mut u64) -> u64 {
+            *state ^= *state << 13;
+            *state ^= *state >> 7;
+            *state ^= *state << 17;
+            *state
+        }
+
+        const ALPHABET: &[u8] = b"GETPOS /HTTP1.1\r\nHost:Content-Length:0123456789\x00\xff\t";
+        let valid = b"POST /a?b=c HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\n\r\nabc";
+        let mut state = 0x853c_49e6_748f_ea9b_u64;
+
+        for _ in 0..20_000 {
+            let mut input: Vec<u8> = if next(&mut state).is_multiple_of(2) {
+                let len = (next(&mut state) % 96) as usize;
+                (0..len)
+                    .map(|_| ALPHABET[(next(&mut state) as usize) % ALPHABET.len()])
+                    .collect()
+            } else {
+                let mut mutated = valid.to_vec();
+                for _ in 0..(next(&mut state) % 8) {
+                    let index = (next(&mut state) as usize) % mutated.len();
+                    mutated[index] = next(&mut state) as u8;
+                }
+                mutated
+            };
+
+            // every result (parsed, incomplete, rejected) is acceptable;
+            // a panic here fails the test
+            let _ = parse_head(&input, &Limits::default());
+            let _ = parse_head(
+                &input,
+                &Limits {
+                    max_header_bytes: 8,
+                    max_headers: 2,
+                    max_body_bytes: 4,
+                },
+            );
+            input.clear();
+        }
     }
 }

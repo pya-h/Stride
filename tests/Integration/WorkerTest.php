@@ -1,0 +1,311 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Stride\Tests\Integration;
+
+use App\AppModule;
+use Stride\Application;
+
+use function Stride\Tests\assertSame;
+use function Stride\Tests\assertThrows;
+use function Stride\Tests\assertTrue;
+use function Stride\Tests\buildSkeleton;
+use function Stride\Tests\fail;
+use function Stride\Tests\repositoryRoot;
+use function Stride\Tests\tempDirectory;
+use function Stride\Tests\test;
+use function Stride\Tests\writeFiles;
+
+function workerExtensionPath(): ?string
+{
+    if (!extension_loaded('stride')) {
+        return null;
+    }
+
+    $candidates = [
+        repositoryRoot() . '/ext/target/release/libstride_ext.so',
+        repositoryRoot() . '/ext/target/release/libstride_ext.dylib',
+        ini_get('extension_dir') . '/libstride_ext.so',
+        ini_get('extension_dir') . '/libstride_ext.dylib',
+        ini_get('extension_dir') . '/stride.so',
+        ini_get('extension_dir') . '/stride.dylib',
+    ];
+    foreach ($candidates as $candidate) {
+        if (is_file($candidate)) {
+            return $candidate;
+        }
+    }
+
+    return null;
+}
+
+function workerFreePort(): int
+{
+    $socket = stream_socket_server('tcp://127.0.0.1:0', $errno, $error);
+    if ($socket === false) {
+        fail('cannot allocate a port: ' . $error);
+    }
+    $name = stream_socket_get_name($socket, false);
+    fclose($socket);
+
+    return (int) substr((string) $name, strrpos((string) $name, ':') + 1);
+}
+
+/**
+ * @param list<string> $command
+ * @param array<string, mixed> $environment
+ * @return array{0: resource, 1: string}
+ */
+function workerSpawn(array $command, array $environment, string $cwd): array
+{
+    $stderrFile = tempDirectory('worker-stderr') . '/stderr.log';
+    $descriptors = [
+        0 => ['pipe', 'r'],
+        1 => ['file', '/dev/null', 'w'],
+        2 => ['file', $stderrFile, 'w'],
+    ];
+    $process = proc_open($command, $descriptors, $pipes, $cwd, $environment);
+    if (!is_resource($process)) {
+        fail('cannot start worker process');
+    }
+
+    return [$process, $stderrFile];
+}
+
+/** @param resource $process */
+function workerStop($process): int
+{
+    proc_terminate($process, SIGTERM);
+    $exit = -1;
+    for ($attempt = 0; $attempt < 100; $attempt++) {
+        $status = proc_get_status($process);
+        if (!$status['running']) {
+            $exit = (int) $status['exitcode'];
+            break;
+        }
+        usleep(50_000);
+    }
+    if ($exit === -1) {
+        proc_terminate($process, 9);
+        usleep(100_000);
+    }
+    proc_close($process);
+
+    return $exit;
+}
+
+/** @return resource */
+function workerConnect(int $port)
+{
+    $socket = @stream_socket_client('tcp://127.0.0.1:' . $port, $errno, $error, 2);
+    if (!is_resource($socket)) {
+        fail('cannot connect to worker on port ' . $port . ': ' . $error);
+    }
+
+    return $socket;
+}
+
+/**
+ * @param resource $socket
+ * @return array{0: int, 1: array<string, string>, 2: string}
+ */
+function workerRead($socket): array
+{
+    stream_set_timeout($socket, 3);
+    $buffer = '';
+    while (!str_contains($buffer, "\r\n\r\n")) {
+        $chunk = fread($socket, 4096);
+        if ($chunk === false || $chunk === '') {
+            fail('worker closed the connection mid-response: ' . $buffer);
+        }
+        $buffer .= $chunk;
+    }
+
+    [$head, $body] = explode("\r\n\r\n", $buffer, 2);
+    $lines = explode("\r\n", $head);
+    $status = 0;
+    if (preg_match('#^HTTP/\S+\s+(\d{3})#', $lines[0], $match) === 1) {
+        $status = (int) $match[1];
+    }
+    $headers = [];
+    foreach (array_slice($lines, 1) as $line) {
+        if (str_contains($line, ':')) {
+            [$name, $value] = explode(':', $line, 2);
+            $headers[strtolower(trim($name))] = trim($value);
+        }
+    }
+
+    $length = (int) ($headers['content-length'] ?? 0);
+    while (strlen($body) < $length) {
+        $chunk = fread($socket, 4096);
+        if ($chunk === false || $chunk === '') {
+            fail('worker closed the connection mid-body');
+        }
+        $body .= $chunk;
+    }
+
+    return [$status, $headers, substr($body, 0, $length)];
+}
+
+/**
+ * @param resource $socket
+ * @return array{0: int, 1: array<string, string>, 2: string}
+ */
+function workerExchange($socket, string $raw): array
+{
+    fwrite($socket, $raw);
+
+    return workerRead($socket);
+}
+
+/** @return array{0: int, 1: array<string, string>, 2: string} */
+function workerOnce(int $port, string $raw): array
+{
+    $socket = workerConnect($port);
+    try {
+        return workerExchange($socket, $raw);
+    } finally {
+        fclose($socket);
+    }
+}
+
+function workerWaitReady(int $port, string $stderrFile): void
+{
+    for ($attempt = 0; $attempt < 80; $attempt++) {
+        try {
+            [$status] = workerOnce($port, "GET /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+            assertSame(200, $status, 'worker did not become ready: ' . (string) @file_get_contents($stderrFile));
+
+            return;
+        } catch (\Throwable) {
+            usleep(50_000);
+        }
+    }
+
+    fail('worker did not start: ' . (string) @file_get_contents($stderrFile));
+}
+
+test('the worker serves the skeleton with forked workers and shuts down on SIGTERM', function (): void {
+    $extension = workerExtensionPath();
+    if ($extension === null || !function_exists('pcntl_fork')) {
+        return;
+    }
+
+    $root = buildSkeleton();
+    $port = workerFreePort();
+    $environment = getenv();
+    $environment['STRIDE_AUTOLOAD'] = repositoryRoot() . '/src/autoload.php';
+    $environment['STRIDE_HOST'] = '127.0.0.1';
+    $environment['STRIDE_PORT'] = (string) $port;
+    $environment['STRIDE_WORKERS'] = '2';
+
+    [$process, $stderrFile] = workerSpawn(
+        [PHP_BINARY, '-d', 'extension=' . $extension, $root . '/server.php'],
+        $environment,
+        $root,
+    );
+
+    try {
+        workerWaitReady($port, $stderrFile);
+
+        // one keep-alive socket, three requests with different request scope
+        $socket = workerConnect($port);
+        [$status, $headers] = workerExchange($socket, "GET /health HTTP/1.1\r\nHost: x\r\n\r\n");
+        assertSame(200, $status);
+        assertTrue(isset($headers['x-request-id']));
+
+        $auth = "Host: x\r\nX-Api-Key: dev-key\r\n";
+        [, , $body] = workerExchange($socket, "GET /users/me HTTP/1.1\r\n{$auth}X-User-Id: 7\r\n\r\n");
+        assertSame('{"id":7}', $body);
+        [, , $body] = workerExchange($socket, "GET /users/me HTTP/1.1\r\n{$auth}\r\n");
+        assertSame('{"id":0}', $body, 'request-scoped header leaked into the next request');
+
+        $payload = '{"name":"Ada","email":"ada@example.com","age":30}';
+        [$status, , $body] = workerExchange(
+            $socket,
+            "POST /users HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: "
+            . strlen($payload) . "\r\nConnection: close\r\n\r\n" . $payload,
+        );
+        fclose($socket);
+        assertSame(201, $status);
+        assertTrue(str_contains($body, '"name":"Ada"'));
+
+        [$status, , $body] = workerOnce($port, "GET /boom HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        assertSame(404, $status);
+
+        // malformed framing is answered by the loop; the worker stays alive
+        [$status] = workerOnce($port, "NOPE\r\n\r\n");
+        assertSame(400, $status);
+        [$status] = workerOnce($port, "POST /users HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n");
+        assertSame(501, $status, 'chunked request bodies must be rejected, not smuggled');
+        [$status, , $body] = workerOnce($port, "GET /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        assertSame(200, $status);
+        assertSame('{"status":"ok"}', $body);
+    } finally {
+        $exit = workerStop($process);
+    }
+
+    assertSame(0, $exit, 'worker did not shut down cleanly: ' . (string) @file_get_contents($stderrFile));
+});
+
+test('a throwing worker handler returns 500 and the worker keeps serving', function (): void {
+    $extension = workerExtensionPath();
+    if ($extension === null) {
+        return;
+    }
+
+    $root = tempDirectory('worker-handler');
+    writeFiles($root, [
+        'handler.php' => "<?php\n\ndeclare(strict_types=1);\n\n"
+            . "\\Stride\\Rt\\Server::run(static function (array \$request): array {\n"
+            . "    if ((\$request['path'] ?? '') === '/boom') {\n"
+            . "        throw new RuntimeException('kaboom');\n"
+            . "    }\n"
+            . "    return [200, [['content-type', 'text/plain; charset=utf-8']], 'fine'];\n"
+            . "}, '127.0.0.1', (int) \$argv[1], []);\n",
+    ]);
+    $port = workerFreePort();
+    [$process, $stderrFile] = workerSpawn(
+        [PHP_BINARY, '-d', 'extension=' . $extension, $root . '/handler.php', (string) $port],
+        getenv(),
+        $root,
+    );
+
+    try {
+        for ($attempt = 0; $attempt < 80; $attempt++) {
+            try {
+                [$status, , $body] = workerOnce($port, "GET /fine HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+                assertSame(200, $status);
+                assertSame('fine', $body);
+                break;
+            } catch (\Throwable) {
+                if ($attempt === 79) {
+                    fail('direct worker did not start: ' . (string) @file_get_contents($stderrFile));
+                }
+                usleep(50_000);
+            }
+        }
+
+        [$status] = workerOnce($port, "GET /boom HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        assertSame(500, $status);
+
+        [$status, , $body] = workerOnce($port, "GET /fine HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        assertSame(200, $status, 'the next request must not inherit the thrown exception');
+        assertSame('fine', $body);
+    } finally {
+        $exit = workerStop($process);
+    }
+
+    assertSame(0, $exit);
+});
+
+test('serve explains the missing native extension', function (): void {
+    if (extension_loaded('stride')) {
+        return;
+    }
+
+    $app = Application::create(AppModule::class, root: buildSkeleton());
+    $error = assertThrows(\RuntimeException::class, static fn () => $app->serve(port: 0));
+    assertTrue(str_contains($error->getMessage(), 'stride extension'));
+});

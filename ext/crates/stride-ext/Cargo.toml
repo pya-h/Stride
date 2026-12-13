@@ -12,3 +12,7 @@ crate-type = ["cdylib"]
 [dependencies]
 ext-php-rs = "0.16"
 stride-core = { path = "../stride-core" }
+stride-http = { path = "../stride-http" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2" # SO_REUSEPORT listener setup and signal handlers for the worker loop

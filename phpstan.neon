@@ -8,7 +8,9 @@ parameters:
         analyse:
             - tests/Fixtures
             - tests/Stubs/RtRouter.php
+            - tests/Stubs/RtServer.php
     treatPhpDocTypesAsCertain: false
     reportUnmatchedIgnoredErrors: true
     scanFiles:
         - tests/Stubs/RtRouter.php
+        - tests/Stubs/RtServer.php

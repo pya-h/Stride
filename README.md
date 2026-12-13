@@ -7,7 +7,9 @@ artifact that the PHP router serves, with no runtime reflection, no Composer run
 dependency, and no route-count ceiling.
 
 The native router (Rust, in `ext/`) is implemented as an optional extension and every
-native piece is benchmark-gated; worker mode (M3) is still planned.
+native piece is benchmark-gated. Worker mode (M3, experimental) is implemented on the
+same extension: `Application::serve()` / `stride serve` boot the app once per worker
+process and serve from a Rust HTTP/1.1 loop. FPM remains the default.
 
 ## Requirements
 
@@ -46,6 +48,7 @@ app), `tasks` (a multi-module REST API) and `testing` (a `TestClient` suite). Se
 | `stride routes --json` | Machine-readable route table |
 | `stride graph --boot` | Construction order, lazy edges and request scope |
 | `stride dev` | Build and serve with `php -S`, rebuilding on source changes |
+| `stride serve` | Serve with the experimental native worker (needs the stride extension) |
 | `stride doctor` | PHP version, opcache, artifact and permissions |
 
 Run `stride --help` for the full option list, including `--engine php|auto|native`.
@@ -106,7 +109,7 @@ bench/               microbenchmark harness and results
 skeleton/            example app
 examples/            focused example apps (hello, tasks, testing)
 ext/                 Rust workspace: stride-core (router), stride-ext (PHP extension),
-                     stride-http (worker request parser)
+                     stride-http (worker HTTP/1.1 parser and loop)
 docs/                MODEL.md, EXAMPLES.md, UPGRADE.md, bench/COMPARISON.md
 root config         phpunit.xml.dist, phpstan.neon, .php-cs-fixer.php, .github/
 .stuff/              private planning notes (never committed)
@@ -131,7 +134,11 @@ routes Slim's dynamic match is ~40× slower (112.7 µs vs 2.73 µs).
 - The native router is implemented and parity-tested against the PHP router, but there
   is no prebuilt distribution yet: building `stride-ext` needs `php-config` and the PHP
   headers (see `ext/README.md`). Without the extension the `auto` engine falls back to
-  PHP. Worker mode is not implemented; `stride-http` is only the request-head parser.
+  PHP.
+- Worker mode is experimental: chunked request bodies are rejected (501), responses are
+  buffered (streaming lands in 1.x), duplicate request headers are joined with `, `,
+  there is no TLS (terminate at a proxy), and in-memory singletons are per worker
+  process because each worker is a fork. See `docs/MODEL.md` §13.4.
 - Streaming, SSE, OpenAPI, auto-lazy providers, lazy interface proxies and conditional
   GET are planned for 1.x or later.
 - PHPUnit/PHPStan/php-cs-fixer require `composer install` (dev dependencies).

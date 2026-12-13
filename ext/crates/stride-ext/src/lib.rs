@@ -9,6 +9,8 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::Zval;
 use stride_core::{RouteTable, Router as CoreRouter};
 
+mod server;
+
 #[php_class]
 #[php(name = "Stride\\Rt\\Router")]
 pub struct Router {
@@ -84,4 +86,5 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
         .name("stride")
         .version(env!("CARGO_PKG_VERSION"))
         .class::<Router>()
+        .class::<server::Server>()
 }

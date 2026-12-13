@@ -1,0 +1,551 @@
+//! Blocking HTTP/1.1 connection loop for the experimental worker.
+//!
+//! One thread serves one connection at a time (Zend is not thread-safe, so the
+//! PHP handler always runs on the thread that called [`serve`]). The loop
+//! enforces header/body limits from [`Limits`], read/write timeouts (a slow
+//! client is dropped, never waited on forever), keep-alive, `Expect:
+//! 100-continue`, and a graceful shutdown flag checked between requests: a
+//! response being written always finishes first, so no reply is half-written.
+
+use std::io::{self, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime};
+
+use crate::{Limits, ParseError, RequestHead, parse_head};
+
+const READ_CHUNK: usize = 8192;
+const ACCEPT_POLL: Duration = Duration::from_millis(2);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Timeouts {
+    pub read: Duration,
+    pub write: Duration,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            read: Duration::from_secs(30),
+            write: Duration::from_secs(30),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Response {
+    pub fn error(status: u16) -> Self {
+        Self {
+            status,
+            headers: vec![(
+                "content-type".to_string(),
+                "text/plain; charset=utf-8".to_string(),
+            )],
+            body: format!("{} {}\n", status, reason_phrase(status)).into_bytes(),
+        }
+    }
+}
+
+/// One dispatched request: the parsed head, the body bytes that followed it,
+/// and the peer address. Borrowed for the duration of the handler call.
+pub struct Incoming<'a> {
+    pub head: &'a RequestHead,
+    pub body: &'a [u8],
+    pub remote_addr: std::net::SocketAddr,
+}
+
+/// Runs the accept loop until `shutdown` is set. Each accepted connection is
+/// served to completion (or timeout) before the next accept, which is what
+/// keeps the PHP handler on one thread.
+pub fn serve<F>(
+    listener: TcpListener,
+    limits: &Limits,
+    timeouts: &Timeouts,
+    shutdown: &AtomicBool,
+    mut handler: F,
+) where
+    F: FnMut(&Incoming<'_>) -> Response,
+{
+    if listener.set_nonblocking(true).is_err() {
+        return;
+    }
+
+    while !shutdown.load(Ordering::Relaxed) {
+        match listener.accept() {
+            Ok((stream, peer)) => {
+                serve_connection(stream, peer, limits, timeouts, shutdown, &mut handler)
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(ACCEPT_POLL);
+            }
+            Err(_) => std::thread::sleep(ACCEPT_POLL),
+        }
+    }
+}
+
+fn serve_connection<F>(
+    mut stream: TcpStream,
+    remote_addr: std::net::SocketAddr,
+    limits: &Limits,
+    timeouts: &Timeouts,
+    shutdown: &AtomicBool,
+    handler: &mut F,
+) where
+    F: FnMut(&Incoming<'_>) -> Response,
+{
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(timeouts.read));
+    let _ = stream.set_write_timeout(Some(timeouts.write));
+    let _ = stream.set_nodelay(true);
+
+    let mut pending: Vec<u8> = Vec::with_capacity(READ_CHUNK);
+    'connection: loop {
+        let (head, head_len) = loop {
+            match parse_head(&pending, limits) {
+                Ok(Some(parsed)) => break parsed,
+                Ok(None) => {
+                    if !fill(&mut stream, &mut pending) {
+                        return;
+                    }
+                }
+                Err(error) => {
+                    let _ = write_response(
+                        &mut stream,
+                        false,
+                        false,
+                        false,
+                        &http_date(SystemTime::now()),
+                        &Response::error(status_for(error)),
+                    );
+                    return;
+                }
+            }
+        };
+
+        if head.expects_continue()
+            && (stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_err()
+                || stream.flush().is_err())
+        {
+            return;
+        }
+
+        let total = head_len + head.content_length;
+        while pending.len() < total {
+            if !fill(&mut stream, &mut pending) {
+                return;
+            }
+        }
+
+        let body: Vec<u8> = pending.drain(..total).skip(head_len).collect();
+        let response = handler(&Incoming {
+            head: &head,
+            body: &body,
+            remote_addr,
+        });
+        let response = if valid_response(&response) {
+            response
+        } else {
+            Response::error(500)
+        };
+
+        let keep_alive = head.keep_alive && !shutdown.load(Ordering::Relaxed);
+        let head_only = head.method == "HEAD";
+        let date = http_date(SystemTime::now());
+        if write_response(
+            &mut stream,
+            head.http_10,
+            head_only,
+            keep_alive,
+            &date,
+            &response,
+        )
+        .is_err()
+        {
+            return;
+        }
+        if !keep_alive {
+            break 'connection;
+        }
+    }
+}
+
+/// Returns `false` when the connection should be dropped: EOF, timeout, or
+/// any read error. Dropping (rather than answering `408`) is the documented
+/// experimental behaviour for slow or vanished clients.
+fn fill(stream: &mut TcpStream, pending: &mut Vec<u8>) -> bool {
+    let mut chunk = [0u8; READ_CHUNK];
+    match stream.read(&mut chunk) {
+        Ok(0) => false,
+        Ok(read) => {
+            pending.extend_from_slice(&chunk[..read]);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn status_for(error: ParseError) -> u16 {
+    match error {
+        ParseError::Invalid(_) => 400,
+        ParseError::HeaderTooLarge(_) | ParseError::TooManyHeaders(_) => 431,
+        ParseError::BodyTooLarge(_) => 413,
+        ParseError::ChunkedBody => 501,
+    }
+}
+
+fn valid_response(response: &Response) -> bool {
+    (100..=599).contains(&response.status)
+        && response
+            .headers
+            .iter()
+            .all(|(name, value)| valid_header_name(name) && valid_header_value(value))
+}
+
+fn valid_header_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|byte| {
+            matches!(byte,
+                b'!' | b'#' | b'$' | b'%' | b'&' | b'\'' | b'*' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+                | b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z')
+        })
+}
+
+fn valid_header_value(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte == b'\t' || (0x20..0x7f).contains(&byte) || byte >= 0x80)
+}
+
+/// Serializes one response. Handler-supplied `Content-Length`/`Connection`/
+/// `Date` headers are dropped and replaced: framing belongs to the loop,
+/// never to the handler, which is what keeps a buggy handler from smuggling
+/// a second response onto a keep-alive connection.
+pub fn write_response<W: Write>(
+    writer: &mut W,
+    http_10: bool,
+    head_only: bool,
+    keep_alive: bool,
+    date: &str,
+    response: &Response,
+) -> io::Result<()> {
+    let version = if http_10 { "HTTP/1.0" } else { "HTTP/1.1" };
+    write!(
+        writer,
+        "{version} {} {}\r\n",
+        response.status,
+        reason_phrase(response.status)
+    )?;
+    for (name, value) in &response.headers {
+        if name.eq_ignore_ascii_case("content-length")
+            || name.eq_ignore_ascii_case("connection")
+            || name.eq_ignore_ascii_case("date")
+        {
+            continue;
+        }
+        write!(writer, "{name}: {value}\r\n")?;
+    }
+    write!(writer, "date: {date}\r\n")?;
+    write!(writer, "content-length: {}\r\n", response.body.len())?;
+    write!(
+        writer,
+        "connection: {}\r\n\r\n",
+        if keep_alive { "keep-alive" } else { "close" }
+    )?;
+    if !head_only {
+        writer.write_all(&response.body)?;
+    }
+    writer.flush()
+}
+
+/// Formats an HTTP `Date` value (`Wed, 01 Jan 2026 00:00:00 GMT`) without a
+/// date crate: days-to-civil conversion after Howard Hinnant's algorithm.
+pub fn http_date(now: SystemTime) -> String {
+    const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+
+    let seconds = now
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64);
+    let days = seconds.div_euclid(86_400);
+    let within_day = seconds.rem_euclid(86_400);
+
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_prime = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_prime + 2) / 5 + 1;
+    let month = if month_prime < 10 {
+        month_prime + 3
+    } else {
+        month_prime - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+
+    format!(
+        "{}, {:02} {} {} {:02}:{:02}:{:02} GMT",
+        WEEKDAYS[(days + 4).rem_euclid(7) as usize],
+        day,
+        MONTHS[(month - 1) as usize],
+        year,
+        within_day / 3600,
+        (within_day % 3600) / 60,
+        within_day % 60,
+    )
+}
+
+pub fn reason_phrase(status: u16) -> &'static str {
+    match status {
+        100 => "Continue",
+        101 => "Switching Protocols",
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        304 => "Not Modified",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        413 => "Payload Too Large",
+        422 => "Unprocessable Content",
+        431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        _ => "Unknown Status",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::sync::Arc;
+
+    const DATE: &str = "Wed, 01 Jan 2026 00:00:00 GMT";
+
+    fn response(status: u16, body: &str) -> Response {
+        Response {
+            status,
+            headers: vec![("x-test".to_string(), "yes".to_string())],
+            body: body.as_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn formats_http_dates() {
+        let epoch = SystemTime::UNIX_EPOCH;
+        assert_eq!("Thu, 01 Jan 1970 00:00:00 GMT", http_date(epoch));
+        // 2025-01-01 00:00:00 UTC was a Wednesday
+        let new_year_2025 = epoch + Duration::from_secs(1_735_689_600);
+        assert_eq!("Wed, 01 Jan 2025 00:00:00 GMT", http_date(new_year_2025));
+        // 2024-02-29 12:34:56 UTC was a Thursday (leap day)
+        let leap_day = epoch + Duration::from_secs(1_709_210_096);
+        assert_eq!("Thu, 29 Feb 2024 12:34:56 GMT", http_date(leap_day));
+    }
+
+    #[test]
+    fn serializes_status_line_headers_and_body() {
+        let mut out = Vec::new();
+        write_response(&mut out, false, false, true, DATE, &response(201, "made")).expect("write");
+
+        assert_eq!(
+            b"HTTP/1.1 201 Created\r\nx-test: yes\r\ndate: Wed, 01 Jan 2026 00:00:00 GMT\r\ncontent-length: 4\r\nconnection: keep-alive\r\n\r\nmade".as_slice(),
+            out.as_slice()
+        );
+    }
+
+    #[test]
+    fn handler_framing_headers_are_replaced_not_duplicated() {
+        let mut value = response(200, "ok");
+        value
+            .headers
+            .push(("Content-Length".to_string(), "999".to_string()));
+        value
+            .headers
+            .push(("Connection".to_string(), "banana".to_string()));
+        let mut out = Vec::new();
+        write_response(&mut out, false, false, false, DATE, &value).expect("write");
+        let text = String::from_utf8(out).expect("utf8");
+
+        assert_eq!(
+            1,
+            text.to_ascii_lowercase().matches("content-length:").count()
+        );
+        assert!(text.contains("content-length: 2\r\n"));
+        assert!(text.contains("connection: close\r\n"));
+        assert!(!text.contains("banana"));
+    }
+
+    #[test]
+    fn head_responses_keep_the_length_but_drop_the_body() {
+        let mut out = Vec::new();
+        write_response(&mut out, true, true, false, DATE, &response(200, "hidden")).expect("write");
+
+        assert!(out.starts_with(b"HTTP/1.0 200 OK\r\n"));
+        assert!(out.ends_with(b"\r\n\r\n"));
+        assert!(
+            String::from_utf8(out)
+                .expect("utf8")
+                .contains("content-length: 6\r\n")
+        );
+    }
+
+    /// Reads exactly one response (headers plus Content-Length body).
+    fn read_response(stream: &mut TcpStream) -> String {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let read = stream.read(&mut chunk).expect("read response");
+            assert!(read > 0, "connection closed mid-response");
+            buf.extend_from_slice(&chunk[..read]);
+            let text = String::from_utf8_lossy(&buf);
+            if let Some(end) = text.find("\r\n\r\n") {
+                let lowered = text[..end].to_ascii_lowercase();
+                let length: usize = lowered
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .map(|value| value.trim().parse().expect("length"))
+                    .unwrap_or(0);
+                if buf.len() >= end + 4 + length {
+                    return String::from_utf8(buf).expect("utf8 response");
+                }
+            }
+        }
+    }
+
+    fn spawn_server<F>(handler: F) -> (u16, Arc<AtomicBool>, std::thread::JoinHandle<()>)
+    where
+        F: FnMut(&Incoming<'_>) -> Response + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&shutdown);
+        let handle = std::thread::spawn(move || {
+            serve(
+                listener,
+                &Limits::default(),
+                &Timeouts::default(),
+                &flag,
+                handler,
+            );
+        });
+
+        (port, shutdown, handle)
+    }
+
+    #[test]
+    fn serves_keep_alive_requests_on_one_connection() {
+        let (port, shutdown, handle) = spawn_server(|incoming| Response {
+            status: 201,
+            headers: vec![("x-method".to_string(), incoming.head.method.clone())],
+            body: format!(
+                "{}:{}",
+                incoming.head.target,
+                String::from_utf8_lossy(incoming.body)
+            )
+            .into_bytes(),
+        });
+
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+
+        stream
+            .write_all(b"POST /echo?n=1 HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nbody")
+            .expect("write first");
+        let first = read_response(&mut stream);
+        assert!(first.starts_with("HTTP/1.1 201 Created\r\n"), "{first}");
+        assert!(first.contains("x-method: POST\r\n"), "{first}");
+        assert!(first.ends_with("/echo?n=1:body"), "{first}");
+
+        stream
+            .write_all(b"GET /again HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .expect("write second");
+        let second = read_response(&mut stream);
+        assert!(second.ends_with("/again:"), "{second}");
+
+        shutdown.store(true, Ordering::Relaxed);
+        handle.join().expect("server thread");
+    }
+
+    #[test]
+    fn answers_expect_continue_before_reading_the_body() {
+        let (port, shutdown, handle) =
+            spawn_server(|incoming| response(200, &String::from_utf8_lossy(incoming.body)));
+
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        stream
+            .write_all(
+                b"POST / HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\n",
+            )
+            .expect("write head");
+
+        let mut interim = [0u8; 25];
+        stream.read_exact(&mut interim).expect("read interim");
+        assert_eq!(b"HTTP/1.1 100 Continue\r\n\r\n", &interim);
+
+        stream.write_all(b"ok").expect("write body");
+        assert!(read_response(&mut stream).ends_with("ok"));
+
+        drop(stream);
+        shutdown.store(true, Ordering::Relaxed);
+        handle.join().expect("server thread");
+    }
+
+    #[test]
+    fn bad_requests_get_a_400_and_an_invalid_handler_reply_a_500() {
+        let (port, shutdown, handle) = spawn_server(|_incoming| Response {
+            status: 200,
+            headers: vec![("x-bad".to_string(), "one\r\ninjected: yes".to_string())],
+            body: Vec::new(),
+        });
+
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        stream.write_all(b"NOPE\r\n\r\n").expect("write garbage");
+        let bad = read_response(&mut stream);
+        assert!(bad.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{bad}");
+        drop(stream);
+
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        stream
+            .write_all(b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .expect("write request");
+        let failed = read_response(&mut stream);
+        assert!(
+            failed.starts_with("HTTP/1.1 500 Internal Server Error\r\n"),
+            "{failed}"
+        );
+
+        shutdown.store(true, Ordering::Relaxed);
+        handle.join().expect("server thread");
+    }
+}

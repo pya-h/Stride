@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Stride\Cli;
 
+use Stride\Application;
 use Stride\Compiler\CompilationResult;
 use Stride\Compiler\Compiler;
 use Stride\Compiler\Graph;
@@ -12,6 +13,7 @@ use Stride\Config\Env;
 use Stride\Engine\Engines;
 use Stride\Engine\NativeEngine;
 use Stride\Version\Version;
+use Throwable;
 
 /**
  * @phpstan-type CliOptions array{command: ?string, root: ?string, check: bool, json: bool, boot: bool, engine: ?string, host: string, port: int, workers: int, error: ?string}
@@ -64,6 +66,7 @@ final class Console
             'graph' => self::graph($root, $config, $parsed),
             'doctor' => self::doctor($root, $config),
             'dev' => self::dev($root, $config, $parsed),
+            'serve' => self::serve($root, $config, $parsed),
             default => self::unknown($command),
         };
     }
@@ -444,6 +447,33 @@ final class Console
         }
     }
 
+    /**
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $options
+     */
+    private static function serve(string $root, array $config, array $options): int
+    {
+        $module = $config['app_module'] ?? null;
+        if (!is_string($module) || $module === '') {
+            fwrite(STDERR, "error: config/app.php must set 'app_module' for stride serve\n");
+
+            return 2;
+        }
+
+        $host = (string) $options['host'];
+        $port = (int) $options['port'];
+        $workers = (int) $options['workers'];
+        echo 'stride worker (experimental) http://' . $host . ':' . $port . ' workers=' . $workers . " (Ctrl-C to stop)\n";
+
+        try {
+            Application::create($module, root: $root)->serve(host: $host, port: $port, workers: $workers);
+        } catch (Throwable $error) {
+            fwrite(STDERR, 'error: ' . $error->getMessage() . "\n");
+
+            return 1;
+        }
+    }
+
     /** @param array<string, mixed> $config */
     private static function sourceSignature(string $root, array $config): string
     {
@@ -591,15 +621,16 @@ final class Console
           routes --json     Print the machine-readable route table
           graph --boot      Print construction order, scope and lazy edges
           dev               Build and serve with php -S, rebuilding on change
+          serve             Serve with the experimental native worker (needs the stride extension)
           doctor            Report PHP, opcache, artifact and permissions
 
         Options:
           --root <dir>      Application root (default: current directory)
           --engine <name>   php, auto or native (default: auto)
           --check           With build: fail if the artifact is stale
-          --host <host>     With dev: listen host (default: 127.0.0.1)
-          --port <port>     With dev: listen port (default: 8080)
-          --workers <n>     Reserved for worker mode
+          --host <host>     With dev/serve: listen host (default: 127.0.0.1)
+          --port <port>     With dev/serve: listen port (default: 8080)
+          --workers <n>     With serve: worker processes (default: 1)
         TEXT;
         echo "\n";
     }

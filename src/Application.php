@@ -206,8 +206,174 @@ final class Application
         $this->handle(Request::fromGlobals())->send();
     }
 
+    /**
+     * Experimental worker mode: boot once, then serve from the native loop.
+     *
+     * With `$workers > 1` the calling process forks supervisors: each child
+     * binds the same port with SO_REUSEPORT and runs its own copy of this app
+     * (fork inherits the already-built singletons; nothing is shared after
+     * the fork). The parent forwards SIGTERM/SIGINT to the children and exits
+     * when the last one does. Returns never: shutdown exits the process.
+     *
+     * @throws \InvalidArgumentException on an invalid port or worker count
+     * @throws \RuntimeException when the stride extension (or ext-pcntl for
+     *         multiple workers) is unavailable; FPM and `php -S` still work
+     */
     public function serve(string $host = '0.0.0.0', int $port = 8080, int $workers = 1): never
     {
-        throw new \RuntimeException('Worker mode is experimental and not implemented in the PHP MVP.');
+        if ($port < 0 || $port > 65535) {
+            throw new \InvalidArgumentException('Port must be between 0 and 65535.');
+        }
+        if ($workers < 1) {
+            throw new \InvalidArgumentException('Workers must be at least 1.');
+        }
+        if (!extension_loaded('stride') || !class_exists('Stride\\Rt\\Server', false)) {
+            throw new \RuntimeException(
+                'Worker mode needs the native stride extension; build it under ext/ and load it with '
+                . '-d extension=..., or use FPM / php -S instead (see ext/README.md).',
+            );
+        }
+        if ($workers > 1 && (!function_exists('pcntl_fork') || !function_exists('pcntl_waitpid') || !function_exists('pcntl_signal'))) {
+            throw new \RuntimeException('Worker mode with more than one worker needs ext-pcntl.');
+        }
+
+        $handler = $this->workerHandler();
+        $options = $this->workerOptions();
+
+        if ($workers === 1) {
+            \Stride\Rt\Server::run($handler, $host, $port, $options);
+            exit(0);
+        }
+
+        $children = [];
+        for ($i = 0; $i < $workers; $i++) {
+            $pid = pcntl_fork();
+            if ($pid === -1) {
+                foreach ($children as $child) {
+                    posix_kill($child, SIGTERM);
+                }
+                throw new \RuntimeException('pcntl_fork failed; worker mode cannot start.');
+            }
+            if ($pid === 0) {
+                try {
+                    \Stride\Rt\Server::run($handler, $host, $port, $options);
+                } catch (Throwable $error) {
+                    fwrite(STDERR, 'stride worker failed: ' . $error->getMessage() . "\n");
+                    exit(1);
+                }
+                exit(0);
+            }
+            $children[] = $pid;
+        }
+
+        $shutdown = false;
+        $failed = false;
+        pcntl_async_signals(true);
+        $forward = function (int $signal) use (&$children, &$shutdown): void {
+            $shutdown = true;
+            foreach ($children as $child) {
+                posix_kill($child, $signal);
+            }
+        };
+        pcntl_signal(SIGTERM, $forward);
+        pcntl_signal(SIGINT, $forward);
+
+        $remaining = count($children);
+        while ($remaining > 0) {
+            $status = 0;
+            // WNOHANG poll: a blocking waitpid never dispatches the PHP signal
+            // handler (the syscall is restarted), so SIGTERM would be lost
+            $pid = pcntl_waitpid(-1, $status, WNOHANG);
+            if ($pid <= 0) {
+                usleep(10_000);
+                continue;
+            }
+            $remaining--;
+            $children = array_values(array_filter($children, static fn (int $child): bool => $child !== $pid));
+            if (!$shutdown && (!pcntl_wifexited($status) || pcntl_wexitstatus($status) !== 0)) {
+                // a worker died on its own: stop the rest so an orchestrator
+                // restarts the whole service instead of a shrinking pool
+                $failed = true;
+                $shutdown = true;
+                foreach ($children as $child) {
+                    posix_kill($child, SIGTERM);
+                }
+            }
+        }
+
+        exit($failed ? 1 : 0);
+    }
+
+    /** @return Closure(array<string, mixed>): array{0: int, 1: list<array{0: string, 1: string}>, 2: string} */
+    private function workerHandler(): Closure
+    {
+        return function (array $request): array {
+            try {
+                $query = [];
+                parse_str((string) ($request['query_string'] ?? ''), $query);
+
+                $headers = [];
+                $rawHeaders = $request['headers'] ?? [];
+                if (is_array($rawHeaders)) {
+                    foreach ($rawHeaders as $name => $value) {
+                        if (is_string($name) && is_scalar($value)) {
+                            $headers[$name] = (string) $value;
+                        }
+                    }
+                }
+
+                $internal = new Request(
+                    method: (string) ($request['method'] ?? 'GET'),
+                    path: (string) ($request['path'] ?? '/'),
+                    query: $query,
+                    headers: $headers,
+                    body: (string) ($request['body'] ?? ''),
+                    remoteIp: (string) ($request['remote_addr'] ?? ''),
+                );
+                $response = $this->handle($internal);
+
+                $body = $response->body;
+                if ($response->stream !== null) {
+                    // worker mode is buffered: drain an iterable body in order
+                    $body = '';
+                    foreach ($response->stream as $chunk) {
+                        $body .= (string) $chunk;
+                    }
+                }
+
+                $pairs = [];
+                foreach ($response->headers as $name => $value) {
+                    $pairs[] = [(string) $name, $value];
+                }
+
+                return [$response->status, $pairs, $body];
+            } catch (Throwable $error) {
+                error_log('stride worker request failed: ' . $error->getMessage());
+
+                return [500, [['content-type', 'text/plain; charset=utf-8']], "500 Internal Server Error\n"];
+            }
+        };
+    }
+
+    /** @return array<string, int> */
+    private function workerOptions(): array
+    {
+        $int = fn (string $key, int $default): int => $this->configInt($key, $default);
+        $maxBody = $int('http.max_body_bytes', 1_048_576);
+
+        return [
+            'max_header_bytes' => $int('worker.max_header_bytes', 16_384),
+            'max_headers' => $int('worker.max_headers', 100),
+            'max_body_bytes' => $maxBody > 0 ? $maxBody : PHP_INT_MAX,
+            'read_timeout_ms' => $int('worker.read_timeout_ms', 30_000),
+            'write_timeout_ms' => $int('worker.write_timeout_ms', 30_000),
+        ];
+    }
+
+    private function configInt(string $key, int $default): int
+    {
+        $value = $this->config->get($key, $default);
+
+        return is_int($value) ? $value : (is_numeric($value) ? (int) $value : $default);
     }
 }

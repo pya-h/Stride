@@ -2,17 +2,20 @@
 
 declare(strict_types=1);
 
-// Worker mode is experimental and lands with the native core (M3).
-// This entry point exists so the intended shape is visible today.
+// Worker mode (experimental): boots the app once per worker process and
+// serves from the native loop. Needs the stride extension loaded, e.g.
+// php -d extension=stride.so server.php  (see ext/README.md).
 
 use App\AppModule;
 use Stride\Application;
 
-$root = dirname(__DIR__);
-$vendor = $root . '/vendor/autoload.php';
+$root = __DIR__;
 
-if (is_file($vendor)) {
-    require $vendor;
+$autoload = getenv('STRIDE_AUTOLOAD');
+if (is_string($autoload) && $autoload !== '' && is_file($autoload)) {
+    require $autoload;
+} elseif (is_file($root . '/vendor/autoload.php')) {
+    require $root . '/vendor/autoload.php';
 } else {
     require dirname($root) . '/src/autoload.php';
 }

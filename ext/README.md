@@ -49,4 +49,19 @@ whether it is loaded and which engine an artifact selects. With `engine: auto` t
 compiled app uses the native router when the extension is loaded and the PHP router
 otherwise; `--engine=php` forces the PHP engine.
 
+## Worker mode (experimental)
+
+`Stride\Rt\Server::run($handler, $host, $port, $options)` is the loop behind
+`Application::serve()` and `stride serve`: it binds with `SO_REUSEPORT` (unix),
+serves keep-alive HTTP/1.1 connections on the calling thread, and returns when
+SIGTERM/SIGINT arrives. The handler receives an assoc request array (`method`,
+`target`, `path`, `query_string`, `version`, `headers`, `body`, `remote_addr`)
+and returns `[status, [[name, value], ...], body]`; see `docs/MODEL.md` §13.4
+for the full contract and limitations (chunked bodies rejected, buffered
+responses, no TLS).
+
+```bash
+php -d extension=$PWD/ext/target/release/libstride_ext.so bin/stride serve --root skeleton --host 127.0.0.1 --port 8080 --workers 2
+```
+
 A PIE package is the planned distribution path once the extension is stable.
