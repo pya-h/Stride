@@ -66,3 +66,12 @@ jobs:
           awk '/#\[cfg\(test\)\]/{skip=1} !skip && /\.unwrap\(\)/ {print FILENAME": "$0; bad=1} END {exit bad}' crates/*/src/*.rs
       - name: Tests
         run: cargo test -p stride-core
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+      - name: Build the extension
+        run: cargo build --release -p stride-ext
+      - name: PHP suite on the native engine
+        working-directory: .
+        run: php -d extension=${{ github.workspace }}/ext/target/release/libstride_ext.so tests/run.php
