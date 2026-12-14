@@ -1,0 +1,139 @@
+{
+    "_readme": [
+        "This file locks the dependencies of your project to a known state",
+        "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
+        "This file is @generated automatically"
+    ],
+    "content-hash": "ff40d00b153c01f3c401e5d034ffe7c9",
+    "packages": [
+        {
+            "name": "stride/db",
+            "version": "1.0.0",
+            "dist": {
+                "type": "path",
+                "url": "../../../packages/db",
+                "reference": "42e4c208ec156eb299b67809210d63cd7bc302bb"
+            },
+            "require": {
+                "ext-pdo": "*",
+                "php": "^8.3",
+                "stride/framework": "^1.0"
+            },
+            "suggest": {
+                "ext-pdo_mysql": "MySQL/MariaDB driver",
+                "ext-pdo_pgsql": "PostgreSQL driver",
+                "ext-pdo_sqlite": "SQLite driver"
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Stride\\Db\\": "src/"
+                }
+            },
+            "autoload-dev": {
+                "psr-4": {
+                    "Stride\\Db\\Tests\\": "tests/"
+                }
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "PDO database support for the Stride framework",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        },
+        {
+            "name": "stride/framework",
+            "version": "1.0.0",
+            "dist": {
+                "type": "path",
+                "url": "../../..",
+                "reference": "962c025c57bdcaf451b6a9f18f0e0e4e6cfda5c9"
+            },
+            "require": {
+                "php": "^8.3"
+            },
+            "require-dev": {
+                "friendsofphp/php-cs-fixer": "^3.65",
+                "guzzlehttp/psr7": "^3.0",
+                "phpstan/phpstan": "^2.0",
+                "phpunit/phpunit": "^11.0",
+                "psr/http-server-handler": "^1.0",
+                "psr/http-server-middleware": "^1.0"
+            },
+            "suggest": {
+                "stride/cache": "Cache support (optional package: packages/cache)",
+                "stride/db": "PDO database support (optional package: packages/db)",
+                "stride/log": "PSR-3 logging support (optional package: packages/log)"
+            },
+            "bin": [
+                "bin/stride"
+            ],
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Stride\\": "src/"
+                },
+                "files": [
+                    "src/functions.php"
+                ]
+            },
+            "autoload-dev": {
+                "psr-4": {
+                    "Stride\\Tests\\": "tests/",
+                    "Stride\\PhpUnit\\": "phpunit/",
+                    "App\\": "skeleton/app/",
+                    "Example\\Hello\\": "examples/hello/app/",
+                    "Example\\Tasks\\": "examples/tasks/app/",
+                    "Example\\Testing\\": "examples/testing/app/",
+                    "Example\\Streaming\\": "examples/streaming/app/",
+                    "Example\\Lifecycle\\": "examples/lifecycle/app/",
+                    "Example\\Lazy\\": "examples/lazy/app/",
+                    "Stride\\Db\\": "packages/db/src/",
+                    "Stride\\Cache\\": "packages/cache/src/",
+                    "Stride\\Log\\": "packages/log/src/"
+                }
+            },
+            "scripts": {
+                "test": [
+                    "@php tests/run.php"
+                ],
+                "bench": [
+                    "@php bench/run.php"
+                ],
+                "check": [
+                    "@php bin/stride check --root skeleton"
+                ],
+                "cs": [
+                    "php-cs-fixer fix"
+                ],
+                "cs:check": [
+                    "php-cs-fixer fix --dry-run --diff"
+                ]
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "A compiled backend framework for PHP",
+            "transport-options": {
+                "symlink": true,
+                "relative": true
+            }
+        }
+    ],
+    "packages-dev": [],
+    "aliases": [],
+    "minimum-stability": "stable",
+    "stability-flags": {},
+    "prefer-stable": false,
+    "prefer-lowest": false,
+    "platform": {
+        "php": "^8.3",
+        "ext-pdo": "*",
+        "ext-pdo_sqlite": "*"
+    },
+    "platform-dev": {},
+    "plugin-api-version": "2.11.0"
+}

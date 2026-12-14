@@ -1,0 +1,21 @@
+{
+    "name": "stride/bench-slim",
+    "description": "Slim 4 fixture for the real-HTTP benchmark (bench/real.php)",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "ext-pdo": "*",
+        "ext-pdo_sqlite": "*",
+        "slim/slim": "^4.12",
+        "slim/psr7": "^1.6"
+    },
+    "autoload": {
+        "psr-4": {
+            "Bench\\Slim\\": "src/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    }
+}
