@@ -300,6 +300,35 @@ test('a throwing worker handler returns 500 and the worker keeps serving', funct
     assertSame(0, $exit);
 });
 
+test('stride serve boots the skeleton through the CLI', function (): void {
+    $extension = workerExtensionPath();
+    if ($extension === null) {
+        return;
+    }
+
+    $root = buildSkeleton();
+    $port = workerFreePort();
+    [$process, $stderrFile] = workerSpawn(
+        [
+            PHP_BINARY, '-d', 'extension=' . $extension, repositoryRoot() . '/bin/stride', 'serve',
+            '--root', $root, '--host', '127.0.0.1', '--port', (string) $port, '--workers', '1',
+        ],
+        getenv(),
+        repositoryRoot(),
+    );
+
+    try {
+        workerWaitReady($port, $stderrFile);
+        [$status, , $body] = workerOnce($port, "GET /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        assertSame(200, $status);
+        assertSame('{"status":"ok"}', $body);
+    } finally {
+        $exit = workerStop($process);
+    }
+
+    assertSame(0, $exit, 'stride serve did not shut down cleanly: ' . (string) @file_get_contents($stderrFile));
+});
+
 test('serve explains the missing native extension', function (): void {
     if (extension_loaded('stride')) {
         return;
