@@ -25,6 +25,15 @@ final class CodeGenerator
     /** @var array<string, string> */
     private array $serializerMethods = [];
 
+    /** @var array<string, string> "interface|impl" => generated proxy class short name */
+    private array $proxyClasses = [];
+
+    /** @var array<string, string> "interface|impl" => local variable name in create() */
+    private array $proxyVariables = [];
+
+    /** @var array<string, bool> controller class => constructed on first use */
+    private array $lazyControllers = [];
+
     public function __construct(private readonly Graph $graph) {}
 
     /** @return array{0: string, 1: string, 2: string, 3: string} */
@@ -108,6 +117,60 @@ PHP;
             }
             $this->serializerMethods[$dto->class] = $method;
         }
+
+        foreach ($this->graph->services as $class => $service) {
+            if ($this->isLazyController($service)) {
+                $this->lazyControllers[$class] = true;
+            }
+        }
+
+        $usedClasses = array_values($this->validatorClasses);
+        $usedVariables = array_values($this->serviceProperties);
+        foreach ($this->graph->services as $service) {
+            foreach ($service->dependencies as $dependency) {
+                if (!$dependency->proxy) {
+                    continue;
+                }
+                $key = $dependency->type . '|' . $dependency->target;
+                if (isset($this->proxyClasses[$key])) {
+                    continue;
+                }
+                $base = 'Proxy' . TypeName::short($dependency->target);
+                $name = $base;
+                $suffix = 2;
+                while (in_array($name, $usedClasses, true)) {
+                    $name = $base . $suffix;
+                    $suffix++;
+                }
+                $usedClasses[] = $name;
+                $this->proxyClasses[$key] = $name;
+
+                $variableBase = 'lazyProxy' . TypeName::short($dependency->target);
+                $variable = $variableBase;
+                $suffix = 2;
+                while (in_array($variable, $usedVariables, true)) {
+                    $variable = $variableBase . $suffix;
+                    $suffix++;
+                }
+                $usedVariables[] = $variable;
+                $this->proxyVariables[$key] = $variable;
+            }
+        }
+    }
+
+    private function isLazyController(ServiceDefinition $service): bool
+    {
+        if ($service->kind !== 'controller') {
+            return false;
+        }
+        foreach ($service->dependencies as $dependency) {
+            $target = $this->graph->services[$dependency->target] ?? null;
+            if ($target !== null && $target->isWorker() && $target->lazy) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function generateApp(string $namespace, string $appClass): string
@@ -160,6 +223,10 @@ PHP;
                 $lines[] = '';
                 $lines[] = '    private ?\\' . $service->class . ' $' . $this->serviceProperties[$service->class] . ' = null;';
             }
+            if (isset($this->lazyControllers[$service->class])) {
+                $lines[] = '';
+                $lines[] = '    private ?\\' . $service->class . ' $' . $this->serviceProperties[$service->class] . ' = null;';
+            }
         }
         foreach ($this->graph->dtos as $dto) {
             $lines[] = '';
@@ -184,6 +251,18 @@ PHP;
         $lines[] = '    {';
         $lines[] = '        $config = new Config($configValues);';
         $lines[] = '        $urls = new Urls(self::URLS);';
+        if ($this->proxyClasses !== []) {
+            $lines[] = '        $app = null;';
+            foreach ($this->proxyClasses as $key => $proxyClass) {
+                [, $impl] = explode('|', $key);
+                $getter = 'get' . ucfirst($this->serviceProperties[$impl]);
+                $lines[] = '        $' . $this->proxyVariables[$key] . ' = new \\' . $namespace . '\\' . $proxyClass
+                    . '(static function () use (&$app): \\' . $impl . ' {';
+                $lines[] = '            return $app->' . $getter . '();';
+                $lines[] = '        });';
+            }
+            $lines[] = '';
+        }
         foreach ($order as $service) {
             $lines[] = '        $' . $this->serviceProperties[$service->class] . ' = ' . $this->constructorExpression($service, 'factory') . ';';
         }
@@ -192,7 +271,12 @@ PHP;
             $arguments[] = '$' . $this->serviceProperties[$service->class];
         }
         $lines[] = '';
-        $lines[] = '        return new self(' . implode(', ', $arguments) . ');';
+        if ($this->proxyClasses !== []) {
+            $lines[] = '        $app = new self(' . implode(', ', $arguments) . ');';
+            $lines[] = '        return $app;';
+        } else {
+            $lines[] = '        return new self(' . implode(', ', $arguments) . ');';
+        }
         $lines[] = '    }';
         $lines[] = '';
 
@@ -245,6 +329,10 @@ PHP;
                 $lines[] = '';
                 $lines[] = $this->generateLazyGetter($service);
             }
+            if (isset($this->lazyControllers[$service->class])) {
+                $lines[] = '';
+                $lines[] = $this->generateLazyGetter($service);
+            }
             if (!$service->isWorker()) {
                 $lines[] = '';
                 $lines[] = $this->generateScopeGetter($service);
@@ -263,6 +351,12 @@ PHP;
         foreach ($this->graph->dtos as $dto) {
             $lines[] = '';
             $lines[] = $this->generateValidator($dto, $namespace);
+        }
+
+        foreach ($this->proxyClasses as $key => $proxyClass) {
+            [$interface, $impl] = explode('|', $key);
+            $lines[] = '';
+            $lines[] = $this->generateProxyClass($interface, $impl, $proxyClass);
         }
 
         $lines[] = '';
@@ -295,7 +389,11 @@ PHP;
                 }
                 $visit($target->class);
             }
-            $order[] = $service;
+            // lazy controllers are built on first use; their eager
+            // dependencies above are still constructed at boot
+            if (!isset($this->lazyControllers[$service->class])) {
+                $order[] = $service;
+            }
         };
 
         $services = $this->graph->services;
@@ -333,6 +431,12 @@ PHP;
         if ($dependency->kind === 'null') {
             return 'null';
         }
+        if ($dependency->proxy && $context === 'factory') {
+            $variable = $this->proxyVariables[$dependency->type . '|' . $dependency->target] ?? null;
+            if ($variable !== null) {
+                return '$' . $variable;
+            }
+        }
 
         $target = $this->graph->services[$dependency->target] ?? null;
         if ($target === null) {
@@ -350,6 +454,114 @@ PHP;
         }
 
         return '$this->scope' . ucfirst($this->serviceProperties[$target->class]) . '($scope, $request)';
+    }
+
+    /**
+     * Forwarding proxy for one lazy implementation behind an interface. The
+     * real provider is built by the factory closure on first method call;
+     * parameters, defaults and return types mirror the interface exactly
+     * (no `__call` erasure), generated in the compiler from reflection.
+     */
+    private function generateProxyClass(string $interface, string $impl, string $proxyClass): string
+    {
+        $reflection = new \ReflectionClass($interface);
+        $lines = [];
+        $lines[] = 'final class ' . $proxyClass . ' implements \\' . $interface;
+        $lines[] = '{';
+        $lines[] = '    public function __construct(private readonly \\Closure $factory) {}';
+        $lines[] = '';
+        $lines[] = '    private function real(): \\' . $impl;
+        $lines[] = '    {';
+        $lines[] = '        return ($this->factory)();';
+        $lines[] = '    }';
+
+        foreach ($reflection->getMethods() as $method) {
+            if ($method->isStatic()) {
+                continue;
+            }
+            $lines[] = '';
+            $context = $method->getDeclaringClass();
+            $parameters = [];
+            $arguments = [];
+            foreach ($method->getParameters() as $parameter) {
+                $rendered = '';
+                if ($parameter->getType() !== null) {
+                    $rendered .= $this->renderProxyType($parameter->getType(), $context) . ' ';
+                }
+                if ($parameter->isPassedByReference()) {
+                    $rendered .= '&';
+                }
+                if ($parameter->isVariadic()) {
+                    $rendered .= '...';
+                }
+                $rendered .= '$' . $parameter->getName();
+                if (!$parameter->isVariadic() && $parameter->isDefaultValueAvailable()) {
+                    $rendered .= ' = ' . $this->proxyDefault($parameter);
+                }
+                $parameters[] = $rendered;
+                $arguments[] = ($parameter->isVariadic() ? '...' : '') . '$' . $parameter->getName();
+            }
+
+            $returnType = $method->getReturnType();
+            $signature = '    public function ' . ($method->returnsReference() ? '&' : '') . $method->getName()
+                . '(' . implode(', ', $parameters) . ')';
+            if ($returnType !== null) {
+                $signature .= ': ' . $this->renderProxyType($returnType, $context);
+            }
+            $lines[] = $signature;
+            $lines[] = '    {';
+            $isVoid = $returnType instanceof \ReflectionNamedType && $returnType->getName() === 'void';
+            $call = '$this->real()->' . $method->getName() . '(' . implode(', ', $arguments) . ')';
+            if ($isVoid) {
+                $lines[] = '        ' . $call . ';';
+            } elseif ($method->returnsReference()) {
+                $lines[] = '        return ' . $call . ';';
+            } else {
+                $lines[] = '        return ' . $call . ';';
+            }
+            $lines[] = '    }';
+        }
+
+        $lines[] = '}';
+
+        return implode("\n", $lines);
+    }
+
+    private function renderProxyType(\ReflectionType $type, \ReflectionClass $context, bool $inUnion = false): string
+    {
+        if ($type instanceof \ReflectionNamedType) {
+            $name = $type->getName();
+            if ($name === 'self') {
+                $name = $context->getName();
+            } elseif ($name === 'parent') {
+                $parent = $context->getParentClass();
+                $name = $parent === false ? $name : $parent->getName();
+            }
+            $rendered = $type->isBuiltin() ? $name : '\\' . ltrim($name, '\\');
+            if ($type->allowsNull() && $name !== 'mixed' && $name !== 'null') {
+                return '?' . $rendered;
+            }
+
+            return $rendered;
+        }
+        if ($type instanceof \ReflectionUnionType) {
+            return implode('|', array_map(fn (\ReflectionType $inner): string => $this->renderProxyType($inner, $context, true), $type->getTypes()));
+        }
+
+        $parts = array_map(fn (\ReflectionType $inner): string => $this->renderProxyType($inner, $context), $type->getTypes());
+        $joined = implode('&', $parts);
+
+        return $inUnion ? '(' . $joined . ')' : $joined;
+    }
+
+    private function proxyDefault(\ReflectionParameter $parameter): string
+    {
+        $default = $parameter->getDefaultValue();
+        if ($default instanceof UnitEnum) {
+            return '\\' . $default::class . '::' . $default->name;
+        }
+
+        return var_export($default, true);
     }
 
     private function generateLazyGetter(ServiceDefinition $service): string
@@ -423,7 +635,11 @@ PHP;
         foreach ($route->bindings as $binding) {
             $arguments[] = $binding->parameter . ': $__stride_' . $binding->parameter;
         }
-        $call = '$this->' . $this->serviceProperties[$route->controller] . '->' . $route->handler . '(' . implode(', ', $arguments) . ')';
+        $controllerProperty = $this->serviceProperties[$route->controller];
+        $controller = isset($this->lazyControllers[$route->controller])
+            ? '$this->get' . ucfirst($controllerProperty) . '()'
+            : '$this->' . $controllerProperty;
+        $call = $controller . '->' . $route->handler . '(' . implode(', ', $arguments) . ')';
 
         if ($route->throws === []) {
             $lines[] = '        $result = ' . $call . ';';

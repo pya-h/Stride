@@ -9,6 +9,9 @@ final class ServiceDefinition
     /** @var list<Dependency> */
     public array $dependencies = [];
 
+    /** marked lazy by providers.auto_lazy rather than by #[Provider(lazy: true)] */
+    public bool $autoLazy = false;
+
     /** @param class-string $class @param class-string $module */
     public function __construct(
         public readonly string $class,

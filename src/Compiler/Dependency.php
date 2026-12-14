@@ -13,5 +13,6 @@ final class Dependency
         public string $kind = 'service',
         public ?string $file = null,
         public ?int $line = null,
+        public bool $proxy = false,
     ) {}
 }

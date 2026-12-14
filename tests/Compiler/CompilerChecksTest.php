@@ -192,6 +192,93 @@ test('a lazy provider cannot be injected into an eager provider', function (): v
     assertDiagnostic($result, 'cannot be injected into eager provider');
 });
 
+test('auto_lazy marks handler-only providers lazy and keeps core providers eager', function (): void {
+    $files = [
+        'app/AppModule.php' => moduleSource('providers: [Counter::class, CoreSvc::class, Mw::class], controllers: [C::class]'),
+        'app/Counter.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\n\n#[Provider]\nfinal class Counter\n{\n    public function __construct(private CoreSvc \$core) {}\n\n    public function value(): string\n    {\n        return \$this->core->name();\n    }\n}\n",
+        'app/CoreSvc.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\n\n#[Provider]\nfinal class CoreSvc\n{\n    public function name(): string\n    {\n        return 'core';\n    }\n}\n",
+        'app/Mw.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Http\\MiddlewareInterface;\nuse Stride\\Http\\Request;\nuse Stride\\Http\\Response;\nuse Closure;\n\nfinal class Mw implements MiddlewareInterface\n{\n    public function __construct(private CoreSvc \$core) {}\n\n    public function handle(Request \$request, Closure \$next): Response\n    {\n        return \$next(\$request);\n    }\n}\n",
+        'app/C.php' => controllerSource('', "public function __construct(private Counter \$counter) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return ['v' => \$this->counter->value()];\n    }"),
+    ];
+
+    $off = compileFixture('auto-lazy-off', $files);
+    assertNoDiagnostics($off);
+    foreach ($off->graph->services as $service) {
+        if (str_ends_with($service->class, 'Counter')) {
+            assertSame(false, $service->lazy, 'auto_lazy is off by default');
+        }
+    }
+
+    $on = compileFixture('auto-lazy-on', $files, ['providers' => ['auto_lazy' => true]]);
+    assertNoDiagnostics($on);
+    foreach ($on->graph->services as $service) {
+        if (str_ends_with($service->class, 'Counter')) {
+            assertSame(true, $service->lazy);
+            assertSame(true, $service->autoLazy);
+        }
+        if (str_ends_with($service->class, 'CoreSvc')) {
+            // Mw (not handler-reachable) also consumes it, so it stays eager
+            assertSame(false, $service->lazy);
+        }
+    }
+
+    // with Mw mounted as global middleware CoreSvc is a core root dependency
+    // and stays eager even though handler code reaches it through Counter
+    $mounted = compileFixture('auto-lazy-core', $files, [
+        'providers' => ['auto_lazy' => true],
+        'middleware' => ['{{NS}}\\Mw'],
+    ]);
+    assertNoDiagnostics($mounted);
+    foreach ($mounted->graph->services as $service) {
+        if (str_ends_with($service->class, 'Counter')) {
+            assertSame(true, $service->lazy);
+        }
+        if (str_ends_with($service->class, 'CoreSvc')) {
+            assertSame(false, $service->lazy, 'core dependencies stay eager');
+        }
+    }
+});
+
+test('lazy_proxy allows an interface lazy provider in an eager provider only when enabled', function (): void {
+    $files = [
+        'app/AppModule.php' => moduleSource('providers: [LazyGreeter::class, Eager::class], bindings: [Greeter::class => LazyGreeter::class], controllers: [C::class]'),
+        'app/Greeter.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\ninterface Greeter\n{\n    public function greet(string \$name = 'world'): string;\n}\n",
+        'app/LazyGreeter.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\n\n#[Provider(lazy: true)]\nfinal class LazyGreeter implements Greeter\n{\n    public function greet(string \$name = 'world'): string\n    {\n        return 'hello ' . \$name;\n    }\n}\n",
+        'app/Eager.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class Eager\n{\n    public function __construct(public Greeter \$greeter) {}\n}\n",
+        'app/C.php' => controllerSource('/', "public function __construct(private Eager \$eager) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return ['v' => \$this->eager->greeter->greet()];\n    }"),
+    ];
+
+    $off = compileFixture('lazy-proxy-off', $files);
+    assertDiagnostic($off, 'cannot be injected into eager provider');
+
+    $on = compileFixture('lazy-proxy-on', $files, ['providers' => ['lazy_proxy' => true]]);
+    assertNoDiagnostics($on);
+    foreach ($on->graph->services as $service) {
+        if (str_ends_with($service->class, 'Eager')) {
+            assertSame(true, $service->dependencies[0]->proxy);
+        }
+    }
+});
+
+test('lazy_proxy does not help concrete types or static interface methods', function (): void {
+    $concrete = compileFixture('lazy-proxy-concrete', [
+        'app/AppModule.php' => moduleSource('providers: [Lazy::class, Eager::class], controllers: [C::class]'),
+        'app/Lazy.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\n\n#[Provider(lazy: true)]\nfinal class Lazy\n{\n}\n",
+        'app/Eager.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class Eager\n{\n    public function __construct(public Lazy \$lazy) {}\n}\n",
+        'app/C.php' => controllerSource('/', "public function __construct(private Eager \$eager) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return [];\n    }"),
+    ], ['providers' => ['lazy_proxy' => true]]);
+    assertDiagnostic($concrete, 'cannot be injected into eager provider');
+
+    $static = compileFixture('lazy-proxy-static', [
+        'app/AppModule.php' => moduleSource('providers: [LazyGreeter::class, Eager::class], bindings: [Greeter::class => LazyGreeter::class], controllers: [C::class]'),
+        'app/Greeter.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\ninterface Greeter\n{\n    public static function make(): Greeter;\n\n    public function greet(): string;\n}\n",
+        'app/LazyGreeter.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\n\n#[Provider(lazy: true)]\nfinal class LazyGreeter implements Greeter\n{\n    public static function make(): Greeter\n    {\n        return new self();\n    }\n\n    public function greet(): string\n    {\n        return 'hi';\n    }\n}\n",
+        'app/Eager.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class Eager\n{\n    public function __construct(public Greeter \$greeter) {}\n}\n",
+        'app/C.php' => controllerSource('/', "public function __construct(private Eager \$eager) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return [];\n    }"),
+    ], ['providers' => ['lazy_proxy' => true]]);
+    assertDiagnostic($static, 'lazy proxy cannot forward static method');
+});
+
 test('binding to a class that does not implement the interface is rejected', function (): void {
     $result = compileFixture('bad-binding', [
         'app/AppModule.php' => moduleSource('providers: [P::class], bindings: [I::class => P::class], controllers: [C::class]'),

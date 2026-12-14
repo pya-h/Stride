@@ -146,6 +146,7 @@ final class Compiler
         $this->discoverRoutes();
         $this->checkControllerRegistration();
         $this->inferBindings();
+        $this->applyAutoLazy();
         $this->resolveAllServices();
         $this->bindHandlers();
         $this->buildUrls();
@@ -176,6 +177,7 @@ final class Compiler
                 'convention_routing' => false,
             ],
             'providers' => [
+                'auto_lazy' => false,
                 'lazy_proxy' => false,
             ],
         ];
@@ -1183,6 +1185,7 @@ final class Compiler
     private function resolveDependency(ServiceDefinition $service, ReflectionParameter $parameter): void
     {
         $optional = $this->attribute($parameter, Optional::class) !== null;
+        $proxy = false;
         $type = $parameter->getType();
         if ($type === null) {
             if (!$parameter->isDefaultValueAvailable()) {
@@ -1306,13 +1309,19 @@ final class Compiler
                     'inject request-scoped providers as handler parameters instead',
                 );
             }
-            if ($dependency->lazy && $service->scope === 'worker' && !$service->lazy) {
-                $this->diagnostics->error(
-                    'lazy provider ' . $target . ' cannot be injected into eager provider ' . $service->class,
-                    $service->file,
-                    $service->line,
-                    'inject an interface and enable providers.lazy_proxy (1.x), or mark the consumer lazy too',
-                );
+            if ($dependency->lazy && $service->scope === 'worker' && !$service->lazy && $service->kind !== 'controller') {
+                // controllers construct lazily with their lazy dependencies;
+                // other eager consumers need an interface proxy to defer
+                if ($this->lazyProxyEligible($class, $service)) {
+                    $proxy = true;
+                } else {
+                    $this->diagnostics->error(
+                        'lazy provider ' . $target . ' cannot be injected into eager provider ' . $service->class,
+                        $service->file,
+                        $service->line,
+                        'inject an interface and enable providers.lazy_proxy, or mark the consumer lazy too',
+                    );
+                }
             }
             if (!$this->canSee($service->module, $target)) {
                 $dependencyModule = $dependency->module;
@@ -1334,7 +1343,189 @@ final class Compiler
             kind: $kind,
             file: $service->file,
             line: $service->line,
+            proxy: $proxy,
         );
+    }
+
+    /**
+     * providers.auto_lazy: worker providers reachable from route handlers but
+     * never from core roots (global middleware, exception handler) become lazy,
+     * as long as every consumer is a controller, a lazy provider, a
+     * request-scoped provider, or another such handler-only provider. Eager
+     * non-controller consumers keep their dependencies eager.
+     */
+    private function applyAutoLazy(): void
+    {
+        if (!($this->config['providers']['auto_lazy'] ?? false)) {
+            return;
+        }
+
+        /** @var array<string, list<string>> $edges */
+        $edges = [];
+        foreach ($this->graph->services as $class => $service) {
+            $targets = [];
+            if (class_exists($class)) {
+                $constructor = (new ReflectionClass($class))->getConstructor();
+                foreach ($constructor?->getParameters() ?? [] as $parameter) {
+                    foreach ($this->namedParameterTypes($parameter) as $name) {
+                        $target = $this->graph->bindings[$name] ?? $name;
+                        if (isset($this->graph->services[$target])) {
+                            $targets[] = $target;
+                        }
+                    }
+                }
+            }
+            $edges[$class] = array_values(array_unique($targets));
+        }
+
+        foreach ($this->graph->routes as $route) {
+            if (!isset($this->graph->services[$route->controller]) || !method_exists($route->controller, $route->handler)) {
+                continue;
+            }
+            $method = new ReflectionMethod($route->controller, $route->handler);
+            foreach ($method->getParameters() as $parameter) {
+                foreach ($this->namedParameterTypes($parameter) as $name) {
+                    $target = $this->graph->bindings[$name] ?? $name;
+                    if (isset($this->graph->services[$target])) {
+                        $edges[$route->controller][] = $target;
+                    }
+                }
+            }
+        }
+        foreach ($edges as $class => $targets) {
+            $edges[$class] = array_values(array_unique($targets));
+        }
+
+        $reachable = static function (array $roots) use ($edges): array {
+            $seen = [];
+            $queue = array_values($roots);
+            while ($queue !== []) {
+                $current = (string) array_shift($queue);
+                if (isset($seen[$current])) {
+                    continue;
+                }
+                $seen[$current] = true;
+                foreach ($edges[$current] ?? [] as $next) {
+                    $queue[] = $next;
+                }
+            }
+
+            return $seen;
+        };
+
+        $coreRoots = $this->graph->globalMiddleware;
+        if ($this->graph->exceptionHandler !== null) {
+            $coreRoots[] = $this->graph->exceptionHandler;
+        }
+        $coreReachable = $reachable($coreRoots);
+
+        $controllerRoots = [];
+        foreach ($this->graph->services as $class => $service) {
+            if ($service->kind === 'controller') {
+                $controllerRoots[] = $class;
+            }
+        }
+        $handlerReachable = $reachable($controllerRoots);
+
+        /** @var array<string, list<string>> $consumers */
+        $consumers = [];
+        foreach ($edges as $consumer => $targets) {
+            foreach ($targets as $target) {
+                $consumers[$target][] = $consumer;
+            }
+        }
+
+        foreach ($this->graph->services as $class => $service) {
+            if ($service->kind !== 'provider' || !$service->isWorker() || $service->lazy || !isset($handlerReachable[$class]) || isset($coreReachable[$class])) {
+                continue;
+            }
+            $candidate = true;
+            foreach ($consumers[$class] ?? [] as $consumerClass) {
+                $consumer = $this->graph->services[$consumerClass];
+                $handlerOnly = isset($handlerReachable[$consumerClass]) && !isset($coreReachable[$consumerClass]);
+                if ($consumer->kind !== 'controller' && !$consumer->lazy && $consumer->scope !== 'request' && !$handlerOnly) {
+                    $candidate = false;
+                    break;
+                }
+            }
+            if ($candidate) {
+                $service->lazy = true;
+                $service->autoLazy = true;
+            }
+        }
+    }
+
+    /** @return list<string> */
+    private function namedParameterTypes(ReflectionParameter $parameter): array
+    {
+        $type = $parameter->getType();
+        if ($type instanceof ReflectionNamedType) {
+            return $type->isBuiltin() ? [] : [$type->getName()];
+        }
+        if ($type instanceof ReflectionUnionType || $type instanceof ReflectionIntersectionType) {
+            $names = [];
+            foreach ($type->getTypes() as $inner) {
+                if ($inner instanceof ReflectionNamedType && !$inner->isBuiltin()) {
+                    $names[] = $inner->getName();
+                }
+            }
+
+            return $names;
+        }
+
+        return [];
+    }
+
+    /**
+     * Whether an eager consumer may receive a generated proxy for a lazy
+     * provider bound to the interface it declared. Static methods and
+     * `static` return types cannot be forwarded through an instance proxy.
+     */
+    private function lazyProxyEligible(string $interface, ServiceDefinition $service): bool
+    {
+        if (!($this->config['providers']['lazy_proxy'] ?? false) || !interface_exists($interface)) {
+            return false;
+        }
+
+        $reflection = new ReflectionClass($interface);
+        foreach ($reflection->getMethods() as $method) {
+            if ($method->isStatic()) {
+                $this->diagnostics->error(
+                    'lazy proxy cannot forward static method ' . $interface . '::' . $method->getName() . ' required by ' . $service->class,
+                    $service->file,
+                    $service->line,
+                    'remove the static method or mark the consumer lazy',
+                );
+
+                return false;
+            }
+            $return = $method->getReturnType();
+            if ($return instanceof ReflectionNamedType && $return->getName() === 'static') {
+                $this->diagnostics->error(
+                    'lazy proxy cannot forward ' . $interface . '::' . $method->getName() . ' with a static return type required by ' . $service->class,
+                    $service->file,
+                    $service->line,
+                    'change the return type or mark the consumer lazy',
+                );
+
+                return false;
+            }
+            foreach ($method->getParameters() as $parameter) {
+                $default = $parameter->isDefaultValueAvailable() ? $parameter->getDefaultValue() : null;
+                if (is_object($default) && !$default instanceof \BackedEnum && !$default instanceof \UnitEnum) {
+                    $this->diagnostics->error(
+                        'lazy proxy cannot reproduce the object default of ' . $interface . '::' . $method->getName() . ' required by ' . $service->class,
+                        $service->file,
+                        $service->line,
+                        'remove the object default or mark the consumer lazy',
+                    );
+
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private function addNullDependency(ServiceDefinition $service, ReflectionParameter $parameter, string $type): void

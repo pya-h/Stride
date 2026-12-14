@@ -350,12 +350,22 @@ final class Console
             $dependencies = [];
             foreach ($service->dependencies as $dependency) {
                 if ($dependency->kind === 'service') {
-                    $dependencies[] = $dependency->type === $dependency->target
+                    $dependencies[] = ($dependency->type === $dependency->target
                         ? $dependency->type
-                        : $dependency->type . ' as ' . $dependency->target;
+                        : $dependency->type . ' as ' . $dependency->target) . ($dependency->proxy ? ' (proxy)' : '');
                 }
             }
-            $line = '  ' . str_pad($service->scope === 'request' ? 'request' : ($service->lazy ? 'lazy' : 'eager'), 8)
+            $lazyController = false;
+            if ($service->kind === 'controller') {
+                foreach ($service->dependencies as $dependency) {
+                    $target = $graph->services[$dependency->target] ?? null;
+                    if ($target !== null && $target->lazy) {
+                        $lazyController = true;
+                        break;
+                    }
+                }
+            }
+            $line = '  ' . str_pad($service->scope === 'request' ? 'request' : (($service->lazy || $lazyController) ? 'lazy' : 'eager'), 8)
                 . $service->class;
             if ($dependencies !== []) {
                 $line .= ' <- ' . implode(', ', $dependencies);
