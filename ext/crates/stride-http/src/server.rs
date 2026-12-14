@@ -235,8 +235,11 @@ pub fn write_response<W: Write>(
     response: &Response,
 ) -> io::Result<()> {
     let version = if http_10 { "HTTP/1.0" } else { "HTTP/1.1" };
+    // one buffer, one write: a write per line would multiply syscall and
+    // packet overhead on every response
+    let mut out = Vec::with_capacity(128 + response.body.len());
     write!(
-        writer,
+        out,
         "{version} {} {}\r\n",
         response.status,
         reason_phrase(response.status)
@@ -248,18 +251,19 @@ pub fn write_response<W: Write>(
         {
             continue;
         }
-        write!(writer, "{name}: {value}\r\n")?;
+        write!(out, "{name}: {value}\r\n")?;
     }
-    write!(writer, "date: {date}\r\n")?;
-    write!(writer, "content-length: {}\r\n", response.body.len())?;
+    write!(out, "date: {date}\r\n")?;
+    write!(out, "content-length: {}\r\n", response.body.len())?;
     write!(
-        writer,
+        out,
         "connection: {}\r\n\r\n",
         if keep_alive { "keep-alive" } else { "close" }
     )?;
     if !head_only {
-        writer.write_all(&response.body)?;
+        out.extend_from_slice(&response.body);
     }
+    writer.write_all(&out)?;
     writer.flush()
 }
 

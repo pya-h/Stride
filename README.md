@@ -127,14 +127,17 @@ is ~80 µs. A router-only native comparison (`bench/engines.php`, extension requ
 the native engine ~1.7× faster on dynamic matches and ~1.5× on misses, but ~2× slower on
 static lookups at 5,000 routes, so it stays optional. Against Slim 4 on the same machine,
 Stride is ~6× faster on a static request and ~4× on a dynamic one at 10 routes; at 5,000
-routes Slim's dynamic match is ~40× slower (112.7 µs vs 2.73 µs).
+routes Slim's dynamic match is ~40× slower (112.7 µs vs 2.73 µs). The per-size native sweep
+(10/100/1,000/5,000 routes) is in `bench/results/engines-2026-12-14.md`, and the experimental
+worker handled 100,000 sequential keep-alive loopback requests at ~24k req/s with no RSS
+growth (`bench/results/worker-2026-12-14.md`; client-bound, see caveats there).
 
 ## Limitations (honest)
 
-- The native router is implemented and parity-tested against the PHP router, but there
-  is no prebuilt distribution yet: building `stride-ext` needs `php-config` and the PHP
-  headers (see `ext/README.md`). Without the extension the `auto` engine falls back to
-  PHP.
+- The native router is implemented and parity-tested against the PHP router. CI builds
+  prebuilt extensions for Linux/macOS × PHP 8.3/8.4/8.5 as workflow artifacts; building
+  from source needs `php-config` and the PHP headers (see `ext/README.md`). Without the
+  extension the `auto` engine falls back to PHP.
 - Worker mode is experimental: chunked request bodies are rejected (501), responses are
   buffered (streaming lands in 1.x), duplicate request headers are joined with `, `,
   there is no TLS (terminate at a proxy), and in-memory singletons are per worker
