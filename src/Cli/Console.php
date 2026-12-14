@@ -8,6 +8,7 @@ use Stride\Application;
 use Stride\Compiler\CompilationResult;
 use Stride\Compiler\Compiler;
 use Stride\Compiler\Graph;
+use Stride\Compiler\OpenApiEmitter;
 use Stride\Compiler\ServiceDefinition;
 use Stride\Config\Env;
 use Stride\Engine\Engines;
@@ -16,7 +17,7 @@ use Stride\Version\Version;
 use Throwable;
 
 /**
- * @phpstan-type CliOptions array{command: ?string, root: ?string, check: bool, json: bool, boot: bool, engine: ?string, host: string, port: int, workers: int, error: ?string}
+ * @phpstan-type CliOptions array{command: ?string, root: ?string, check: bool, json: bool, boot: bool, engine: ?string, host: string, port: int, workers: int, output: ?string, error: ?string}
  */
 final class Console
 {
@@ -67,6 +68,7 @@ final class Console
             'doctor' => self::doctor($root, $config),
             'dev' => self::dev($root, $config, $parsed),
             'serve' => self::serve($root, $config, $parsed),
+            'openapi' => self::openapi($root, $config, $parsed),
             default => self::unknown($command),
         };
     }
@@ -87,6 +89,7 @@ final class Console
             'host' => '127.0.0.1',
             'port' => 8080,
             'workers' => 1,
+            'output' => null,
             'error' => null,
         ];
 
@@ -109,7 +112,7 @@ final class Console
                 $result['command'] = 'help';
                 continue;
             }
-            if ($arg === '--root' || $arg === '--engine' || $arg === '--host' || $arg === '--port' || $arg === '--workers') {
+            if ($arg === '--root' || $arg === '--engine' || $arg === '--host' || $arg === '--port' || $arg === '--workers' || $arg === '--output') {
                 if (!isset($args[$i + 1])) {
                     $result['error'] = $arg . ' needs a value';
 
@@ -165,6 +168,9 @@ final class Console
                 break;
             case 'workers':
                 $result['workers'] = (int) $value;
+                break;
+            case 'output':
+                $result['output'] = $value;
                 break;
             default:
                 $result['error'] = 'unknown option --' . $name;
@@ -451,6 +457,41 @@ final class Console
      * @param array<string, mixed> $config
      * @param array<string, mixed> $options
      */
+    private static function openapi(string $root, array $config, array $options): int
+    {
+        $result = (new Compiler($root, $config))->compile();
+        if (!self::printDiagnostics($result)) {
+            return 1;
+        }
+
+        $json = (new OpenApiEmitter($result->graph, $result->graph->config))->toJson();
+        $output = $options['output'];
+        if (is_string($output) && $output !== '') {
+            $directory = dirname($output);
+            if (!is_dir($directory) && !mkdir($directory, 0777, true) && !is_dir($directory)) {
+                fwrite(STDERR, 'error: cannot create ' . $directory . "\n");
+
+                return 1;
+            }
+            if (file_put_contents($output, $json) === false) {
+                fwrite(STDERR, 'error: cannot write ' . $output . "\n");
+
+                return 1;
+            }
+            echo 'wrote ' . $output . "\n";
+
+            return 0;
+        }
+
+        echo $json;
+
+        return 0;
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $options
+     */
     private static function serve(string $root, array $config, array $options): int
     {
         $module = $config['app_module'] ?? null;
@@ -622,6 +663,7 @@ final class Console
           graph --boot      Print construction order, scope and lazy edges
           dev               Build and serve with php -S, rebuilding on change
           serve             Serve with the experimental native worker (needs the stride extension)
+          openapi           Emit a deterministic OpenAPI 3.1 document from the graph
           doctor            Report PHP, opcache, artifact and permissions
 
         Options:
@@ -631,6 +673,7 @@ final class Console
           --host <host>     With dev/serve: listen host (default: 127.0.0.1)
           --port <port>     With dev/serve: listen port (default: 8080)
           --workers <n>     With serve: worker processes (default: 1)
+          --output <file>   With openapi: write to file instead of stdout
         TEXT;
         echo "\n";
     }
