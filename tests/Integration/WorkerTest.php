@@ -10,6 +10,7 @@ use Stride\Application;
 use function Stride\Tests\assertSame;
 use function Stride\Tests\assertThrows;
 use function Stride\Tests\assertTrue;
+use function Stride\Tests\buildProject;
 use function Stride\Tests\buildSkeleton;
 use function Stride\Tests\fail;
 use function Stride\Tests\repositoryRoot;
@@ -327,6 +328,121 @@ test('stride serve boots the skeleton through the CLI', function (): void {
     }
 
     assertSame(0, $exit, 'stride serve did not shut down cleanly: ' . (string) @file_get_contents($stderrFile));
+});
+
+test('worker drains streamed responses and survives an abandoned large one', function (): void {
+    $extension = workerExtensionPath();
+    if ($extension === null) {
+        return;
+    }
+
+    [$root, $result] = buildProject('worker-stream', [
+        'app/AppModule.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Attributes\Module;
+
+#[Module(controllers: [C::class])]
+final class AppModule
+{
+}
+PHP,
+        'app/C.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Attributes\Controller;
+use Stride\Attributes\Get;
+use Stride\Http\Response as HttpResponse;
+
+#[Controller('')]
+final class C
+{
+    #[Get('/ok')]
+    public function ok(): array
+    {
+        return ['ok' => true];
+    }
+
+    #[Get('/stream')]
+    public function stream(): HttpResponse
+    {
+        return HttpResponse::stream((function () {
+            yield 'a-';
+            yield 'b-';
+            yield 'c';
+        })());
+    }
+
+    #[Get('/big')]
+    public function big(): HttpResponse
+    {
+        return HttpResponse::stream((function () {
+            $chunk = str_repeat('x', 8192);
+            for ($i = 0; $i < 4000; $i++) {
+                yield $chunk;
+            }
+        })());
+    }
+}
+PHP,
+    ], ['worker' => ['write_timeout_ms' => 150]]);
+    writeFiles($root, [
+        'server.php' => "<?php\n\ndeclare(strict_types=1);\n\nrequire " . var_export(repositoryRoot() . '/src/autoload.php', true) . ";\n"
+            . '\\Stride\\Application::create(' . var_export($result->graph->appModule, true) . ", root: __DIR__)\n"
+            . "    ->serve(host: '127.0.0.1', port: (int) \$argv[1], workers: 1);\n",
+    ]);
+
+    $port = workerFreePort();
+    [$process, $stderrFile] = workerSpawn(
+        [PHP_BINARY, '-d', 'extension=' . $extension, $root . '/server.php', (string) $port],
+        getenv(),
+        $root,
+    );
+
+    try {
+        for ($attempt = 0; $attempt < 80; $attempt++) {
+            try {
+                [$status] = workerOnce($port, "GET /ok HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+                assertSame(200, $status);
+                break;
+            } catch (\Throwable) {
+                if ($attempt === 79) {
+                    fail('stream worker did not start: ' . (string) @file_get_contents($stderrFile));
+                }
+                usleep(50_000);
+            }
+        }
+
+        [$status, , $body] = workerOnce($port, "GET /stream HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        assertSame(200, $status);
+        assertSame('a-b-c', $body, 'worker must drain stream chunks buffered, in order');
+
+        // abandon a 32 MiB buffered response mid-write: the write timeout
+        // drops the connection; it must not kill or wedge the worker
+        $socket = workerConnect($port);
+        fwrite($socket, "GET /big HTTP/1.1\r\nHost: x\r\n\r\n");
+        stream_set_timeout($socket, 5);
+        $first = fread($socket, 4096);
+        assertTrue(is_string($first) && $first !== '', 'large response never started');
+        sleep(2);
+        fclose($socket);
+
+        [$status, , $body] = workerOnce($port, "GET /ok HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        assertSame(200, $status, 'worker did not survive the abandoned response');
+        assertSame('{"ok":true}', $body);
+    } finally {
+        $exit = workerStop($process);
+    }
+
+    assertSame(0, $exit);
 });
 
 test('serve explains the missing native extension', function (): void {

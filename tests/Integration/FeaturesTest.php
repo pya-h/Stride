@@ -52,6 +52,7 @@ use Stride\Attributes\Name;
 use Stride\Attributes\Post;
 use Stride\Attributes\Response;
 use Stride\Attributes\Version;
+use Stride\Http\Response as HttpResponse;
 use Stride\Http\Urls;
 
 #[Controller('')]
@@ -118,6 +119,38 @@ final class C
         throw new \RuntimeException('do not leak this');
     }
 
+    #[Get('/stream')]
+    public function stream(): HttpResponse
+    {
+        return HttpResponse::stream(['chunk1-', 'chunk2-', 'chunk3']);
+    }
+
+    #[Get('/events')]
+    public function events(): HttpResponse
+    {
+        return HttpResponse::sse(['hello', ['event' => 'tick', 'id' => '7', 'retry' => 250, 'data' => "one\ntwo"]]);
+    }
+
+    #[Get('/download')]
+    public function download(): HttpResponse
+    {
+        return HttpResponse::streamFile(dirname(__DIR__) . '/data.txt', chunkSize: 3);
+    }
+
+    #[Get('/tagged')]
+    #[Cache(maxAge: 60, public: true, etag: true)]
+    public function tagged(): array
+    {
+        return ['v' => 1];
+    }
+
+    #[Post('/tagged')]
+    #[Cache(etag: true)]
+    public function taggedPost(): array
+    {
+        return ['v' => 2];
+    }
+
     #[Get('/lazy')]
     public function lazy(RequestCounter $counter): array
     {
@@ -149,6 +182,7 @@ final class C
     }
 }
 PHP,
+        'data.txt' => "file-body\nline2\n",
         'app/StatusDto.php' => <<<'PHP'
 <?php
 
@@ -320,6 +354,59 @@ test('#[Cache] emits cache-control headers', function (): void {
 
     assertSame(200, $response->status);
     assertSame('public, max-age=60', $response->headers['cache-control']);
+    assertFalse(isset($response->headers['etag']), 'etag hashing must stay opt-in');
+});
+
+test('streamed responses are materialized by the test client', function (): void {
+    $response = featureClient()[0]->get('/stream');
+
+    assertSame(200, $response->status);
+    assertSame('chunk1-chunk2-chunk3', $response->body);
+    assertSame(null, $response->stream);
+});
+
+test('sse responses frame data, event, id and retry lines', function (): void {
+    $response = featureClient()[0]->get('/events');
+
+    assertSame(200, $response->status);
+    assertSame('text/event-stream; charset=utf-8', $response->headers['content-type']);
+    assertSame("data: hello\n\nevent: tick\nid: 7\nretry: 250\ndata: one\ndata: two\n\n", $response->body);
+});
+
+test('streamed files arrive whole with a content length', function (): void {
+    $response = featureClient()[0]->get('/download');
+
+    assertSame(200, $response->status);
+    assertSame("file-body\nline2\n", $response->body);
+    assertSame((string) strlen("file-body\nline2\n"), $response->headers['content-length']);
+});
+
+test('#[Cache(etag: true)] answers matching conditional requests with 304', function (): void {
+    [$client] = featureClient();
+
+    $first = $client->get('/tagged');
+    assertSame(200, $first->status);
+    assertSame('public, max-age=60', $first->headers['cache-control']);
+    $etag = $first->headers['etag'] ?? '';
+    assertTrue(preg_match('/^"[0-9a-f]{64}"$/', $etag) === 1, 'etag must be a quoted sha256');
+
+    foreach ([$etag, 'W/' . $etag, '"nope", ' . $etag, '*'] as $candidate) {
+        $conditional = $client->get('/tagged', ['if-none-match' => $candidate]);
+        assertSame(304, $conditional->status, 'If-None-Match: ' . $candidate);
+        assertSame('', $conditional->body);
+        assertSame($etag, $conditional->headers['etag']);
+    }
+
+    $miss = $client->get('/tagged', ['if-none-match' => '"bogus"']);
+    assertSame(200, $miss->status);
+    assertSame('{"v":1}', $miss->body);
+
+    $head = $client->head('/tagged', ['if-none-match' => $etag]);
+    assertSame(304, $head->status);
+
+    $post = $client->post('/tagged', '', ['if-none-match' => '*']);
+    assertSame(200, $post->status, 'conditional GET must not turn a POST into a 304');
+    assertFalse(isset($post->headers['etag']));
 });
 
 test('#[Deprecated] emits the deprecation and link headers', function (): void {

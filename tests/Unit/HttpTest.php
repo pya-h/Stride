@@ -14,6 +14,7 @@ use function Stride\Tests\assertContains;
 use function Stride\Tests\assertCount;
 use function Stride\Tests\assertSame;
 use function Stride\Tests\assertThrows;
+use function Stride\Tests\assertTrue;
 use function Stride\Tests\test;
 
 test('response json sets a safe content type and encodes unescaped slashes', function (): void {
@@ -81,4 +82,81 @@ test('response constructor normalizes duplicate case-variant headers', function 
 
 test('json encoding failure is reported as a runtime error', function (): void {
     assertThrows(JsonException::class, static fn (): string => json_encode("\xB1\x31", JSON_THROW_ON_ERROR));
+});
+
+test('stream responses materialize through bufferedBody once', function (): void {
+    $response = Response::stream(['a', '-', new class () implements \Stringable {
+        public function __toString(): string
+        {
+            return 'c';
+        }
+    }], 201, ['x-test' => 'yes']);
+
+    assertSame(201, $response->status);
+    assertSame('a-c', $response->bufferedBody());
+    assertSame(null, $response->stream);
+    assertSame('a-c', $response->bufferedBody(), 'the materialized body stays available');
+});
+
+test('stream responses reject non-string chunks when read', function (): void {
+    $response = Response::text('');
+    $response->stream = [[1, 2]];
+
+    assertThrows(\RuntimeException::class, static fn (): string => $response->bufferedBody());
+});
+
+test('streamed files are chunked and carry their length', function (): void {
+    $path = tempnam(sys_get_temp_dir(), 'stride-stream-');
+    assertTrue(is_string($path));
+    file_put_contents($path, '0123456789');
+    try {
+        $response = Response::streamFile($path, chunkSize: 3);
+        assertSame('10', $response->headers['content-length']);
+        assertTrue(isset($response->headers['content-type']));
+        assertSame('0123456789', $response->bufferedBody());
+    } finally {
+        unlink($path);
+    }
+
+    assertThrows(InvalidArgumentException::class, static fn (): Response => Response::streamFile($path));
+    assertThrows(InvalidArgumentException::class, static fn (): Response => Response::streamFile(__FILE__, chunkSize: 0));
+});
+
+test('sse frames string and array events', function (): void {
+    $response = Response::sse([
+        'one',
+        "two\nlines",
+        ['event' => 'tick', 'id' => '9', 'retry' => 100, 'data' => 'three'],
+    ], ['content-type' => 'text/x-custom']);
+
+    assertSame('text/x-custom', $response->headers['content-type'], 'caller headers win over defaults');
+    assertSame('no-cache', $response->headers['cache-control']);
+    assertSame(
+        "data: one\n\ndata: two\ndata: lines\n\nevent: tick\nid: 9\nretry: 100\ndata: three\n\n",
+        $response->bufferedBody(),
+    );
+});
+
+test('sse rejects CR or LF in event and id fields', function (): void {
+    assertThrows(
+        InvalidArgumentException::class,
+        static fn (): string => Response::sse([['event' => "a\nb", 'data' => 'x']])->bufferedBody(),
+    );
+    assertThrows(
+        InvalidArgumentException::class,
+        static fn (): string => Response::sse([['id' => "a\rb", 'data' => 'x']])->bufferedBody(),
+    );
+});
+
+test('send echoes stream chunks', function (): void {
+    ob_start();
+    try {
+        Response::stream(['a', 'b'])->send();
+        $out = ob_get_clean();
+    } catch (\Throwable $error) {
+        ob_end_clean();
+        throw $error;
+    }
+
+    assertSame('ab', $out);
 });

@@ -168,4 +168,39 @@ abstract class AppRuntime
     {
         return $headers === [] ? $response : $response->withHeaders($headers);
     }
+
+    /**
+     * Strong ETag for a buffered GET/HEAD response (opt-in via
+     * `#[Cache(etag: true)]`, generated per route). A matching
+     * `If-None-Match` — exact, weak (`W/` prefix), list, or `*` — answers
+     * 304 with no body; anything else returns the response with an `ETag`.
+     * Hashing is skipped entirely when the route did not opt in.
+     */
+    protected function conditionalGet(Request $request, Response $response): Response
+    {
+        $method = strtoupper($request->method);
+        if (($method !== 'GET' && $method !== 'HEAD') || $response->stream !== null || isset($response->headers['etag'])) {
+            return $response;
+        }
+
+        $etag = '"' . hash('sha256', $response->body) . '"';
+        $response = $response->withHeader('etag', $etag);
+
+        $ifNoneMatch = $request->header('if-none-match');
+        if ($ifNoneMatch === null) {
+            return $response;
+        }
+
+        foreach (explode(',', $ifNoneMatch) as $candidate) {
+            $candidate = trim($candidate);
+            if ($candidate === '*' || $candidate === $etag || $candidate === 'W/' . $etag) {
+                $headers = $response->headers;
+                unset($headers['content-length']);
+
+                return new Response(304, $headers);
+            }
+        }
+
+        return $response;
+    }
 }

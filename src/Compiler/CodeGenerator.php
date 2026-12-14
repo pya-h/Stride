@@ -550,6 +550,9 @@ PHP;
         if ($headers !== []) {
             $lines[] = '$response = $this->applyHeaders($response, ' . $this->export($headers) . ');';
         }
+        if ($route->cache !== null && $route->cache->etag) {
+            $lines[] = '$response = $this->conditionalGet($request, $response);';
+        }
 
         $lines[] = 'return $response;';
 

@@ -90,7 +90,7 @@ final class TestClient
             $normalized[strtolower($name)] = $value;
         }
 
-        return $this->app->handle(new Request(
+        $response = $this->app->handle(new Request(
             method: $method,
             path: $path,
             query: $query,
@@ -98,5 +98,13 @@ final class TestClient
             body: $body,
             remoteIp: '127.0.0.1',
         ));
+
+        // a test client reads the whole response, like a real client would:
+        // stream bodies are materialized so assertions see the full payload
+        if ($response->stream !== null) {
+            $response->bufferedBody();
+        }
+
+        return $response;
     }
 }

@@ -332,14 +332,9 @@ final class Application
                 );
                 $response = $this->handle($internal);
 
-                $body = $response->body;
-                if ($response->stream !== null) {
-                    // worker mode is buffered: drain an iterable body in order
-                    $body = '';
-                    foreach ($response->stream as $chunk) {
-                        $body .= (string) $chunk;
-                    }
-                }
+                // worker mode is buffered: a stream body is drained (and
+                // chunk-validated) before the native loop writes anything
+                $body = $response->bufferedBody();
 
                 $pairs = [];
                 foreach ($response->headers as $name => $value) {
