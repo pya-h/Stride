@@ -1,0 +1,2616 @@
+{
+    "options": {
+        "apps": [
+            "stride",
+            "plain",
+            "slim",
+            "symfony"
+        ],
+        "scenarios": [
+            "S0",
+            "S1",
+            "S2",
+            "S2i",
+            "S3",
+            "S4",
+            "S5",
+            "S6"
+        ],
+        "runs": 5,
+        "duration": "2s",
+        "warmup": "2s",
+        "connections": 50,
+        "threads": 4,
+        "runtime": "fpm",
+        "fpm_workers": 8
+    },
+    "environment": {
+        "date": "2026-12-14T23:52:40+00:00",
+        "commit": "2ce8e63721c8510038a36c52e66a4c6907342dd8",
+        "uname": "Linux paya 7.1.5+kali-amd64 #1 SMP PREEMPT_DYNAMIC Kali 7.1.5-1kali1 (2026-07-29) x86_64",
+        "cpu": "Intel(R) Core(TM) i7-4720HQ CPU @ 2.60GHz",
+        "cores": "8",
+        "governor": "schedutil",
+        "turbo_disabled": "no",
+        "php_version": "8.4.28",
+        "php_sapi_cli": "cli",
+        "extensions": {
+            "opcache": "8.4.28",
+            "pdo": "8.4.28",
+            "pdo_sqlite": "8.4.28"
+        },
+        "opcache_ini_cli": {
+            "opcache.enable_cli": "0",
+            "opcache.jit": "off"
+        },
+        "wrk_version": "wrk debian/4.1.0-4+b1 [epoll] Copyright (C) 2012 Will Glozer",
+        "nginx_version": "nginx version: nginx/1.30.6",
+        "php_fpm_version": "PHP 8.4.28 (fpm-fcgi) (built: Nov 20 2026 13:53:59) (NTS)",
+        "framework_versions": {
+            "stride": {
+                "stride/framework": "repo (d80bb05)",
+                "stride/db": "repo packages/db"
+            },
+            "plain": {
+                "none": "plain PHP (no framework)"
+            },
+            "slim": {
+                "nikic/fast-route": "1.4.0",
+                "slim/psr7": "1.8.2",
+                "slim/slim": "4.16.1"
+            },
+            "symfony": {
+                "symfony/framework-bundle": "v8.2.1",
+                "symfony/http-kernel": "v8.2.1",
+                "symfony/routing": "v8.2.1"
+            }
+        }
+    },
+    "out_dir": "/home/pydea/thcpp/PHP/fastphp/bench/results/2026-12-14-real",
+    "apps": {
+        "stride": {
+            "scenarios": {
+                "S0": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 6828.16,
+                        "min_req_per_sec": 6724.84,
+                        "max_req_per_sec": 7319.21,
+                        "mean_req_per_sec": 6911.096,
+                        "cv_percent": 3.1533622344481214,
+                        "median_p50_ms": 6.86,
+                        "median_p90_ms": 7.78,
+                        "median_p99_ms": 9.37,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 14336,
+                            "requests_per_sec": 6828.16,
+                            "latency_avg_ms": 6.86,
+                            "latency_p50_ms": 6.83,
+                            "latency_p75_ms": 7.31,
+                            "latency_p90_ms": 7.86,
+                            "latency_p99_ms": 12.3,
+                            "latency_max_ms": 19.64,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 15369,
+                            "requests_per_sec": 7319.21,
+                            "latency_avg_ms": 6.33,
+                            "latency_p50_ms": 6.47,
+                            "latency_p75_ms": 6.8,
+                            "latency_p90_ms": 7.1,
+                            "latency_p99_ms": 7.69,
+                            "latency_max_ms": 29.8,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 13913,
+                            "requests_per_sec": 6940.87,
+                            "latency_avg_ms": 6.9,
+                            "latency_p50_ms": 6.86,
+                            "latency_p75_ms": 7.21,
+                            "latency_p90_ms": 7.56,
+                            "latency_p99_ms": 8.72,
+                            "latency_max_ms": 25.14,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 14120,
+                            "requests_per_sec": 6724.84,
+                            "latency_avg_ms": 6.88,
+                            "latency_p50_ms": 7.04,
+                            "latency_p75_ms": 7.45,
+                            "latency_p90_ms": 7.88,
+                            "latency_p99_ms": 9.37,
+                            "latency_max_ms": 24.41,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 14159,
+                            "requests_per_sec": 6742.4,
+                            "latency_avg_ms": 6.86,
+                            "latency_p50_ms": 6.97,
+                            "latency_p75_ms": 7.36,
+                            "latency_p90_ms": 7.78,
+                            "latency_p99_ms": 9.76,
+                            "latency_max_ms": 30.01,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 205268,
+                    "cpu_seconds": 42.3
+                },
+                "S1": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 6428.4,
+                        "min_req_per_sec": 5874.38,
+                        "max_req_per_sec": 6464.9,
+                        "mean_req_per_sec": 6304.836,
+                        "cv_percent": 3.4980315698585396,
+                        "median_p50_ms": 7.38,
+                        "median_p90_ms": 8.35,
+                        "median_p99_ms": 9.89,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 12868,
+                            "requests_per_sec": 6428.4,
+                            "latency_avg_ms": 7.45,
+                            "latency_p50_ms": 7.38,
+                            "latency_p75_ms": 7.81,
+                            "latency_p90_ms": 8.35,
+                            "latency_p99_ms": 9.64,
+                            "latency_max_ms": 24.46,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 13571,
+                            "requests_per_sec": 6464.9,
+                            "latency_avg_ms": 7.15,
+                            "latency_p50_ms": 7.3,
+                            "latency_p75_ms": 7.73,
+                            "latency_p90_ms": 8.11,
+                            "latency_p99_ms": 8.95,
+                            "latency_max_ms": 22.85,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 13510,
+                            "requests_per_sec": 6434.11,
+                            "latency_avg_ms": 7.2,
+                            "latency_p50_ms": 7.33,
+                            "latency_p75_ms": 7.74,
+                            "latency_p90_ms": 8.25,
+                            "latency_p99_ms": 9.89,
+                            "latency_max_ms": 33.18,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 12337,
+                            "requests_per_sec": 5874.38,
+                            "latency_avg_ms": 7.87,
+                            "latency_p50_ms": 7.94,
+                            "latency_p75_ms": 8.53,
+                            "latency_p90_ms": 9.28,
+                            "latency_p99_ms": 11.26,
+                            "latency_max_ms": 23.59,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 12662,
+                            "requests_per_sec": 6322.39,
+                            "latency_avg_ms": 7.59,
+                            "latency_p50_ms": 7.42,
+                            "latency_p75_ms": 7.9,
+                            "latency_p90_ms": 8.6,
+                            "latency_p99_ms": 10.94,
+                            "latency_max_ms": 36.38,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 205708,
+                    "cpu_seconds": 42.69
+                },
+                "S2": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 5650.84,
+                        "min_req_per_sec": 5004.53,
+                        "max_req_per_sec": 5963.89,
+                        "mean_req_per_sec": 5510.05,
+                        "cv_percent": 6.523231059689448,
+                        "median_p50_ms": 8.11,
+                        "median_p90_ms": 9.89,
+                        "median_p99_ms": 14.91,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 10026,
+                            "requests_per_sec": 5004.53,
+                            "latency_avg_ms": 9.56,
+                            "latency_p50_ms": 9.33,
+                            "latency_p75_ms": 10.19,
+                            "latency_p90_ms": 11.18,
+                            "latency_p99_ms": 14.91,
+                            "latency_max_ms": 31.53,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 10882,
+                            "requests_per_sec": 5182.08,
+                            "latency_avg_ms": 8.93,
+                            "latency_p50_ms": 8.82,
+                            "latency_p75_ms": 9.54,
+                            "latency_p90_ms": 10.68,
+                            "latency_p99_ms": 16.68,
+                            "latency_max_ms": 36.4,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 11870,
+                            "requests_per_sec": 5650.84,
+                            "latency_avg_ms": 8.2,
+                            "latency_p50_ms": 8.11,
+                            "latency_p75_ms": 8.66,
+                            "latency_p90_ms": 9.54,
+                            "latency_p99_ms": 17.2,
+                            "latency_max_ms": 31.72,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 11950,
+                            "requests_per_sec": 5963.89,
+                            "latency_avg_ms": 8.03,
+                            "latency_p50_ms": 7.94,
+                            "latency_p75_ms": 8.36,
+                            "latency_p90_ms": 8.85,
+                            "latency_p99_ms": 10.34,
+                            "latency_max_ms": 26.33,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 12073,
+                            "requests_per_sec": 5748.91,
+                            "latency_avg_ms": 8.04,
+                            "latency_p50_ms": 7.97,
+                            "latency_p75_ms": 8.67,
+                            "latency_p90_ms": 9.89,
+                            "latency_p99_ms": 14.34,
+                            "latency_max_ms": 30.47,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 206476,
+                    "cpu_seconds": 42.74
+                },
+                "S2i": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 5937.32,
+                        "min_req_per_sec": 5698.24,
+                        "max_req_per_sec": 6080.03,
+                        "mean_req_per_sec": 5906.415999999999,
+                        "cv_percent": 2.1057485966794505,
+                        "median_p50_ms": 7.92,
+                        "median_p90_ms": 8.99,
+                        "median_p99_ms": 10.77,
+                        "socket_errors": 0,
+                        "non_2xx": 61465
+                    },
+                    "runs": [
+                        {
+                            "requests": 12487,
+                            "requests_per_sec": 5946.35,
+                            "latency_avg_ms": 7.77,
+                            "latency_p50_ms": 7.85,
+                            "latency_p75_ms": 8.35,
+                            "latency_p90_ms": 8.98,
+                            "latency_p99_ms": 10.77,
+                            "latency_max_ms": 22.68,
+                            "socket_errors": 0,
+                            "non_2xx": 12487
+                        },
+                        {
+                            "requests": 12464,
+                            "requests_per_sec": 5937.32,
+                            "latency_avg_ms": 7.79,
+                            "latency_p50_ms": 7.92,
+                            "latency_p75_ms": 8.4,
+                            "latency_p90_ms": 8.99,
+                            "latency_p99_ms": 10.82,
+                            "latency_max_ms": 32.07,
+                            "socket_errors": 0,
+                            "non_2xx": 12464
+                        },
+                        {
+                            "requests": 11422,
+                            "requests_per_sec": 5698.24,
+                            "latency_avg_ms": 8.4,
+                            "latency_p50_ms": 8,
+                            "latency_p75_ms": 8.78,
+                            "latency_p90_ms": 9.96,
+                            "latency_p99_ms": 15.67,
+                            "latency_max_ms": 29.98,
+                            "socket_errors": 0,
+                            "non_2xx": 11422
+                        },
+                        {
+                            "requests": 12766,
+                            "requests_per_sec": 6080.03,
+                            "latency_avg_ms": 7.61,
+                            "latency_p50_ms": 7.73,
+                            "latency_p75_ms": 8.26,
+                            "latency_p90_ms": 8.8,
+                            "latency_p99_ms": 10.1,
+                            "latency_max_ms": 27.91,
+                            "socket_errors": 0,
+                            "non_2xx": 12766
+                        },
+                        {
+                            "requests": 12326,
+                            "requests_per_sec": 5870.14,
+                            "latency_avg_ms": 7.98,
+                            "latency_p50_ms": 8.05,
+                            "latency_p75_ms": 8.55,
+                            "latency_p90_ms": 9.04,
+                            "latency_p99_ms": 10.65,
+                            "latency_max_ms": 31.01,
+                            "socket_errors": 0,
+                            "non_2xx": 12326
+                        }
+                    ],
+                    "rss_kib": 206924,
+                    "cpu_seconds": 44.39
+                },
+                "S3": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 6222.69,
+                        "min_req_per_sec": 6077.9,
+                        "max_req_per_sec": 6508.2,
+                        "mean_req_per_sec": 6237.555999999999,
+                        "cv_percent": 2.3495619452522822,
+                        "median_p50_ms": 7.53,
+                        "median_p90_ms": 8.56,
+                        "median_p99_ms": 10.22,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 12175,
+                            "requests_per_sec": 6077.9,
+                            "latency_avg_ms": 7.88,
+                            "latency_p50_ms": 7.38,
+                            "latency_p75_ms": 7.94,
+                            "latency_p90_ms": 9.29,
+                            "latency_p99_ms": 14.76,
+                            "latency_max_ms": 23.58,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 13665,
+                            "requests_per_sec": 6508.2,
+                            "latency_avg_ms": 7.11,
+                            "latency_p50_ms": 7.24,
+                            "latency_p75_ms": 7.72,
+                            "latency_p90_ms": 8.08,
+                            "latency_p99_ms": 8.85,
+                            "latency_max_ms": 28.41,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 13068,
+                            "requests_per_sec": 6222.69,
+                            "latency_avg_ms": 7.43,
+                            "latency_p50_ms": 7.53,
+                            "latency_p75_ms": 8.02,
+                            "latency_p90_ms": 8.56,
+                            "latency_p99_ms": 10.22,
+                            "latency_max_ms": 25.56,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 12904,
+                            "requests_per_sec": 6145.83,
+                            "latency_avg_ms": 7.62,
+                            "latency_p50_ms": 7.59,
+                            "latency_p75_ms": 8.16,
+                            "latency_p90_ms": 8.9,
+                            "latency_p99_ms": 10.56,
+                            "latency_max_ms": 32.53,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 12478,
+                            "requests_per_sec": 6233.16,
+                            "latency_avg_ms": 7.7,
+                            "latency_p50_ms": 7.61,
+                            "latency_p75_ms": 8.05,
+                            "latency_p90_ms": 8.49,
+                            "latency_p99_ms": 9.94,
+                            "latency_max_ms": 33.38,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 206924,
+                    "cpu_seconds": 41.63
+                },
+                "S4": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 4722.81,
+                        "min_req_per_sec": 4362.29,
+                        "max_req_per_sec": 4844.26,
+                        "mean_req_per_sec": 4669.664,
+                        "cv_percent": 3.7626651523732666,
+                        "median_p50_ms": 9.82,
+                        "median_p90_ms": 11.89,
+                        "median_p99_ms": 15.63,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 9718,
+                            "requests_per_sec": 4844.26,
+                            "latency_avg_ms": 9.86,
+                            "latency_p50_ms": 9.52,
+                            "latency_p75_ms": 10.48,
+                            "latency_p90_ms": 11.84,
+                            "latency_p99_ms": 15.1,
+                            "latency_max_ms": 23,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 8751,
+                            "requests_per_sec": 4362.29,
+                            "latency_avg_ms": 10.95,
+                            "latency_p50_ms": 10.34,
+                            "latency_p75_ms": 11.81,
+                            "latency_p90_ms": 13.91,
+                            "latency_p99_ms": 17.52,
+                            "latency_max_ms": 32.61,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 9227,
+                            "requests_per_sec": 4601.31,
+                            "latency_avg_ms": 10.39,
+                            "latency_p50_ms": 9.99,
+                            "latency_p75_ms": 11.12,
+                            "latency_p90_ms": 12.53,
+                            "latency_p99_ms": 16.32,
+                            "latency_max_ms": 27.22,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 9470,
+                            "requests_per_sec": 4722.81,
+                            "latency_avg_ms": 10.14,
+                            "latency_p50_ms": 9.82,
+                            "latency_p75_ms": 10.66,
+                            "latency_p90_ms": 11.89,
+                            "latency_p99_ms": 15.63,
+                            "latency_max_ms": 40.05,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 10130,
+                            "requests_per_sec": 4817.65,
+                            "latency_avg_ms": 9.58,
+                            "latency_p50_ms": 9.57,
+                            "latency_p75_ms": 10.36,
+                            "latency_p90_ms": 11.33,
+                            "latency_p99_ms": 13.52,
+                            "latency_max_ms": 29.76,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 214336,
+                    "cpu_seconds": 52.53
+                },
+                "S5": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 3491.83,
+                        "min_req_per_sec": 3322.48,
+                        "max_req_per_sec": 3627.73,
+                        "mean_req_per_sec": 3463.922,
+                        "cv_percent": 3.111628899770949,
+                        "median_p50_ms": 13.27,
+                        "median_p90_ms": 16.07,
+                        "median_p99_ms": 21.74,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 6673,
+                            "requests_per_sec": 3322.48,
+                            "latency_avg_ms": 14.37,
+                            "latency_p50_ms": 13.78,
+                            "latency_p75_ms": 15.22,
+                            "latency_p90_ms": 17.92,
+                            "latency_p99_ms": 22.45,
+                            "latency_max_ms": 26.89,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 6996,
+                            "requests_per_sec": 3491.83,
+                            "latency_avg_ms": 13.67,
+                            "latency_p50_ms": 13.27,
+                            "latency_p75_ms": 14.51,
+                            "latency_p90_ms": 15.95,
+                            "latency_p99_ms": 21.74,
+                            "latency_max_ms": 27.35,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 6766,
+                            "requests_per_sec": 3370.94,
+                            "latency_avg_ms": 14.17,
+                            "latency_p50_ms": 13.3,
+                            "latency_p75_ms": 15.25,
+                            "latency_p90_ms": 18.29,
+                            "latency_p99_ms": 24.27,
+                            "latency_max_ms": 27.94,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 7028,
+                            "requests_per_sec": 3506.63,
+                            "latency_avg_ms": 13.62,
+                            "latency_p50_ms": 13.26,
+                            "latency_p75_ms": 14.54,
+                            "latency_p90_ms": 16.07,
+                            "latency_p99_ms": 20.26,
+                            "latency_max_ms": 23.33,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 7273,
+                            "requests_per_sec": 3627.73,
+                            "latency_avg_ms": 13.16,
+                            "latency_p50_ms": 12.89,
+                            "latency_p75_ms": 13.86,
+                            "latency_p90_ms": 15.15,
+                            "latency_p99_ms": 18.38,
+                            "latency_max_ms": 30.83,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 215572,
+                    "cpu_seconds": 57.62
+                },
+                "S6": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 160.98,
+                        "min_req_per_sec": 136.17,
+                        "max_req_per_sec": 177.69,
+                        "mean_req_per_sec": 160.652,
+                        "cv_percent": 8.637302990314472,
+                        "median_p50_ms": 237,
+                        "median_p90_ms": 299.02,
+                        "median_p99_ms": 879.32,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 355,
+                            "requests_per_sec": 169.09,
+                            "latency_avg_ms": 231.86,
+                            "latency_p50_ms": 224.48,
+                            "latency_p75_ms": 242.98,
+                            "latency_p90_ms": 253.93,
+                            "latency_p99_ms": 839.38,
+                            "latency_max_ms": 1440,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 356,
+                            "requests_per_sec": 177.69,
+                            "latency_avg_ms": 253,
+                            "latency_p50_ms": 237,
+                            "latency_p75_ms": 247.14,
+                            "latency_p90_ms": 268.36,
+                            "latency_p99_ms": 1000,
+                            "latency_max_ms": 1580,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 338,
+                            "requests_per_sec": 160.98,
+                            "latency_avg_ms": 263.53,
+                            "latency_p50_ms": 250,
+                            "latency_p75_ms": 271.66,
+                            "latency_p90_ms": 299.02,
+                            "latency_p99_ms": 879.32,
+                            "latency_max_ms": 1250,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 319,
+                            "requests_per_sec": 159.33,
+                            "latency_avg_ms": 276.52,
+                            "latency_p50_ms": 232.69,
+                            "latency_p75_ms": 295.59,
+                            "latency_p90_ms": 369.11,
+                            "latency_p99_ms": 965.82,
+                            "latency_max_ms": 1650,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 273,
+                            "requests_per_sec": 136.17,
+                            "latency_avg_ms": 316.74,
+                            "latency_p50_ms": 283.37,
+                            "latency_p75_ms": 309.44,
+                            "latency_p90_ms": 451.43,
+                            "latency_p99_ms": 850.6,
+                            "latency_max_ms": 1130,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 215904,
+                    "cpu_seconds": 2.71
+                }
+            }
+        },
+        "plain": {
+            "scenarios": {
+                "S0": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 7846.72,
+                        "min_req_per_sec": 6972.13,
+                        "max_req_per_sec": 8635.48,
+                        "mean_req_per_sec": 7924.6179999999995,
+                        "cv_percent": 7.102403872062142,
+                        "median_p50_ms": 5.98,
+                        "median_p90_ms": 7.09,
+                        "median_p99_ms": 8.55,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 17297,
+                            "requests_per_sec": 8635.48,
+                            "latency_avg_ms": 5.54,
+                            "latency_p50_ms": 5.52,
+                            "latency_p75_ms": 5.79,
+                            "latency_p90_ms": 6.08,
+                            "latency_p99_ms": 6.84,
+                            "latency_max_ms": 14.57,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 17474,
+                            "requests_per_sec": 8323.4,
+                            "latency_avg_ms": 5.63,
+                            "latency_p50_ms": 5.64,
+                            "latency_p75_ms": 6.05,
+                            "latency_p90_ms": 6.5,
+                            "latency_p99_ms": 8.1,
+                            "latency_max_ms": 22.25,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 16474,
+                            "requests_per_sec": 7846.72,
+                            "latency_avg_ms": 5.9,
+                            "latency_p50_ms": 5.98,
+                            "latency_p75_ms": 6.36,
+                            "latency_p90_ms": 7.14,
+                            "latency_p99_ms": 8.58,
+                            "latency_max_ms": 24.26,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 16476,
+                            "requests_per_sec": 7845.36,
+                            "latency_avg_ms": 5.97,
+                            "latency_p50_ms": 6,
+                            "latency_p75_ms": 6.5,
+                            "latency_p90_ms": 7.09,
+                            "latency_p99_ms": 8.55,
+                            "latency_max_ms": 25.73,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 14642,
+                            "requests_per_sec": 6972.13,
+                            "latency_avg_ms": 6.72,
+                            "latency_p50_ms": 6.57,
+                            "latency_p75_ms": 7.51,
+                            "latency_p90_ms": 8.69,
+                            "latency_p99_ms": 12.58,
+                            "latency_max_ms": 28.77,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 186964,
+                    "cpu_seconds": 22.37
+                },
+                "S1": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 7039.1,
+                        "min_req_per_sec": 6588.52,
+                        "max_req_per_sec": 7340.28,
+                        "mean_req_per_sec": 7002.719999999999,
+                        "cv_percent": 3.72162216324801,
+                        "median_p50_ms": 6.58,
+                        "median_p90_ms": 8.02,
+                        "median_p99_ms": 11.88,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 14091,
+                            "requests_per_sec": 7039.1,
+                            "latency_avg_ms": 6.8,
+                            "latency_p50_ms": 6.62,
+                            "latency_p75_ms": 7.35,
+                            "latency_p90_ms": 8.02,
+                            "latency_p99_ms": 11.88,
+                            "latency_max_ms": 24.61,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 13836,
+                            "requests_per_sec": 6588.52,
+                            "latency_avg_ms": 7.03,
+                            "latency_p50_ms": 7.02,
+                            "latency_p75_ms": 7.9,
+                            "latency_p90_ms": 9.03,
+                            "latency_p99_ms": 12.07,
+                            "latency_max_ms": 33.93,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 15087,
+                            "requests_per_sec": 7184.03,
+                            "latency_avg_ms": 6.53,
+                            "latency_p50_ms": 6.52,
+                            "latency_p75_ms": 7.04,
+                            "latency_p90_ms": 7.66,
+                            "latency_p99_ms": 11.18,
+                            "latency_max_ms": 30.08,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 14689,
+                            "requests_per_sec": 7340.28,
+                            "latency_avg_ms": 6.54,
+                            "latency_p50_ms": 6.35,
+                            "latency_p75_ms": 6.8,
+                            "latency_p90_ms": 7.39,
+                            "latency_p99_ms": 13.44,
+                            "latency_max_ms": 21.31,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 14413,
+                            "requests_per_sec": 6861.67,
+                            "latency_avg_ms": 6.85,
+                            "latency_p50_ms": 6.58,
+                            "latency_p75_ms": 7.79,
+                            "latency_p90_ms": 8.58,
+                            "latency_p99_ms": 9.85,
+                            "latency_max_ms": 43.02,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 189812,
+                    "cpu_seconds": 22.43
+                },
+                "S2": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 6664.17,
+                        "min_req_per_sec": 6208.25,
+                        "max_req_per_sec": 6896.17,
+                        "mean_req_per_sec": 6603.736,
+                        "cv_percent": 3.6737956970112133,
+                        "median_p50_ms": 6.99,
+                        "median_p90_ms": 8.34,
+                        "median_p99_ms": 11.8,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 13036,
+                            "requests_per_sec": 6208.25,
+                            "latency_avg_ms": 7.47,
+                            "latency_p50_ms": 7.53,
+                            "latency_p75_ms": 8.17,
+                            "latency_p90_ms": 9.25,
+                            "latency_p99_ms": 12.64,
+                            "latency_max_ms": 38.82,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 14239,
+                            "requests_per_sec": 6779.65,
+                            "latency_avg_ms": 6.9,
+                            "latency_p50_ms": 6.76,
+                            "latency_p75_ms": 7.25,
+                            "latency_p90_ms": 8.37,
+                            "latency_p99_ms": 11.8,
+                            "latency_max_ms": 24.02,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 13584,
+                            "requests_per_sec": 6470.44,
+                            "latency_avg_ms": 7.18,
+                            "latency_p50_ms": 7.13,
+                            "latency_p75_ms": 7.69,
+                            "latency_p90_ms": 8.34,
+                            "latency_p99_ms": 13.18,
+                            "latency_max_ms": 41.57,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 13989,
+                            "requests_per_sec": 6664.17,
+                            "latency_avg_ms": 7.04,
+                            "latency_p50_ms": 6.99,
+                            "latency_p75_ms": 7.63,
+                            "latency_p90_ms": 8.21,
+                            "latency_p99_ms": 10.5,
+                            "latency_max_ms": 55.14,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 14479,
+                            "requests_per_sec": 6896.17,
+                            "latency_avg_ms": 6.74,
+                            "latency_p50_ms": 6.67,
+                            "latency_p75_ms": 7.34,
+                            "latency_p90_ms": 8.3,
+                            "latency_p99_ms": 10.53,
+                            "latency_max_ms": 41.74,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 191820,
+                    "cpu_seconds": 24.58
+                },
+                "S2i": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 6837.21,
+                        "min_req_per_sec": 6516.97,
+                        "max_req_per_sec": 7047.92,
+                        "mean_req_per_sec": 6818.898000000001,
+                        "cv_percent": 2.8425863411534893,
+                        "median_p50_ms": 6.72,
+                        "median_p90_ms": 8.41,
+                        "median_p99_ms": 11.07,
+                        "socket_errors": 0,
+                        "non_2xx": 71587
+                    },
+                    "runs": [
+                        {
+                            "requests": 14357,
+                            "requests_per_sec": 6837.21,
+                            "latency_avg_ms": 6.86,
+                            "latency_p50_ms": 6.72,
+                            "latency_p75_ms": 7.5,
+                            "latency_p90_ms": 8.41,
+                            "latency_p99_ms": 11.07,
+                            "latency_max_ms": 32.63,
+                            "socket_errors": 0,
+                            "non_2xx": 14357
+                        },
+                        {
+                            "requests": 14682,
+                            "requests_per_sec": 6991.83,
+                            "latency_avg_ms": 6.62,
+                            "latency_p50_ms": 6.57,
+                            "latency_p75_ms": 7.26,
+                            "latency_p90_ms": 8.2,
+                            "latency_p99_ms": 9.4,
+                            "latency_max_ms": 24.96,
+                            "socket_errors": 0,
+                            "non_2xx": 14682
+                        },
+                        {
+                            "requests": 14070,
+                            "requests_per_sec": 6700.56,
+                            "latency_avg_ms": 7,
+                            "latency_p50_ms": 6.88,
+                            "latency_p75_ms": 7.61,
+                            "latency_p90_ms": 8.69,
+                            "latency_p99_ms": 10.57,
+                            "latency_max_ms": 35.2,
+                            "socket_errors": 0,
+                            "non_2xx": 14070
+                        },
+                        {
+                            "requests": 14796,
+                            "requests_per_sec": 7047.92,
+                            "latency_avg_ms": 6.58,
+                            "latency_p50_ms": 6.48,
+                            "latency_p75_ms": 7.21,
+                            "latency_p90_ms": 8.19,
+                            "latency_p99_ms": 11.63,
+                            "latency_max_ms": 34.69,
+                            "socket_errors": 0,
+                            "non_2xx": 14796
+                        },
+                        {
+                            "requests": 13682,
+                            "requests_per_sec": 6516.97,
+                            "latency_avg_ms": 7.11,
+                            "latency_p50_ms": 6.87,
+                            "latency_p75_ms": 7.58,
+                            "latency_p90_ms": 9.67,
+                            "latency_p99_ms": 13.08,
+                            "latency_max_ms": 34.19,
+                            "socket_errors": 0,
+                            "non_2xx": 13682
+                        }
+                    ],
+                    "rss_kib": 192204,
+                    "cpu_seconds": 23.86
+                },
+                "S3": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 6673.39,
+                        "min_req_per_sec": 6463.85,
+                        "max_req_per_sec": 7387.3,
+                        "mean_req_per_sec": 6819.839999999999,
+                        "cv_percent": 5.026180378656144,
+                        "median_p50_ms": 6.5,
+                        "median_p90_ms": 9.06,
+                        "median_p99_ms": 13.23,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 14753,
+                            "requests_per_sec": 7027.31,
+                            "latency_avg_ms": 6.58,
+                            "latency_p50_ms": 6.51,
+                            "latency_p75_ms": 7.55,
+                            "latency_p90_ms": 8.52,
+                            "latency_p99_ms": 9.87,
+                            "latency_max_ms": 17.48,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 13571,
+                            "requests_per_sec": 6463.85,
+                            "latency_avg_ms": 7.93,
+                            "latency_p50_ms": 6.5,
+                            "latency_p75_ms": 7.68,
+                            "latency_p90_ms": 10.88,
+                            "latency_p99_ms": 40.06,
+                            "latency_max_ms": 56.5,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 14015,
+                            "requests_per_sec": 6673.39,
+                            "latency_avg_ms": 7.03,
+                            "latency_p50_ms": 6.49,
+                            "latency_p75_ms": 7.78,
+                            "latency_p90_ms": 9.49,
+                            "latency_p99_ms": 14.15,
+                            "latency_max_ms": 35.51,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 15515,
+                            "requests_per_sec": 7387.3,
+                            "latency_avg_ms": 6.28,
+                            "latency_p50_ms": 6.29,
+                            "latency_p75_ms": 6.89,
+                            "latency_p90_ms": 7.46,
+                            "latency_p99_ms": 10.15,
+                            "latency_max_ms": 35.84,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 13106,
+                            "requests_per_sec": 6547.35,
+                            "latency_avg_ms": 7.34,
+                            "latency_p50_ms": 7.14,
+                            "latency_p75_ms": 8.14,
+                            "latency_p90_ms": 9.06,
+                            "latency_p99_ms": 13.23,
+                            "latency_max_ms": 41.1,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 192204,
+                    "cpu_seconds": 22.86
+                },
+                "S4": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 5159.94,
+                        "min_req_per_sec": 4823.63,
+                        "max_req_per_sec": 5552.26,
+                        "mean_req_per_sec": 5163.875999999999,
+                        "cv_percent": 5.40795708484538,
+                        "median_p50_ms": 9,
+                        "median_p90_ms": 12.04,
+                        "median_p99_ms": 16.29,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 10127,
+                            "requests_per_sec": 4823.63,
+                            "latency_avg_ms": 9.87,
+                            "latency_p50_ms": 9.33,
+                            "latency_p75_ms": 10.54,
+                            "latency_p90_ms": 12.47,
+                            "latency_p99_ms": 31.99,
+                            "latency_max_ms": 54.58,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 10805,
+                            "requests_per_sec": 5389.09,
+                            "latency_avg_ms": 9.15,
+                            "latency_p50_ms": 8.04,
+                            "latency_p75_ms": 9.61,
+                            "latency_p90_ms": 12.17,
+                            "latency_p99_ms": 29.3,
+                            "latency_max_ms": 48.75,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 10343,
+                            "requests_per_sec": 5159.94,
+                            "latency_avg_ms": 9.3,
+                            "latency_p50_ms": 9,
+                            "latency_p75_ms": 10.23,
+                            "latency_p90_ms": 11.34,
+                            "latency_p99_ms": 13.75,
+                            "latency_max_ms": 44.12,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 10274,
+                            "requests_per_sec": 4894.46,
+                            "latency_avg_ms": 9.45,
+                            "latency_p50_ms": 9.53,
+                            "latency_p75_ms": 10.57,
+                            "latency_p90_ms": 12.04,
+                            "latency_p99_ms": 16.29,
+                            "latency_max_ms": 36.04,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 11116,
+                            "requests_per_sec": 5552.26,
+                            "latency_avg_ms": 8.63,
+                            "latency_p50_ms": 8.29,
+                            "latency_p75_ms": 9.24,
+                            "latency_p90_ms": 10.82,
+                            "latency_p99_ms": 13.52,
+                            "latency_max_ms": 31.32,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 200340,
+                    "cpu_seconds": 38.9
+                },
+                "S5": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 4700.36,
+                        "min_req_per_sec": 4559.85,
+                        "max_req_per_sec": 4977.57,
+                        "mean_req_per_sec": 4724.75,
+                        "cv_percent": 2.9239711021057424,
+                        "median_p50_ms": 9.5,
+                        "median_p90_ms": 12.89,
+                        "median_p99_ms": 19.79,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 9345,
+                            "requests_per_sec": 4663.79,
+                            "latency_avg_ms": 10.26,
+                            "latency_p50_ms": 9.89,
+                            "latency_p75_ms": 11.25,
+                            "latency_p90_ms": 12.42,
+                            "latency_p99_ms": 19.79,
+                            "latency_max_ms": 27.53,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 9963,
+                            "requests_per_sec": 4977.57,
+                            "latency_avg_ms": 9.64,
+                            "latency_p50_ms": 9.08,
+                            "latency_p75_ms": 10.3,
+                            "latency_p90_ms": 12.38,
+                            "latency_p99_ms": 18.01,
+                            "latency_max_ms": 30.07,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 9870,
+                            "requests_per_sec": 4700.36,
+                            "latency_avg_ms": 9.96,
+                            "latency_p50_ms": 9.14,
+                            "latency_p75_ms": 10.91,
+                            "latency_p90_ms": 13.02,
+                            "latency_p99_ms": 25.18,
+                            "latency_max_ms": 43.61,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 9579,
+                            "requests_per_sec": 4559.85,
+                            "latency_avg_ms": 10.43,
+                            "latency_p50_ms": 9.5,
+                            "latency_p75_ms": 11.38,
+                            "latency_p90_ms": 14.43,
+                            "latency_p99_ms": 33.18,
+                            "latency_max_ms": 55.18,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 9916,
+                            "requests_per_sec": 4722.18,
+                            "latency_avg_ms": 9.92,
+                            "latency_p50_ms": 9.74,
+                            "latency_p75_ms": 11.09,
+                            "latency_p90_ms": 12.89,
+                            "latency_p99_ms": 18.59,
+                            "latency_max_ms": 41.43,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 201096,
+                    "cpu_seconds": 48.74
+                },
+                "S6": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 186.31,
+                        "min_req_per_sec": 170,
+                        "max_req_per_sec": 187.83,
+                        "mean_req_per_sec": 180.362,
+                        "cv_percent": 4.597516759161739,
+                        "median_p50_ms": 233.92,
+                        "median_p90_ms": 259.44,
+                        "median_p99_ms": 833.02,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 376,
+                            "requests_per_sec": 187.83,
+                            "latency_avg_ms": 223.28,
+                            "latency_p50_ms": 216.68,
+                            "latency_p75_ms": 228.95,
+                            "latency_p90_ms": 238.17,
+                            "latency_p99_ms": 972.78,
+                            "latency_max_ms": 1540,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 375,
+                            "requests_per_sec": 187.22,
+                            "latency_avg_ms": 237.76,
+                            "latency_p50_ms": 245.73,
+                            "latency_p75_ms": 252.73,
+                            "latency_p90_ms": 259.44,
+                            "latency_p99_ms": 516.16,
+                            "latency_max_ms": 1090,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 373,
+                            "requests_per_sec": 186.31,
+                            "latency_avg_ms": 240.18,
+                            "latency_p50_ms": 217.17,
+                            "latency_p75_ms": 232.14,
+                            "latency_p90_ms": 301.6,
+                            "latency_p99_ms": 833.02,
+                            "latency_max_ms": 1250,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 357,
+                            "requests_per_sec": 170,
+                            "latency_avg_ms": 243.15,
+                            "latency_p50_ms": 234.87,
+                            "latency_p75_ms": 249.04,
+                            "latency_p90_ms": 258.72,
+                            "latency_p99_ms": 482.22,
+                            "latency_max_ms": 1080,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 358,
+                            "requests_per_sec": 170.45,
+                            "latency_avg_ms": 253.76,
+                            "latency_p50_ms": 233.92,
+                            "latency_p75_ms": 251.12,
+                            "latency_p90_ms": 285.86,
+                            "latency_p99_ms": 862.05,
+                            "latency_max_ms": 1160,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 201096,
+                    "cpu_seconds": 2.26
+                }
+            }
+        },
+        "slim": {
+            "scenarios": {
+                "S0": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 3546.98,
+                        "min_req_per_sec": 3502.56,
+                        "max_req_per_sec": 3607.26,
+                        "mean_req_per_sec": 3547.054,
+                        "cv_percent": 1.1292310396376937,
+                        "median_p50_ms": 12.96,
+                        "median_p90_ms": 16.24,
+                        "median_p99_ms": 21.86,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 7037,
+                            "requests_per_sec": 3505.36,
+                            "latency_avg_ms": 13.62,
+                            "latency_p50_ms": 13.01,
+                            "latency_p75_ms": 14.92,
+                            "latency_p90_ms": 17.06,
+                            "latency_p99_ms": 24.58,
+                            "latency_max_ms": 30.9,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 7114,
+                            "requests_per_sec": 3546.98,
+                            "latency_avg_ms": 13.74,
+                            "latency_p50_ms": 12.52,
+                            "latency_p75_ms": 14.17,
+                            "latency_p90_ms": 16.98,
+                            "latency_p99_ms": 39.75,
+                            "latency_max_ms": 58.01,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 7227,
+                            "requests_per_sec": 3607.26,
+                            "latency_avg_ms": 13.24,
+                            "latency_p50_ms": 12.96,
+                            "latency_p75_ms": 14.25,
+                            "latency_p90_ms": 15.75,
+                            "latency_p99_ms": 18.62,
+                            "latency_max_ms": 27.23,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 7035,
+                            "requests_per_sec": 3502.56,
+                            "latency_avg_ms": 13.63,
+                            "latency_p50_ms": 13.36,
+                            "latency_p75_ms": 14.66,
+                            "latency_p90_ms": 16.24,
+                            "latency_p99_ms": 19.82,
+                            "latency_max_ms": 32.26,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 7170,
+                            "requests_per_sec": 3573.11,
+                            "latency_avg_ms": 13.36,
+                            "latency_p50_ms": 12.94,
+                            "latency_p75_ms": 14.19,
+                            "latency_p90_ms": 15.98,
+                            "latency_p99_ms": 21.86,
+                            "latency_max_ms": 29.17,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 208780,
+                    "cpu_seconds": 56.45
+                },
+                "S1": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 3293.15,
+                        "min_req_per_sec": 3253.8,
+                        "max_req_per_sec": 3419.91,
+                        "mean_req_per_sec": 3314.828,
+                        "cv_percent": 1.7662818325016463,
+                        "median_p50_ms": 14,
+                        "median_p90_ms": 17.98,
+                        "median_p99_ms": 27.49,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 6864,
+                            "requests_per_sec": 3419.91,
+                            "latency_avg_ms": 14.56,
+                            "latency_p50_ms": 13.15,
+                            "latency_p75_ms": 14.68,
+                            "latency_p90_ms": 17.23,
+                            "latency_p99_ms": 56.56,
+                            "latency_max_ms": 78.82,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 6583,
+                            "requests_per_sec": 3274.89,
+                            "latency_avg_ms": 14.56,
+                            "latency_p50_ms": 14.04,
+                            "latency_p75_ms": 16.02,
+                            "latency_p90_ms": 18.09,
+                            "latency_p99_ms": 25.44,
+                            "latency_max_ms": 34.76,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 6684,
+                            "requests_per_sec": 3332.39,
+                            "latency_avg_ms": 14.38,
+                            "latency_p50_ms": 13.76,
+                            "latency_p75_ms": 15.71,
+                            "latency_p90_ms": 18.37,
+                            "latency_p99_ms": 27.49,
+                            "latency_max_ms": 40.53,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 6608,
+                            "requests_per_sec": 3293.15,
+                            "latency_avg_ms": 14.49,
+                            "latency_p50_ms": 14.12,
+                            "latency_p75_ms": 15.79,
+                            "latency_p90_ms": 17.79,
+                            "latency_p99_ms": 27.2,
+                            "latency_max_ms": 36.84,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 6524,
+                            "requests_per_sec": 3253.8,
+                            "latency_avg_ms": 14.72,
+                            "latency_p50_ms": 14,
+                            "latency_p75_ms": 15.63,
+                            "latency_p90_ms": 17.98,
+                            "latency_p99_ms": 31.6,
+                            "latency_max_ms": 40.61,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 208796,
+                    "cpu_seconds": 55.97
+                },
+                "S2": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 2944.74,
+                        "min_req_per_sec": 2030.9,
+                        "max_req_per_sec": 3395.39,
+                        "mean_req_per_sec": 2804.4539999999997,
+                        "cv_percent": 19.45630793311317,
+                        "median_p50_ms": 15.4,
+                        "median_p90_ms": 22.13,
+                        "median_p99_ms": 29.55,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 5917,
+                            "requests_per_sec": 2944.74,
+                            "latency_avg_ms": 16.2,
+                            "latency_p50_ms": 15.4,
+                            "latency_p75_ms": 18.59,
+                            "latency_p90_ms": 22.13,
+                            "latency_p99_ms": 27.45,
+                            "latency_max_ms": 32.84,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 4647,
+                            "requests_per_sec": 2315.49,
+                            "latency_avg_ms": 20.57,
+                            "latency_p50_ms": 19.27,
+                            "latency_p75_ms": 26.51,
+                            "latency_p90_ms": 30.68,
+                            "latency_p99_ms": 43.29,
+                            "latency_max_ms": 51.29,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 4100,
+                            "requests_per_sec": 2030.9,
+                            "latency_avg_ms": 25.88,
+                            "latency_p50_ms": 16.55,
+                            "latency_p75_ms": 33.44,
+                            "latency_p90_ms": 51.75,
+                            "latency_p99_ms": 93.58,
+                            "latency_max_ms": 118.37,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 6690,
+                            "requests_per_sec": 3335.75,
+                            "latency_avg_ms": 14.37,
+                            "latency_p50_ms": 13.37,
+                            "latency_p75_ms": 15.22,
+                            "latency_p90_ms": 18.77,
+                            "latency_p99_ms": 29.55,
+                            "latency_max_ms": 43.92,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 6813,
+                            "requests_per_sec": 3395.39,
+                            "latency_avg_ms": 14.07,
+                            "latency_p50_ms": 13.6,
+                            "latency_p75_ms": 15.36,
+                            "latency_p90_ms": 17.33,
+                            "latency_p99_ms": 21.09,
+                            "latency_max_ms": 23.35,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 209408,
+                    "cpu_seconds": 48.24
+                },
+                "S2i": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 3530.64,
+                        "min_req_per_sec": 3335.37,
+                        "max_req_per_sec": 3657.02,
+                        "mean_req_per_sec": 3521.09,
+                        "cv_percent": 3.2292731842916664,
+                        "median_p50_ms": 13.1,
+                        "median_p90_ms": 16.18,
+                        "median_p99_ms": 20.02,
+                        "socket_errors": 0,
+                        "non_2xx": 35658
+                    },
+                    "runs": [
+                        {
+                            "requests": 7255,
+                            "requests_per_sec": 3614.61,
+                            "latency_avg_ms": 13.18,
+                            "latency_p50_ms": 12.81,
+                            "latency_p75_ms": 14.05,
+                            "latency_p90_ms": 15.77,
+                            "latency_p99_ms": 20.02,
+                            "latency_max_ms": 25.63,
+                            "socket_errors": 0,
+                            "non_2xx": 7255
+                        },
+                        {
+                            "requests": 7337,
+                            "requests_per_sec": 3657.02,
+                            "latency_avg_ms": 13.06,
+                            "latency_p50_ms": 12.62,
+                            "latency_p75_ms": 13.84,
+                            "latency_p90_ms": 15.51,
+                            "latency_p99_ms": 20.47,
+                            "latency_max_ms": 36.54,
+                            "socket_errors": 0,
+                            "non_2xx": 7337
+                        },
+                        {
+                            "requests": 7286,
+                            "requests_per_sec": 3467.81,
+                            "latency_avg_ms": 13.3,
+                            "latency_p50_ms": 13.39,
+                            "latency_p75_ms": 14.6,
+                            "latency_p90_ms": 16.18,
+                            "latency_p99_ms": 19.58,
+                            "latency_max_ms": 27.32,
+                            "socket_errors": 0,
+                            "non_2xx": 7286
+                        },
+                        {
+                            "requests": 6698,
+                            "requests_per_sec": 3335.37,
+                            "latency_avg_ms": 14.64,
+                            "latency_p50_ms": 13.55,
+                            "latency_p75_ms": 15.1,
+                            "latency_p90_ms": 17.15,
+                            "latency_p99_ms": 43.82,
+                            "latency_max_ms": 65.55,
+                            "socket_errors": 0,
+                            "non_2xx": 6698
+                        },
+                        {
+                            "requests": 7082,
+                            "requests_per_sec": 3530.64,
+                            "latency_avg_ms": 13.53,
+                            "latency_p50_ms": 13.1,
+                            "latency_p75_ms": 14.63,
+                            "latency_p90_ms": 16.39,
+                            "latency_p99_ms": 19.51,
+                            "latency_max_ms": 30.46,
+                            "socket_errors": 0,
+                            "non_2xx": 7082
+                        }
+                    ],
+                    "rss_kib": 209416,
+                    "cpu_seconds": 57.87
+                },
+                "S3": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 3485.56,
+                        "min_req_per_sec": 3360.03,
+                        "max_req_per_sec": 3632.32,
+                        "mean_req_per_sec": 3486.714,
+                        "cv_percent": 2.795901176591833,
+                        "median_p50_ms": 13.27,
+                        "median_p90_ms": 16.54,
+                        "median_p99_ms": 22.84,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 7122,
+                            "requests_per_sec": 3548.92,
+                            "latency_avg_ms": 13.45,
+                            "latency_p50_ms": 13.27,
+                            "latency_p75_ms": 14.44,
+                            "latency_p90_ms": 15.67,
+                            "latency_p99_ms": 18.91,
+                            "latency_max_ms": 24.07,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 6741,
+                            "requests_per_sec": 3360.03,
+                            "latency_avg_ms": 14.22,
+                            "latency_p50_ms": 13.72,
+                            "latency_p75_ms": 15.33,
+                            "latency_p90_ms": 17.57,
+                            "latency_p99_ms": 22.84,
+                            "latency_max_ms": 28.44,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 7285,
+                            "requests_per_sec": 3632.32,
+                            "latency_avg_ms": 13.15,
+                            "latency_p50_ms": 12.92,
+                            "latency_p75_ms": 14.09,
+                            "latency_p90_ms": 15.4,
+                            "latency_p99_ms": 18.83,
+                            "latency_max_ms": 30.94,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 7010,
+                            "requests_per_sec": 3485.56,
+                            "latency_avg_ms": 13.67,
+                            "latency_p50_ms": 13.01,
+                            "latency_p75_ms": 14.59,
+                            "latency_p90_ms": 16.84,
+                            "latency_p99_ms": 24.32,
+                            "latency_max_ms": 29.82,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 6848,
+                            "requests_per_sec": 3406.74,
+                            "latency_avg_ms": 13.99,
+                            "latency_p50_ms": 13.48,
+                            "latency_p75_ms": 14.79,
+                            "latency_p90_ms": 16.54,
+                            "latency_p99_ms": 24.24,
+                            "latency_max_ms": 30.64,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 209416,
+                    "cpu_seconds": 55.72
+                },
+                "S4": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 2639.54,
+                        "min_req_per_sec": 2565.91,
+                        "max_req_per_sec": 2787.18,
+                        "mean_req_per_sec": 2677.322,
+                        "cv_percent": 3.2408506545118807,
+                        "median_p50_ms": 17.45,
+                        "median_p90_ms": 21.77,
+                        "median_p99_ms": 25.94,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 5560,
+                            "requests_per_sec": 2771.02,
+                            "latency_avg_ms": 17.21,
+                            "latency_p50_ms": 17.04,
+                            "latency_p75_ms": 18.64,
+                            "latency_p90_ms": 20.22,
+                            "latency_p99_ms": 23.43,
+                            "latency_max_ms": 27.62,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 5161,
+                            "requests_per_sec": 2565.91,
+                            "latency_avg_ms": 18.57,
+                            "latency_p50_ms": 17.74,
+                            "latency_p75_ms": 20.2,
+                            "latency_p90_ms": 23.26,
+                            "latency_p99_ms": 30.98,
+                            "latency_max_ms": 44.26,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 5266,
+                            "requests_per_sec": 2622.96,
+                            "latency_avg_ms": 18.18,
+                            "latency_p50_ms": 17.66,
+                            "latency_p75_ms": 19.55,
+                            "latency_p90_ms": 21.77,
+                            "latency_p99_ms": 30.37,
+                            "latency_max_ms": 37.92,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 5597,
+                            "requests_per_sec": 2787.18,
+                            "latency_avg_ms": 17.1,
+                            "latency_p50_ms": 16.91,
+                            "latency_p75_ms": 18.01,
+                            "latency_p90_ms": 19.3,
+                            "latency_p99_ms": 23.77,
+                            "latency_max_ms": 34.6,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 5305,
+                            "requests_per_sec": 2639.54,
+                            "latency_avg_ms": 18.06,
+                            "latency_p50_ms": 17.45,
+                            "latency_p75_ms": 19.85,
+                            "latency_p90_ms": 22.21,
+                            "latency_p99_ms": 25.94,
+                            "latency_max_ms": 30.92,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 217168,
+                    "cpu_seconds": 55.26
+                },
+                "S5": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 2485.49,
+                        "min_req_per_sec": 2325.31,
+                        "max_req_per_sec": 2535.34,
+                        "mean_req_per_sec": 2457.668,
+                        "cv_percent": 2.91401412053769,
+                        "median_p50_ms": 18.73,
+                        "median_p90_ms": 22.79,
+                        "median_p99_ms": 32.05,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 4991,
+                            "requests_per_sec": 2485.49,
+                            "latency_avg_ms": 19.18,
+                            "latency_p50_ms": 18.76,
+                            "latency_p75_ms": 20.5,
+                            "latency_p90_ms": 22.79,
+                            "latency_p99_ms": 28.12,
+                            "latency_max_ms": 31.53,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 5144,
+                            "requests_per_sec": 2449.21,
+                            "latency_avg_ms": 18.83,
+                            "latency_p50_ms": 18.41,
+                            "latency_p75_ms": 20.65,
+                            "latency_p90_ms": 23.37,
+                            "latency_p99_ms": 35.27,
+                            "latency_max_ms": 46.05,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 5007,
+                            "requests_per_sec": 2492.99,
+                            "latency_avg_ms": 19.16,
+                            "latency_p50_ms": 18.73,
+                            "latency_p75_ms": 20.54,
+                            "latency_p90_ms": 22.47,
+                            "latency_p99_ms": 32.05,
+                            "latency_max_ms": 39.38,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 4669,
+                            "requests_per_sec": 2325.31,
+                            "latency_avg_ms": 20.49,
+                            "latency_p50_ms": 19.81,
+                            "latency_p75_ms": 22.2,
+                            "latency_p90_ms": 24.99,
+                            "latency_p99_ms": 35.32,
+                            "latency_max_ms": 41.82,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 5092,
+                            "requests_per_sec": 2535.34,
+                            "latency_avg_ms": 18.79,
+                            "latency_p50_ms": 18.49,
+                            "latency_p75_ms": 20.1,
+                            "latency_p90_ms": 21.94,
+                            "latency_p99_ms": 26.07,
+                            "latency_max_ms": 31.69,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 217472,
+                    "cpu_seconds": 58.25
+                },
+                "S6": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 145.38,
+                        "min_req_per_sec": 125.73,
+                        "max_req_per_sec": 168.83,
+                        "mean_req_per_sec": 146.66400000000002,
+                        "cv_percent": 10.535891438786326,
+                        "median_p50_ms": 272.67,
+                        "median_p90_ms": 389.41,
+                        "median_p99_ms": 967.05,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 317,
+                            "requests_per_sec": 158.15,
+                            "latency_avg_ms": 283.19,
+                            "latency_p50_ms": 257.93,
+                            "latency_p75_ms": 281.13,
+                            "latency_p90_ms": 338.28,
+                            "latency_p99_ms": 967.05,
+                            "latency_max_ms": 1240,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 252,
+                            "requests_per_sec": 125.73,
+                            "latency_avg_ms": 361.36,
+                            "latency_p50_ms": 320.75,
+                            "latency_p75_ms": 357.34,
+                            "latency_p90_ms": 472.77,
+                            "latency_p99_ms": 1300,
+                            "latency_max_ms": 1670,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 338,
+                            "requests_per_sec": 168.83,
+                            "latency_avg_ms": 274.23,
+                            "latency_p50_ms": 249.73,
+                            "latency_p75_ms": 269.4,
+                            "latency_p90_ms": 323.97,
+                            "latency_p99_ms": 1050,
+                            "latency_max_ms": 1520,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 291,
+                            "requests_per_sec": 145.38,
+                            "latency_avg_ms": 301.97,
+                            "latency_p50_ms": 272.67,
+                            "latency_p75_ms": 297.95,
+                            "latency_p90_ms": 408.42,
+                            "latency_p99_ms": 773.1,
+                            "latency_max_ms": 1190,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 284,
+                            "requests_per_sec": 135.23,
+                            "latency_avg_ms": 315.54,
+                            "latency_p50_ms": 296.2,
+                            "latency_p75_ms": 324.33,
+                            "latency_p90_ms": 389.41,
+                            "latency_p99_ms": 957.17,
+                            "latency_max_ms": 982.96,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 217548,
+                    "cpu_seconds": 3.76
+                }
+            }
+        },
+        "symfony": {
+            "scenarios": {
+                "S0": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 1748.85,
+                        "min_req_per_sec": 1689.08,
+                        "max_req_per_sec": 1871.46,
+                        "mean_req_per_sec": 1759.6399999999999,
+                        "cv_percent": 3.4339985798495385,
+                        "median_p50_ms": 26.36,
+                        "median_p90_ms": 33.12,
+                        "median_p99_ms": 44.97,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 3763,
+                            "requests_per_sec": 1871.46,
+                            "latency_avg_ms": 25.44,
+                            "latency_p50_ms": 25.01,
+                            "latency_p75_ms": 26.99,
+                            "latency_p90_ms": 29.1,
+                            "latency_p99_ms": 33.27,
+                            "latency_max_ms": 38.67,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 3397,
+                            "requests_per_sec": 1689.08,
+                            "latency_avg_ms": 28.15,
+                            "latency_p50_ms": 26.63,
+                            "latency_p75_ms": 30.25,
+                            "latency_p90_ms": 35.34,
+                            "latency_p99_ms": 47.9,
+                            "latency_max_ms": 54.43,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 3484,
+                            "requests_per_sec": 1734.57,
+                            "latency_avg_ms": 27.45,
+                            "latency_p50_ms": 26.36,
+                            "latency_p75_ms": 30.21,
+                            "latency_p90_ms": 34.24,
+                            "latency_p99_ms": 43.5,
+                            "latency_max_ms": 54.31,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 3525,
+                            "requests_per_sec": 1748.85,
+                            "latency_avg_ms": 27.1,
+                            "latency_p50_ms": 26.08,
+                            "latency_p75_ms": 28.92,
+                            "latency_p90_ms": 33.12,
+                            "latency_p99_ms": 45.77,
+                            "latency_max_ms": 69.62,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 3525,
+                            "requests_per_sec": 1754.24,
+                            "latency_avg_ms": 27.16,
+                            "latency_p50_ms": 26.64,
+                            "latency_p75_ms": 29.12,
+                            "latency_p90_ms": 32.1,
+                            "latency_p99_ms": 44.97,
+                            "latency_max_ms": 51.16,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 233700,
+                    "cpu_seconds": 59.77
+                },
+                "S1": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 1525.15,
+                        "min_req_per_sec": 1209.75,
+                        "max_req_per_sec": 1803.09,
+                        "mean_req_per_sec": 1501.2980000000002,
+                        "cv_percent": 15.908577917335245,
+                        "median_p50_ms": 30.42,
+                        "median_p90_ms": 38.03,
+                        "median_p99_ms": 42.88,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 3632,
+                            "requests_per_sec": 1803.09,
+                            "latency_avg_ms": 26.31,
+                            "latency_p50_ms": 25.87,
+                            "latency_p75_ms": 27.87,
+                            "latency_p90_ms": 30.24,
+                            "latency_p99_ms": 37.58,
+                            "latency_max_ms": 43.99,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 3451,
+                            "requests_per_sec": 1716.61,
+                            "latency_avg_ms": 27.7,
+                            "latency_p50_ms": 27.35,
+                            "latency_p75_ms": 29.45,
+                            "latency_p90_ms": 31.95,
+                            "latency_p99_ms": 38.8,
+                            "latency_max_ms": 47.95,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 3068,
+                            "requests_per_sec": 1525.15,
+                            "latency_avg_ms": 31.12,
+                            "latency_p50_ms": 30.42,
+                            "latency_p75_ms": 34.24,
+                            "latency_p90_ms": 38.03,
+                            "latency_p99_ms": 42.88,
+                            "latency_max_ms": 48.13,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 2433,
+                            "requests_per_sec": 1209.75,
+                            "latency_avg_ms": 39.46,
+                            "latency_p50_ms": 37.27,
+                            "latency_p75_ms": 41.42,
+                            "latency_p90_ms": 47.72,
+                            "latency_p99_ms": 92.32,
+                            "latency_max_ms": 104.3,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 2520,
+                            "requests_per_sec": 1251.89,
+                            "latency_avg_ms": 38.39,
+                            "latency_p50_ms": 36.03,
+                            "latency_p75_ms": 41.41,
+                            "latency_p90_ms": 49.99,
+                            "latency_p99_ms": 107.44,
+                            "latency_max_ms": 122.94,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 233864,
+                    "cpu_seconds": 54.07
+                },
+                "S2": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 1659.39,
+                        "min_req_per_sec": 1405.42,
+                        "max_req_per_sec": 1689.95,
+                        "mean_req_per_sec": 1580.6380000000001,
+                        "cv_percent": 7.2909998989920455,
+                        "median_p50_ms": 27.55,
+                        "median_p90_ms": 37.06,
+                        "median_p99_ms": 68.72,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 3351,
+                            "requests_per_sec": 1667.68,
+                            "latency_avg_ms": 29.08,
+                            "latency_p50_ms": 26.49,
+                            "latency_p75_ms": 30.56,
+                            "latency_p90_ms": 37.06,
+                            "latency_p99_ms": 88.23,
+                            "latency_max_ms": 104.06,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 3334,
+                            "requests_per_sec": 1659.39,
+                            "latency_avg_ms": 28.64,
+                            "latency_p50_ms": 27.55,
+                            "latency_p75_ms": 30.4,
+                            "latency_p90_ms": 33.81,
+                            "latency_p99_ms": 55.08,
+                            "latency_max_ms": 64.93,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 3390,
+                            "requests_per_sec": 1689.95,
+                            "latency_avg_ms": 28.42,
+                            "latency_p50_ms": 26.55,
+                            "latency_p75_ms": 29.74,
+                            "latency_p90_ms": 35.35,
+                            "latency_p99_ms": 70.21,
+                            "latency_max_ms": 79.8,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 2825,
+                            "requests_per_sec": 1405.42,
+                            "latency_avg_ms": 33.8,
+                            "latency_p50_ms": 32.63,
+                            "latency_p75_ms": 36.35,
+                            "latency_p90_ms": 41.99,
+                            "latency_p99_ms": 68.72,
+                            "latency_max_ms": 80.33,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 2975,
+                            "requests_per_sec": 1480.75,
+                            "latency_avg_ms": 32.08,
+                            "latency_p50_ms": 31.42,
+                            "latency_p75_ms": 36.55,
+                            "latency_p90_ms": 40.42,
+                            "latency_p99_ms": 46.65,
+                            "latency_max_ms": 57.19,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 234768,
+                    "cpu_seconds": 58.25
+                },
+                "S2i": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 1523.28,
+                        "min_req_per_sec": 1407.95,
+                        "max_req_per_sec": 1568.47,
+                        "mean_req_per_sec": 1509.728,
+                        "cv_percent": 3.6589707507186304,
+                        "median_p50_ms": 29.59,
+                        "median_p90_ms": 40.4,
+                        "median_p99_ms": 62.41,
+                        "socket_errors": 0,
+                        "non_2xx": 15212
+                    },
+                    "runs": [
+                        {
+                            "requests": 3024,
+                            "requests_per_sec": 1504.1,
+                            "latency_avg_ms": 31.64,
+                            "latency_p50_ms": 29.88,
+                            "latency_p75_ms": 34.56,
+                            "latency_p90_ms": 40.4,
+                            "latency_p99_ms": 62.41,
+                            "latency_max_ms": 70.57,
+                            "socket_errors": 0,
+                            "non_2xx": 3024
+                        },
+                        {
+                            "requests": 2830,
+                            "requests_per_sec": 1407.95,
+                            "latency_avg_ms": 32.98,
+                            "latency_p50_ms": 30.2,
+                            "latency_p75_ms": 36.58,
+                            "latency_p90_ms": 46.43,
+                            "latency_p99_ms": 64.37,
+                            "latency_max_ms": 92.42,
+                            "socket_errors": 0,
+                            "non_2xx": 2830
+                        },
+                        {
+                            "requests": 3159,
+                            "requests_per_sec": 1568.47,
+                            "latency_avg_ms": 30.25,
+                            "latency_p50_ms": 29.59,
+                            "latency_p75_ms": 32.83,
+                            "latency_p90_ms": 36.89,
+                            "latency_p99_ms": 43.54,
+                            "latency_max_ms": 61.44,
+                            "socket_errors": 0,
+                            "non_2xx": 3159
+                        },
+                        {
+                            "requests": 3114,
+                            "requests_per_sec": 1544.84,
+                            "latency_avg_ms": 30.77,
+                            "latency_p50_ms": 29.07,
+                            "latency_p75_ms": 33.26,
+                            "latency_p90_ms": 38.22,
+                            "latency_p99_ms": 61.33,
+                            "latency_max_ms": 80.74,
+                            "socket_errors": 0,
+                            "non_2xx": 3114
+                        },
+                        {
+                            "requests": 3085,
+                            "requests_per_sec": 1523.28,
+                            "latency_avg_ms": 31.43,
+                            "latency_p50_ms": 28.73,
+                            "latency_p75_ms": 33.95,
+                            "latency_p90_ms": 41.19,
+                            "latency_p99_ms": 79.94,
+                            "latency_max_ms": 102.46,
+                            "socket_errors": 0,
+                            "non_2xx": 3085
+                        }
+                    ],
+                    "rss_kib": 234768,
+                    "cpu_seconds": 56.58
+                },
+                "S3": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 1553.4,
+                        "min_req_per_sec": 1204.42,
+                        "max_req_per_sec": 1681.4,
+                        "mean_req_per_sec": 1491.252,
+                        "cv_percent": 10.687663690936166,
+                        "median_p50_ms": 28.8,
+                        "median_p90_ms": 42.71,
+                        "median_p99_ms": 77.01,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 3375,
+                            "requests_per_sec": 1681.4,
+                            "latency_avg_ms": 28.37,
+                            "latency_p50_ms": 26.57,
+                            "latency_p75_ms": 31.32,
+                            "latency_p90_ms": 38.03,
+                            "latency_p99_ms": 54.56,
+                            "latency_max_ms": 60.64,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 3126,
+                            "requests_per_sec": 1553.4,
+                            "latency_avg_ms": 30.8,
+                            "latency_p50_ms": 28.8,
+                            "latency_p75_ms": 34.36,
+                            "latency_p90_ms": 40.38,
+                            "latency_p99_ms": 77.01,
+                            "latency_max_ms": 96.79,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 2530,
+                            "requests_per_sec": 1204.42,
+                            "latency_avg_ms": 38.19,
+                            "latency_p50_ms": 39.22,
+                            "latency_p75_ms": 43.47,
+                            "latency_p90_ms": 48.63,
+                            "latency_p99_ms": 60.75,
+                            "latency_max_ms": 70.16,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 2939,
+                            "requests_per_sec": 1463.12,
+                            "latency_avg_ms": 33.08,
+                            "latency_p50_ms": 30.4,
+                            "latency_p75_ms": 35.56,
+                            "latency_p90_ms": 42.86,
+                            "latency_p99_ms": 99.95,
+                            "latency_max_ms": 113.92,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 3131,
+                            "requests_per_sec": 1553.92,
+                            "latency_avg_ms": 31.92,
+                            "latency_p50_ms": 27.39,
+                            "latency_p75_ms": 32.72,
+                            "latency_p90_ms": 42.71,
+                            "latency_p99_ms": 108.86,
+                            "latency_max_ms": 128.46,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 234776,
+                    "cpu_seconds": 56.32
+                },
+                "S4": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 1414.92,
+                        "min_req_per_sec": 1231.81,
+                        "max_req_per_sec": 1436.23,
+                        "mean_req_per_sec": 1380.7420000000002,
+                        "cv_percent": 5.48076749154567,
+                        "median_p50_ms": 32.29,
+                        "median_p90_ms": 41.12,
+                        "median_p99_ms": 52.22,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 2864,
+                            "requests_per_sec": 1425.37,
+                            "latency_avg_ms": 33.36,
+                            "latency_p50_ms": 31.81,
+                            "latency_p75_ms": 36.71,
+                            "latency_p90_ms": 42.76,
+                            "latency_p99_ms": 56.34,
+                            "latency_max_ms": 67.89,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 2886,
+                            "requests_per_sec": 1436.23,
+                            "latency_avg_ms": 33.09,
+                            "latency_p50_ms": 31.95,
+                            "latency_p75_ms": 35.31,
+                            "latency_p90_ms": 39.67,
+                            "latency_p99_ms": 48.16,
+                            "latency_max_ms": 55.47,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 2840,
+                            "requests_per_sec": 1414.92,
+                            "latency_avg_ms": 33.59,
+                            "latency_p50_ms": 32.29,
+                            "latency_p75_ms": 35.85,
+                            "latency_p90_ms": 41.12,
+                            "latency_p99_ms": 50.72,
+                            "latency_max_ms": 60.28,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 2802,
+                            "requests_per_sec": 1395.38,
+                            "latency_avg_ms": 33.99,
+                            "latency_p50_ms": 33.2,
+                            "latency_p75_ms": 36.35,
+                            "latency_p90_ms": 39.35,
+                            "latency_p99_ms": 52.22,
+                            "latency_max_ms": 58.71,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 2475,
+                            "requests_per_sec": 1231.81,
+                            "latency_avg_ms": 38.95,
+                            "latency_p50_ms": 34.93,
+                            "latency_p75_ms": 45.42,
+                            "latency_p90_ms": 53.26,
+                            "latency_p99_ms": 93.82,
+                            "latency_max_ms": 100.73,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 242500,
+                    "cpu_seconds": 59.43
+                },
+                "S5": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 1138.04,
+                        "min_req_per_sec": 1053.65,
+                        "max_req_per_sec": 1332.32,
+                        "mean_req_per_sec": 1176.434,
+                        "cv_percent": 8.019205143535205,
+                        "median_p50_ms": 37.58,
+                        "median_p90_ms": 56.39,
+                        "median_p99_ms": 108.23,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 2287,
+                            "requests_per_sec": 1138.04,
+                            "latency_avg_ms": 41.26,
+                            "latency_p50_ms": 37.58,
+                            "latency_p75_ms": 48.42,
+                            "latency_p90_ms": 58.69,
+                            "latency_p99_ms": 88.98,
+                            "latency_max_ms": 103.26,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 2289,
+                            "requests_per_sec": 1136.44,
+                            "latency_avg_ms": 43.25,
+                            "latency_p50_ms": 38.56,
+                            "latency_p75_ms": 46.31,
+                            "latency_p90_ms": 56.39,
+                            "latency_p99_ms": 149.64,
+                            "latency_max_ms": 167.59,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 2459,
+                            "requests_per_sec": 1221.72,
+                            "latency_avg_ms": 39.38,
+                            "latency_p50_ms": 35.11,
+                            "latency_p75_ms": 42.28,
+                            "latency_p90_ms": 52.85,
+                            "latency_p99_ms": 108.23,
+                            "latency_max_ms": 115.61,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 2127,
+                            "requests_per_sec": 1053.65,
+                            "latency_avg_ms": 46.45,
+                            "latency_p50_ms": 39.57,
+                            "latency_p75_ms": 46.38,
+                            "latency_p90_ms": 77.35,
+                            "latency_p99_ms": 132.99,
+                            "latency_max_ms": 143.04,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 2676,
+                            "requests_per_sec": 1332.32,
+                            "latency_avg_ms": 35.45,
+                            "latency_p50_ms": 33.56,
+                            "latency_p75_ms": 39.1,
+                            "latency_p90_ms": 45.05,
+                            "latency_p99_ms": 56.14,
+                            "latency_max_ms": 64.93,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 242948,
+                    "cpu_seconds": 57.83
+                },
+                "S6": {
+                    "aggregate": {
+                        "runs": 5,
+                        "median_req_per_sec": 137.62,
+                        "min_req_per_sec": 115.74,
+                        "max_req_per_sec": 159.33,
+                        "mean_req_per_sec": 136.464,
+                        "cv_percent": 11.160206317429797,
+                        "median_p50_ms": 282.12,
+                        "median_p90_ms": 460.29,
+                        "median_p99_ms": 836.17,
+                        "socket_errors": 0,
+                        "non_2xx": 0
+                    },
+                    "runs": [
+                        {
+                            "requests": 319,
+                            "requests_per_sec": 159.33,
+                            "latency_avg_ms": 277.8,
+                            "latency_p50_ms": 254.92,
+                            "latency_p75_ms": 297.46,
+                            "latency_p90_ms": 372.89,
+                            "latency_p99_ms": 836.17,
+                            "latency_max_ms": 1170,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 290,
+                            "requests_per_sec": 144.83,
+                            "latency_avg_ms": 310.01,
+                            "latency_p50_ms": 282.12,
+                            "latency_p75_ms": 303.71,
+                            "latency_p90_ms": 394.46,
+                            "latency_p99_ms": 993.9,
+                            "latency_max_ms": 1720,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 250,
+                            "requests_per_sec": 124.8,
+                            "latency_avg_ms": 351.79,
+                            "latency_p50_ms": 310.16,
+                            "latency_p75_ms": 360.1,
+                            "latency_p90_ms": 463.76,
+                            "latency_p99_ms": 1030,
+                            "latency_max_ms": 1430,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 232,
+                            "requests_per_sec": 115.74,
+                            "latency_avg_ms": 368.06,
+                            "latency_p50_ms": 332.69,
+                            "latency_p75_ms": 386.99,
+                            "latency_p90_ms": 543.07,
+                            "latency_p99_ms": 759.16,
+                            "latency_max_ms": 856.78,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        },
+                        {
+                            "requests": 289,
+                            "requests_per_sec": 137.62,
+                            "latency_avg_ms": 311.14,
+                            "latency_p50_ms": 278.63,
+                            "latency_p75_ms": 329.42,
+                            "latency_p90_ms": 460.29,
+                            "latency_p99_ms": 668.21,
+                            "latency_max_ms": 711,
+                            "socket_errors": 0,
+                            "non_2xx": 0
+                        }
+                    ],
+                    "rss_kib": 243352,
+                    "cpu_seconds": 5.36
+                }
+            }
+        }
+    }
+}

@@ -151,6 +151,15 @@ routes Slim's dynamic match is ~40× slower (112.7 µs vs 2.73 µs). The per-siz
 worker handled 100,000 sequential keep-alive loopback requests at ~24k req/s with no RSS
 growth (`bench/results/worker-2026-12-14.md`; client-bound, see caveats there).
 
+Real-HTTP benchmarks (`bench/real.php`, nginx + php-fpm, wrk, medians of 5x2s runs,
+same machine/scenarios for every app) are in
+`bench/results/2026-12-14-real-bench.md`: on S0 (`GET /health`) Stride medians
+6,828 req/s vs plain PHP 7,847, Slim 4 3,547 and Symfony 8.2 1,749; on the DB
+single-query scenario (S4) 4,723 vs 5,160 / 2,640 / 1,415. The write/transaction
+scenario (S6) converges at ~140-190 req/s for all apps because SQLite commits
+dominate. See `docs/bench/COMPARISON.md` for the measured-vs-modeled split and
+caveats, and `bench/README.md` to rerun.
+
 ## Limitations (honest)
 
 - The native router is implemented and parity-tested against the PHP router. CI builds

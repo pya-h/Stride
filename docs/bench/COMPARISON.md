@@ -7,10 +7,40 @@ benchmark harness has produced measured results under `bench/results/` (see
 `engines-2026-12-14.md`, `worker-2026-12-14.md` and `etag-2026-12-14.md`). Statements below
 that describe Stride as unimplemented or projected are the original design estimate.
 
-**Read this first:** no framework was installed and no HTTP benchmark was run when this
-page was written. The tables below are order-of-magnitude models built from Stride's design
-microbenchmarks, common PHP-FPM behavior, and the assumptions in §1. They are for design
-direction only. **Do not quote them as measured results.**
+### Measured real-HTTP results (2026-12-14)
+
+The modeled tables further down are the original design estimate. Since then the M5
+harness (`php bench/real.php`) has measured real HTTP traffic — nginx + php-fpm
+(8 static workers, opcache on, JIT off), `wrk` (4 threads, 50 connections, warmup +
+5 runs x 2s per scenario, medians below), same scenarios and seeded SQLite fixture
+for every app. Full report with environment, p50/p90/p99 latencies, min-max/CV and
+caveats: [`bench/results/2026-12-14-real-bench.md`](../../bench/results/2026-12-14-real-bench.md)
+(raw wrk output in `bench/results/2026-12-14-real/raw/`, data in `summary.json`).
+
+Median req/s (one machine, i7-4720HQ, PHP 8.4.28 — not portable):
+
+| Scenario | Stride | Plain PHP | Slim 4 | Symfony 8.2 |
+|---|---:|---:|---:|---:|
+| S0 health | 6,828 | 7,847 | 3,547 | 1,749 |
+| S1 JSON route | 6,428 | 7,039 | 3,293 | 1,525 |
+| S2 validation (valid POST) | 5,651 | 6,664 | 2,945 | 1,659 |
+| S3 middleware stack | 6,223 | 6,673 | 3,486 | 1,553 |
+| S4 DB single query | 4,723 | 5,160 | 2,640 | 1,415 |
+| S5 DB multiple queries (n=10) | 3,492 | 4,700 | 2,485 | 1,138 |
+| S6 DB write/transaction | 161 | 186 | 145 | 138 |
+
+On this machine Stride's S0 median is ~1.9x Slim 4 and ~3.9x Symfony, within ~15% of
+plain PHP on S0-S4 (the gap widens to ~25% on S5). S6 converges across frameworks
+because SQLite's single-writer commits dominate. All CVs were <=19.5%. Stride worker
+mode is separate from these FPM numbers: a fresh single-connection keep-alive run
+measured 20,413 req/s with stable RSS (`bench/results/worker-fresh-2026-12-14.txt`;
+client-bound, see `worker-2026-12-14.md`).
+
+**Read this first (for the modeled tables below):** no framework was installed and no
+HTTP benchmark was run when this page was written. The tables below are
+order-of-magnitude models built from Stride's design microbenchmarks, common PHP-FPM
+behavior, and the assumptions in §1. They are for design direction only. **Do not quote
+them as measured results.**
 
 ---
 
