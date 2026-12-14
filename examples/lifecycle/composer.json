@@ -1,0 +1,30 @@
+{
+    "name": "stride/example-lifecycle",
+    "description": "Request scope, lifecycle hooks, scoped middleware and CORS in Stride",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "stride/framework": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Example\\Lifecycle\\": "app/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../..",
+            "options": {
+                "symlink": true,
+                "versions": {
+                    "stride/framework": "1.0.0"
+                }
+            }
+        }
+    ]
+}

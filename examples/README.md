@@ -9,6 +9,9 @@ required: without `vendor/autoload.php` the framework falls back to its own auto
 | [`hello/`](hello/) | The smallest complete app: one module, one controller, static and typed dynamic routes, query parameters with defaults. |
 | [`tasks/`](tasks/) | A multi-module REST API: interface binding, DTO validation with enums, `#[Throws]`, `#[Response]` shapes, middleware, named routes + `Urls::to()`, a request-scoped provider, `#[Cache]`. |
 | [`testing/`](testing/) | A small app with a plain-PHP `TestClient` suite: status codes, JSON shapes, validation errors, `HEAD`, `OPTIONS`. |
+| [`streaming/`](streaming/) | Streaming responses, SSE, streamed files and conditional GET/`ETag`. |
+| [`lifecycle/`](lifecycle/) | Request-scoped providers, `RequestLifecycle`, scoped route middleware, global CORS, `#[Version]` and `#[Deprecated]`. |
+| [`lazy/`](lazy/) | `providers.auto_lazy`: an expensive provider built on first use instead of at boot. |
 
 Build and check any example with the repository CLI:
 

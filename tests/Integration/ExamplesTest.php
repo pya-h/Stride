@@ -8,6 +8,7 @@ use Stride\Application;
 use Stride\Compiler\CompilationResult;
 use Stride\Testing\TestClient;
 
+use function Stride\Tests\assertFalse;
 use function Stride\Tests\assertSame;
 use function Stride\Tests\compileProject;
 use function Stride\Tests\copyTree;
@@ -112,4 +113,84 @@ test('the testing example compiles and answers through TestClient', function ():
     assertSame(201, $client->json('POST', '/quotes', ['author' => 'Grace Hopper', 'text' => 'A ship in port is safe, but that is not what ships are for.'])->status);
     assertSame(422, $client->json('POST', '/quotes', ['author' => '', 'text' => 'no'])->status);
     assertSame(204, $client->delete('/quotes/1')->status);
+});
+
+test('the streaming example serves streams, SSE, files and conditional GET', function (): void {
+    [$root, $result] = buildExample('streaming');
+    assertSame(4, count($result->graph->routes));
+
+    $client = new TestClient(Application::create(\Example\Streaming\AppModule::class, root: $root));
+
+    $events = $client->get('/stream/events');
+    assertSame(200, $events->status);
+    assertSame('text/event-stream; charset=utf-8', $events->headers['content-type']);
+    assertSame(
+        "event: welcome\nid: 1\ndata: hello\n\nevent: tick\nretry: 500\ndata: one\ndata: two\n\ndata: done\n\n",
+        $events->body,
+    );
+
+    assertSame("1\n2\n3\n4\n5\n", $client->get('/stream/numbers')->body);
+
+    $contents = (string) file_get_contents($root . '/resources/report.csv');
+    $report = $client->get('/stream/report');
+    assertSame($contents, $report->body);
+    assertSame((string) strlen($contents), $report->headers['content-length'] ?? null);
+
+    $cached = $client->get('/stream/cached');
+    assertSame('public, max-age=60', $cached->headers['cache-control']);
+    $etag = $cached->headers['etag'] ?? '';
+    assertSame(304, $client->get('/stream/cached', ['if-none-match' => $etag])->status);
+
+    $head = $client->head('/stream/cached');
+    assertSame('', $head->body);
+    assertSame((string) strlen($cached->body), $head->headers['content-length'] ?? null);
+});
+
+test('the lifecycle example scopes providers, middleware, CORS and route metadata', function (): void {
+    [$root, $result] = buildExample('lifecycle');
+    assertSame(4, count($result->graph->routes));
+
+    $client = new TestClient(Application::create(\Example\Lifecycle\AppModule::class, root: $root));
+
+    $first = $client->get('/api/context', ['origin' => 'https://a.test', 'x-request-id' => 'r1']);
+    assertSame(['requestId' => 'r1', 'serial' => 1], json_decode($first->body, true));
+    assertSame('1', $first->headers['x-audit-serial'] ?? null, 'middleware and handler share one scoped instance');
+    assertSame('r1', $first->headers['x-audit-request'] ?? null);
+    assertSame('*', $first->headers['access-control-allow-origin'] ?? null);
+
+    $second = $client->get('/api/context', ['origin' => 'https://a.test', 'x-request-id' => 'r2']);
+    assertSame(['requestId' => 'r2', 'serial' => 2], json_decode($second->body, true));
+
+    $plain = $client->get('/api/plain', ['x-request-id' => 'r3']);
+    assertSame(['requestId' => 'r3', 'serial' => 3], json_decode($plain->body, true));
+    assertFalse(isset($plain->headers['x-audit-serial']), 'route middleware only decorates its own routes');
+
+    $missing = $client->get('/missing', ['origin' => 'https://a.test']);
+    assertSame(404, $missing->status);
+    assertSame('*', $missing->headers['access-control-allow-origin'] ?? null, 'global middleware wraps 404s');
+
+    $preflight = $client->options('/api/context', ['origin' => 'https://a.test', 'access-control-request-method' => 'GET']);
+    assertSame(204, $preflight->status);
+    assertSame('*', $preflight->headers['access-control-allow-origin'] ?? null);
+
+    assertSame(200, $client->get('/v1/api/info')->status);
+    assertSame(404, $client->get('/api/info')->status);
+
+    $legacy = $client->get('/api/legacy');
+    assertSame('true', $legacy->headers['deprecation'] ?? null);
+    assertSame('</api/context>; rel="deprecation"', $legacy->headers['link'] ?? null);
+});
+
+test('the lazy example defers a provider until first use', function (): void {
+    [$root, $result] = buildExample('lazy');
+    assertSame(3, count($result->graph->routes));
+
+    $client = new TestClient(Application::create(\Example\Lazy\AppModule::class, root: $root));
+
+    $boot = static fn (): mixed => json_decode($client->get('/reports/boot')->body, true);
+    assertSame(['builds' => 0], $boot(), 'auto-lazy providers are not constructed at boot');
+    assertSame(['builds' => 0], $boot());
+    assertSame(['report' => 'report:ada', 'builds' => 1], json_decode($client->get('/reports/ada')->body, true));
+    assertSame(['builds' => 1], $boot(), 'constructed once per worker');
+    assertSame(['formatted' => 'ADA!', 'builds' => 1], json_decode($client->get('/reports/format/ada')->body, true));
 });

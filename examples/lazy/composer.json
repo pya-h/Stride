@@ -1,0 +1,30 @@
+{
+    "name": "stride/example-lazy",
+    "description": "Auto-lazy providers and lazy interface proxies in Stride",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "stride/framework": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Example\\Lazy\\": "app/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../..",
+            "options": {
+                "symlink": true,
+                "versions": {
+                    "stride/framework": "1.0.0"
+                }
+            }
+        }
+    ]
+}

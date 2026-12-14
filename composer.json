@@ -29,7 +29,10 @@
             "App\\": "skeleton/app/",
             "Example\\Hello\\": "examples/hello/app/",
             "Example\\Tasks\\": "examples/tasks/app/",
-            "Example\\Testing\\": "examples/testing/app/"
+            "Example\\Testing\\": "examples/testing/app/",
+            "Example\\Streaming\\": "examples/streaming/app/",
+            "Example\\Lifecycle\\": "examples/lifecycle/app/",
+            "Example\\Lazy\\": "examples/lazy/app/"
         }
     },
     "bin": [

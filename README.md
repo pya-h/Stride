@@ -34,8 +34,9 @@ php bin/stride dev --root skeleton
 `skeleton/public/index.php` and `skeleton/server.php` for manual serving.
 
 Smaller, focused apps live in [`examples/`](examples/): `hello` (the smallest complete
-app), `tasks` (a multi-module REST API) and `testing` (a `TestClient` suite). See
-[`examples/README.md`](examples/README.md).
+app), `tasks` (a multi-module REST API), `testing` (a `TestClient` suite), `streaming`
+(SSE, streams and conditional GET), `lifecycle` (request scope, scoped middleware, CORS)
+and `lazy` (deferred providers). See [`examples/README.md`](examples/README.md).
 
 ## CLI
 
@@ -110,7 +111,8 @@ src/                 framework: Attributes, Compiler, Kernel, Http, Validation,
 tests/               plain-PHP suite (unit, compiler, integration, golden, scale)
 bench/               microbenchmark harness and results
 skeleton/            example app
-examples/            focused example apps (hello, tasks, testing)
+examples/            focused example apps (hello, tasks, testing, streaming,
+                     lifecycle, lazy)
 ext/                 Rust workspace: stride-core (router), stride-ext (PHP extension),
                      stride-http (worker HTTP/1.1 parser and loop)
 docs/                MODEL.md, EXAMPLES.md, UPGRADE.md, bench/COMPARISON.md
