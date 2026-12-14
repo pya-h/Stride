@@ -16,6 +16,7 @@ use function Stride\Tests\assertTrue;
 use function Stride\Tests\buildProject;
 use function Stride\Tests\test;
 
+/** @param array<string, string> $headers */
 function corsRequest(string $method, array $headers = []): Request
 {
     return new Request($method, '/data', [], $headers);
