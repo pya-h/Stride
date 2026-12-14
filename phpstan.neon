@@ -5,6 +5,8 @@ parameters:
         - tests
         - phpunit
         - packages/db/src
+        - packages/cache/src
+        - packages/log/src
     excludePaths:
         analyse:
             - tests/Fixtures

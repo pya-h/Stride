@@ -13,8 +13,7 @@ final class Migrator
         private readonly Database $db,
         private readonly string $path,
         private readonly string $table = 'stride_migrations',
-    ) {
-    }
+    ) {}
 
     /** @return list<array{name:string, batch:?int, status:string}> */
     public function status(): array
@@ -117,7 +116,7 @@ final class Migrator
             . 'name VARCHAR(255) NOT NULL, '
             . 'batch INTEGER NOT NULL, '
             . 'applied_at VARCHAR(32) NOT NULL'
-            . ')'
+            . ')',
         );
     }
 
@@ -187,7 +186,7 @@ final class Migrator
         $sql = (string) file_get_contents($file);
         [$up, $down] = $this->splitSql($sql, $file);
 
-        return new class($up, $down) implements Migration {
+        return new class ($up, $down) implements Migration {
             /**
              * @param list<string> $up
              * @param list<string> $down
@@ -195,8 +194,7 @@ final class Migrator
             public function __construct(
                 private readonly array $up,
                 private readonly array $down,
-            ) {
-            }
+            ) {}
 
             public function up(Database $db): void
             {

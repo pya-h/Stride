@@ -36,7 +36,9 @@ php bin/stride dev --root skeleton
 Smaller, focused apps live in [`examples/`](examples/): `hello` (the smallest complete
 app), `tasks` (a multi-module REST API), `testing` (a `TestClient` suite), `streaming`
 (SSE, streams and conditional GET), `lifecycle` (request scope, scoped middleware, CORS)
-`lazy` (deferred providers) and `database` (optional `stride/db` package). See [`examples/README.md`](examples/README.md).
+`lazy` (deferred providers), `database` (optional `stride/db` package), `cache`
+(optional `stride/cache` package) and `log` (optional `stride/log` package). See
+[`examples/README.md`](examples/README.md).
 
 ## CLI
 
@@ -94,6 +96,17 @@ Run `stride --help` for the full option list, including `--engine php|auto|nativ
   redirect). The `http.max_body_bytes` limit is enforced in `handle()`, so the in-process
   test client sees it too.
 
+## Optional packages
+
+Core stays dependency-free. Opt-in packages live under `packages/` and are loaded only
+when an app references their classes:
+
+- `stride/db` — PDO database and migrations.
+- `stride/cache` — `ArrayCache`, `FileCache`, `ApcuCache`, `RedisCache`.
+- `stride/log` — PSR-3 `Logger` with `ErrorLogLogger`, `StreamLogger`, `JsonLogger`.
+
+See each package README for install, config and wiring.
+
 ## Testing
 
 - `php tests/run.php` runs the plain-PHP suite (unit, compiler checks, integration,
@@ -112,7 +125,8 @@ tests/               plain-PHP suite (unit, compiler, integration, golden, scale
 bench/               microbenchmark harness and results
 skeleton/            example app
 examples/            focused example apps (hello, tasks, testing, streaming,
-                     lifecycle, lazy)
+                     lifecycle, lazy, database, cache, log)
+packages/            optional packages (db, cache, log)
 ext/                 Rust workspace: stride-core (router), stride-ext (PHP extension),
                      stride-http (worker HTTP/1.1 parser and loop)
 docs/                MODEL.md, EXAMPLES.md, UPGRADE.md, bench/COMPARISON.md

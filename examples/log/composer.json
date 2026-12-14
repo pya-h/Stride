@@ -1,0 +1,41 @@
+{
+    "name": "stride/example-log",
+    "description": "Optional stride/log package with PSR-3 logging in Stride",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "stride/framework": "^1.0",
+        "stride/log": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Example\\Log\\": "app/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../..",
+            "options": {
+                "symlink": true,
+                "versions": {
+                    "stride/framework": "1.0.0"
+                }
+            }
+        },
+        {
+            "type": "path",
+            "url": "../../packages/log",
+            "options": {
+                "symlink": true,
+                "versions": {
+                    "stride/log": "1.0.0"
+                }
+            }
+        }
+    ]
+}

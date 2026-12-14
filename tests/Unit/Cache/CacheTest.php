@@ -1,0 +1,128 @@
+<?php
+
+declare(strict_types=1);
+
+use Stride\Cache\ApcuCache;
+use Stride\Cache\ArrayCache;
+use Stride\Cache\CacheFactory;
+use Stride\Cache\FileCache;
+use Stride\Config\Config;
+
+use function Stride\Tests\assertFalse;
+use function Stride\Tests\assertNull;
+use function Stride\Tests\assertSame;
+use function Stride\Tests\assertThrows;
+use function Stride\Tests\assertTrue;
+use function Stride\Tests\tempDirectory;
+use function Stride\Tests\test;
+
+test('cache: array adapter get/set/delete/has/clear', function (): void {
+    $cache = new ArrayCache();
+    assertNull($cache->get('missing'));
+    assertFalse($cache->has('missing'));
+    assertTrue($cache->set('k', 'v'));
+    assertSame('v', $cache->get('k'));
+    assertTrue($cache->has('k'));
+    assertTrue($cache->delete('k'));
+    assertFalse($cache->has('k'));
+    assertFalse($cache->delete('k'));
+    assertTrue($cache->set('k2', 1));
+    assertSame(1, $cache->get('k2'));
+    assertTrue($cache->clear());
+    assertNull($cache->get('k2'));
+});
+
+test('cache: file adapter set/get/delete/has/clear', function (): void {
+    $dir = tempDirectory('cache-file');
+    $cache = new FileCache($dir);
+    assertNull($cache->get('missing'));
+    assertFalse($cache->has('missing'));
+    assertTrue($cache->set('k', 'v'));
+    assertSame('v', $cache->get('k'));
+    assertTrue($cache->has('k'));
+    assertTrue($cache->delete('k'));
+    assertFalse($cache->has('k'));
+    assertTrue($cache->set('k2', 1));
+    assertSame(1, $cache->get('k2'));
+    assertTrue($cache->clear());
+    assertNull($cache->get('k2'));
+});
+
+test('cache: factory selects array driver', function (): void {
+    $cache = CacheFactory::create(new Config(['cache' => ['driver' => 'array']]));
+    assertTrue($cache instanceof ArrayCache);
+});
+
+test('cache: factory selects file driver', function (): void {
+    $dir = tempDirectory('cache-file');
+    $cache = CacheFactory::create(new Config(['cache' => ['driver' => 'file', 'directory' => $dir]]));
+    assertTrue($cache instanceof FileCache);
+});
+
+test('cache: factory rejects unknown driver', function (): void {
+    $err = assertThrows(\InvalidArgumentException::class, static function () {
+        CacheFactory::create(new Config(['cache' => ['driver' => 'nope']]));
+    });
+    assertTrue(str_contains($err->getMessage(), 'Unknown cache driver'));
+});
+
+test('cache: core src has no references to optional cache package', function (): void {
+    $root = dirname(__DIR__, 3);
+    $iterator = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/src'));
+    foreach ($iterator as $file) {
+        if (!$file->isFile() || $file->getExtension() !== 'php') {
+            continue;
+        }
+        $contents = (string) file_get_contents($file->getPathname());
+        assertFalse(str_contains($contents, 'Stride\\Cache\\'), 'core src must not reference Stride\\Cache: ' . $file->getPathname());
+    }
+});
+
+test('cache: ApcuCache requires ext-apcu', function (): void {
+    if (extension_loaded('apcu')) {
+        return;
+    }
+
+    $cache = new ApcuCache();
+    $err = assertThrows(\RuntimeException::class, static function () use ($cache): void {
+        $cache->get('k');
+    });
+    assertTrue(str_contains($err->getMessage(), 'apcu extension'));
+});
+
+test('cache: factory rejects apcu driver without ext-apcu', function (): void {
+    if (extension_loaded('apcu')) {
+        return;
+    }
+
+    $err = assertThrows(\RuntimeException::class, static function () {
+        CacheFactory::create(new Config(['cache' => ['driver' => 'apcu']]));
+    });
+    assertTrue(str_contains($err->getMessage(), 'apcu extension'));
+});
+
+test('cache: factory rejects redis driver without ext-redis', function (): void {
+    if (extension_loaded('redis')) {
+        return;
+    }
+
+    $err = assertThrows(\RuntimeException::class, static function () {
+        CacheFactory::create(new Config(['cache' => ['driver' => 'redis']]));
+    });
+    assertTrue(str_contains($err->getMessage(), 'redis extension'));
+});
+
+test('cache: array adapter expires zero-second TTL', function (): void {
+    $cache = new ArrayCache();
+    $cache->set('k', 'v', new DateInterval('PT0S'));
+    assertFalse($cache->has('k'));
+    assertNull($cache->get('k'));
+});
+
+test('cache: file adapter expires zero-second TTL', function (): void {
+    $dir = tempDirectory('cache-file-ttl');
+    $cache = new FileCache($dir);
+    $cache->set('k', 'v', new DateInterval('PT0S'));
+    assertFalse($cache->has('k'));
+    assertNull($cache->get('k'));
+});

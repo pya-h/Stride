@@ -1,0 +1,19 @@
+{
+    "name": "stride/cache",
+    "description": "Optional cache support for the Stride framework",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "stride/framework": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Stride\\Cache\\": "src/"
+        }
+    },
+    "suggest": {
+        "ext-apcu": "APCu adapter",
+        "ext-redis": "Redis adapter (phpredis)"
+    }
+}

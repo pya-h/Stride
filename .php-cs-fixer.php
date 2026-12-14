@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 $finder = PhpCsFixer\Finder::create()
-    ->in([__DIR__ . '/src', __DIR__ . '/tests', __DIR__ . '/phpunit', __DIR__ . '/bench'])
+    ->in([__DIR__ . '/src', __DIR__ . '/tests', __DIR__ . '/phpunit', __DIR__ . '/bench', __DIR__ . '/packages'])
     ->append([__DIR__ . '/bin/stride']);
 
 return (new PhpCsFixer\Config())

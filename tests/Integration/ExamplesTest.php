@@ -228,3 +228,31 @@ test('the database example wires the optional stride/db package through DI', fun
 
     assertSame(422, $client->json('POST', '/notes', ['body' => ''])->status);
 });
+
+test('the cache example wires the optional stride/cache package through DI', function (): void {
+    [$root, $result] = buildExample('cache');
+    assertSame(1, count($result->graph->routes));
+
+    [, $hello] = buildExample('hello');
+    assertFalse(str_contains($hello->appFile, 'Stride\\Cache\\'));
+    assertFalse(str_contains($hello->routesJson, 'Stride\\Cache\\'));
+
+    $client = new TestClient(Application::create($result->graph->appModule, root: $root));
+    $response = $client->get('/counter/foo');
+    assertSame(200, $response->status);
+    assertSame(['count' => 1], json_decode($response->body, true));
+});
+
+test('the log example wires the optional stride/log package through DI', function (): void {
+    [$root, $result] = buildExample('log');
+    assertSame(1, count($result->graph->routes));
+
+    [, $hello] = buildExample('hello');
+    assertFalse(str_contains($hello->appFile, 'Stride\\Log\\'));
+    assertFalse(str_contains($hello->routesJson, 'Stride\\Log\\'));
+
+    $client = new TestClient(Application::create($result->graph->appModule, root: $root));
+    $response = $client->get('/log/hello');
+    assertSame(200, $response->status);
+    assertSame(['ok' => true], json_decode($response->body, true));
+});

@@ -33,7 +33,9 @@
             "Example\\Streaming\\": "examples/streaming/app/",
             "Example\\Lifecycle\\": "examples/lifecycle/app/",
             "Example\\Lazy\\": "examples/lazy/app/",
-            "Stride\\Db\\": "packages/db/src/"
+            "Stride\\Db\\": "packages/db/src/",
+            "Stride\\Cache\\": "packages/cache/src/",
+            "Stride\\Log\\": "packages/log/src/"
         }
     },
     "bin": [
@@ -53,6 +55,8 @@
         "cs:check": "php-cs-fixer fix --dry-run --diff"
     },
     "suggest": {
-        "stride/db": "PDO database support (optional package: packages/db)"
+        "stride/db": "PDO database support (optional package: packages/db)",
+        "stride/cache": "Cache support (optional package: packages/cache)",
+        "stride/log": "PSR-3 logging support (optional package: packages/log)"
     }
 }
