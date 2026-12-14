@@ -80,6 +80,12 @@ jobs:
         run: |
           echo "LIBCLANG_PATH=${{ runner.temp }}/llvm-17/lib" >> $GITHUB_ENV
           echo "LLVM_CONFIG_PATH=${{ runner.temp }}/llvm-17/bin/llvm-config" >> $GITHUB_ENV
+      # PHP symbols resolve from the host binary at load time; macOS needs the
+      # dynamic-lookup link flag or every Zend symbol is undefined at link.
+      - name: Configure macOS extension linking
+        if: runner.os == 'macOS'
+        run: |
+          echo "RUSTFLAGS=-C link-arg=-undefined -C link-arg=dynamic_lookup" >> $GITHUB_ENV
       - name: Format
         run: cargo fmt --all -- --check
       - name: Check
