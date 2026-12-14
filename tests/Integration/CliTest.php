@@ -11,6 +11,7 @@ use function Stride\Tests\assertTrue;
 use function Stride\Tests\project;
 use function Stride\Tests\repositoryRoot;
 use function Stride\Tests\runCommand;
+use function Stride\Tests\tempDirectory;
 use function Stride\Tests\test;
 
 function cliProject(string $name = 'cli-app'): string
@@ -187,4 +188,83 @@ test('a failed build writes no artifact and exits 1', function (): void {
     assertSame(1, $result['code']);
     assertContains('controller is not registered', $result['stderr']);
     assertFalse(is_dir($root . '/var/cache/stride'));
+});
+
+test('stride why explains registration and injection sites', function (): void {
+    $root = cliProject();
+
+    $byShortName = stride(['why', 'Greeter', '--root', $root]);
+    assertSame(0, $byShortName['code'], $byShortName['stderr']);
+    assertContains('Greeter', $byShortName['stdout']);
+    assertContains('injected by:', $byShortName['stdout']);
+    assertContains('boot position:', $byShortName['stdout']);
+
+    $missing = stride(['why', 'Greeter', '--root', $root]);
+    assertSame(0, $missing['code']);
+
+    $unknown = stride(['why', 'NoSuchClassXYZ', '--root', $root]);
+    assertSame(1, $unknown['code']);
+    assertContains('no class', $unknown['stderr']);
+
+    $noArgument = stride(['why', '--root', $root]);
+    assertSame(2, $noArgument['code']);
+});
+
+test('stride graph prints modules and provider edges', function (): void {
+    $root = cliProject();
+    $result = stride(['graph', '--root', $root]);
+
+    assertSame(0, $result['code'], $result['stderr']);
+    assertContains('modules:', $result['stdout']);
+    assertContains('providers:', $result['stdout']);
+    assertContains('Greeter', $result['stdout']);
+    assertContains('controllers=[', $result['stdout']);
+});
+
+test('stride build --incremental skips unchanged sources by content hash', function (): void {
+    $root = cliProject();
+
+    $first = stride(['build', '--incremental', '--root', $root]);
+    assertSame(0, $first['code'], $first['stderr']);
+    assertTrue(is_file($root . '/var/cache/stride/build-fingerprint.json'));
+    $artifact = $root . '/var/cache/stride/app.php';
+    $mtime = filemtime($artifact);
+
+    // touching without editing is not a change under a content hash
+    usleep(50_000);
+    touch($root . '/app/C.php');
+    $second = stride(['build', '--incremental', '--root', $root]);
+    assertSame(0, $second['code'], $second['stderr']);
+    assertContains('sources unchanged', $second['stdout']);
+    assertSame($mtime, filemtime($artifact), 'the artifact must not be rewritten');
+
+    file_put_contents($root . '/app/C.php', (string) file_get_contents($root . '/app/C.php') . "\n// changed\n");
+    $third = stride(['build', '--incremental', '--root', $root]);
+    assertSame(0, $third['code'], $third['stderr']);
+    assertContains('built in', $third['stdout']);
+});
+
+test('stride new scaffolds a buildable project', function (): void {
+    $parent = tempDirectory('scaffold');
+    $target = $parent . '/myapp';
+
+    $created = stride(['new', $target]);
+    assertSame(0, $created['code'], $created['stderr']);
+    assertTrue(is_file($target . '/public/index.php'));
+    assertTrue(is_file($target . '/server.php'));
+    assertTrue(is_file($target . '/config/app.php'));
+
+    $composer = json_decode((string) file_get_contents($target . '/composer.json'), true);
+    assertSame(repositoryRoot(), $composer['repositories'][0]['url']);
+
+    $again = stride(['new', $target]);
+    assertSame(2, $again['code']);
+    assertContains('not empty', $again['stderr']);
+
+    $forced = stride(['new', '--force', $target]);
+    assertSame(0, $forced['code'], $forced['stderr']);
+
+    $build = stride(['build', '--root', $target]);
+    assertSame(0, $build['code'], $build['stderr']);
+    assertTrue(is_file($target . '/var/cache/stride/app.php'));
 });

@@ -10,6 +10,7 @@ use Stride\Compiler\Compiler;
 use Stride\Compiler\Graph;
 use Stride\Compiler\OpenApiEmitter;
 use Stride\Compiler\ServiceDefinition;
+use Stride\Compiler\TypeName;
 use Stride\Config\Env;
 use Stride\Engine\Engines;
 use Stride\Engine\NativeEngine;
@@ -17,7 +18,7 @@ use Stride\Version\Version;
 use Throwable;
 
 /**
- * @phpstan-type CliOptions array{command: ?string, root: ?string, check: bool, json: bool, boot: bool, engine: ?string, host: string, port: int, workers: int, output: ?string, error: ?string}
+ * @phpstan-type CliOptions array{command: ?string, argument: ?string, root: ?string, check: bool, json: bool, boot: bool, force: bool, incremental: bool, engine: ?string, host: string, port: int, workers: int, output: ?string, error: ?string}
  */
 final class Console
 {
@@ -36,6 +37,9 @@ final class Console
             self::help();
 
             return 0;
+        }
+        if ($command === 'new') {
+            return self::newProject($parsed['argument'], $parsed['force'], getcwd() ?: '.');
         }
 
         $root = $parsed['root'] ?? (getcwd() ?: '.');
@@ -69,6 +73,7 @@ final class Console
             'dev' => self::dev($root, $config, $parsed),
             'serve' => self::serve($root, $config, $parsed),
             'openapi' => self::openapi($root, $config, $parsed),
+            'why' => self::why($root, $config, $parsed),
             default => self::unknown($command),
         };
     }
@@ -81,10 +86,13 @@ final class Console
     {
         $result = [
             'command' => null,
+            'argument' => null,
             'root' => null,
             'check' => false,
             'json' => false,
             'boot' => false,
+            'force' => false,
+            'incremental' => false,
             'engine' => null,
             'host' => '127.0.0.1',
             'port' => 8080,
@@ -106,6 +114,14 @@ final class Console
             }
             if ($arg === '--boot') {
                 $result['boot'] = true;
+                continue;
+            }
+            if ($arg === '--force') {
+                $result['force'] = true;
+                continue;
+            }
+            if ($arg === '--incremental') {
+                $result['incremental'] = true;
                 continue;
             }
             if (in_array($arg, ['-h', '--help'], true)) {
@@ -133,11 +149,19 @@ final class Console
                 return $result;
             }
             if ($result['command'] !== null) {
-                $result['error'] = 'unexpected argument ' . $arg;
+                if ($result['argument'] !== null) {
+                    $result['error'] = 'unexpected argument ' . $arg;
 
-                return $result;
+                    return $result;
+                }
+                $result['argument'] = $arg;
+                continue;
             }
             $result['command'] = $arg;
+        }
+
+        if ($result['argument'] !== null && !in_array($result['command'], ['why', 'new'], true)) {
+            $result['error'] = 'unexpected argument ' . $result['argument'];
         }
 
         if ($result['port'] < 1 || $result['port'] > 65535) {
@@ -184,6 +208,13 @@ final class Console
     private static function build(string $root, array $config, array $options): int
     {
         $started = hrtime(true);
+        $fingerprint = ($options['check'] ?? false) ? null : self::sourceFingerprint($root, $config);
+        if (($options['incremental'] ?? false) && $fingerprint !== null && self::fingerprintMatches($root, $fingerprint['hash'])) {
+            echo "incremental: sources unchanged, skipping compile\n";
+
+            return 0;
+        }
+
         $result = (new Compiler($root, $config))->compile();
         if (!self::printDiagnostics($result)) {
             return 1;
@@ -229,6 +260,13 @@ final class Console
                 return 1;
             }
             @chmod($path, 0644);
+        }
+
+        if ($fingerprint !== null) {
+            @file_put_contents(
+                $directory . '/build-fingerprint.json',
+                json_encode($fingerprint, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n",
+            );
         }
 
         $graph = $result->graph;
@@ -340,7 +378,43 @@ final class Console
         if (!$options['boot']) {
             echo 'modules: ' . count($graph->modules) . ', providers: ' . self::countKind($graph, 'provider')
                 . ', routes: ' . count($graph->routes) . "\n";
-            echo "use --boot for construction order\n";
+
+            $modules = $graph->modules;
+            ksort($modules);
+            echo "\nmodules:\n";
+            foreach ($modules as $module) {
+                $line = '  ' . $module->class;
+                if ($module->imports !== []) {
+                    $line .= ' imports=[' . implode(', ', $module->imports) . ']';
+                }
+                if ($module->providers !== []) {
+                    $line .= ' providers=[' . implode(', ', $module->providers) . ']';
+                }
+                if ($module->controllers !== []) {
+                    $line .= ' controllers=[' . implode(', ', $module->controllers) . ']';
+                }
+                if ($module->exports !== []) {
+                    $line .= ' exports=[' . implode(', ', $module->exports) . ']';
+                }
+                echo $line . "\n";
+            }
+
+            $services = $graph->services;
+            ksort($services);
+            echo "\nproviders:\n";
+            foreach ($services as $service) {
+                $dependencies = [];
+                foreach ($service->dependencies as $dependency) {
+                    if ($dependency->kind === 'service') {
+                        $dependencies[] = $dependency->type === $dependency->target
+                            ? $dependency->type
+                            : $dependency->type . ' as ' . $dependency->target;
+                    }
+                }
+                echo '  ' . $service->class . ($dependencies === [] ? '' : ' <- ' . implode(', ', $dependencies)) . "\n";
+            }
+
+            echo "\nuse --boot for construction order\n";
 
             return 0;
         }
@@ -441,6 +515,7 @@ final class Console
             return 1;
         }
 
+        $watch = self::inotifyStream($root, $config);
         $lastSignature = self::sourceSignature($root, $config);
         while (true) {
             $status = proc_get_status($process);
@@ -450,7 +525,18 @@ final class Console
                 return (int) $status['exitcode'] === 0 ? 0 : 1;
             }
 
-            usleep(500_000);
+            if ($watch !== null) {
+                // inotify only wakes the loop early; the content-hash
+                // signature below remains the source of truth for changes
+                $read = [$watch];
+                $write = null;
+                $except = null;
+                if (@stream_select($read, $write, $except, 0, 500_000) > 0) {
+                    fread($watch, 8192);
+                }
+            } else {
+                usleep(500_000);
+            }
             $signature = self::sourceSignature($root, $config);
             if ($signature !== $lastSignature) {
                 $lastSignature = $signature;
@@ -502,6 +588,221 @@ final class Console
      * @param array<string, mixed> $config
      * @param array<string, mixed> $options
      */
+    private static function why(string $root, array $config, array $options): int
+    {
+        $argument = $options['argument'];
+        if (!is_string($argument) || $argument === '') {
+            fwrite(STDERR, "error: stride why needs a class name\n");
+
+            return 2;
+        }
+
+        $result = (new Compiler($root, $config))->compile();
+        if (!self::printDiagnostics($result)) {
+            return 1;
+        }
+        $graph = $result->graph;
+
+        $wanted = ltrim($argument, '\\');
+        $candidates = [];
+        foreach (array_keys($graph->services) as $class) {
+            $candidates[$class] = true;
+        }
+        foreach (array_keys($graph->modules) as $class) {
+            $candidates[$class] = true;
+        }
+        foreach ($graph->bindings as $interface => $impl) {
+            $candidates[$interface] = true;
+            $candidates[$impl] = true;
+        }
+        foreach (array_keys($graph->dtos) as $class) {
+            $candidates[$class] = true;
+        }
+        foreach (array_keys($graph->discovered) as $class) {
+            $candidates[$class] = true;
+        }
+
+        $matches = [];
+        foreach (array_keys($candidates) as $class) {
+            if ($class === $wanted || TypeName::short($class) === $wanted) {
+                $matches[] = $class;
+            }
+        }
+        if ($matches === []) {
+            fwrite(STDERR, 'error: no class ' . $argument . " in the graph\n");
+
+            return 1;
+        }
+        if (count($matches) > 1) {
+            fwrite(STDERR, 'error: ' . $argument . ' is ambiguous; matches: ' . implode(', ', $matches) . "\n");
+
+            return 1;
+        }
+        $class = $matches[0];
+        $service = $graph->services[$class] ?? null;
+
+        echo $class . "\n";
+        if ($service !== null) {
+            echo '  kind: ' . $service->kind . "\n";
+            echo '  module: ' . $service->module . "\n";
+            $scope = $service->scope === 'request' ? 'request (per request, first use)' : 'worker';
+            $lazy = $service->lazy ? ($service->autoLazy ? 'lazy (auto_lazy)' : 'lazy (first use)') : 'eager (boot)';
+            echo '  scope: ' . $scope . "\n";
+            echo '  construction: ' . $lazy . "\n";
+            if ($service->file !== null) {
+                echo '  source: ' . self::relative($root, $service->file) . ($service->line !== null ? ':' . $service->line : '') . "\n";
+            }
+        } elseif (isset($graph->modules[$class])) {
+            echo "  kind: module (metadata only, never constructed)\n";
+        } elseif (isset($graph->bindings[$class])) {
+            echo '  kind: interface, bound to ' . $graph->bindings[$class] . "\n";
+        } elseif (in_array($class, $graph->bindings, true)) {
+            $interface = array_search($class, $graph->bindings, true);
+            echo '  kind: binding implementation for ' . $interface . "\n";
+        } elseif (isset($graph->dtos[$class])) {
+            echo "  kind: dto\n";
+        } else {
+            echo "  kind: discovered, but not reachable in this graph\n";
+        }
+
+        $consumers = [];
+        foreach ($graph->services as $consumer) {
+            foreach ($consumer->dependencies as $dependency) {
+                if ($dependency->target === $class || $dependency->type === $class) {
+                    $consumers[] = '  ' . $consumer->class . ' ($' . $dependency->parameter . ')';
+                }
+            }
+        }
+        foreach ($graph->routes as $route) {
+            if ($route->controller === $class) {
+                $consumers[] = '  route ' . $route->method . ' ' . $route->path . ' (' . $route->controller . '::' . $route->handler . ')';
+            }
+            foreach ($route->bindings as $binding) {
+                if ($binding->provider === $class) {
+                    $consumers[] = '  route ' . $route->method . ' ' . $route->path . ' handler parameter $' . $binding->parameter;
+                }
+            }
+            if (in_array($class, $route->middleware, true)) {
+                $consumers[] = '  route middleware on ' . $route->method . ' ' . $route->path;
+            }
+        }
+        if (in_array($class, $graph->globalMiddleware, true)) {
+            $consumers[] = '  global middleware';
+        }
+
+        echo "\n  injected by:\n";
+        if ($consumers === []) {
+            echo "    (nothing in this graph)\n";
+        } else {
+            foreach (array_values(array_unique($consumers)) as $consumer) {
+                echo $consumer . "\n";
+            }
+        }
+
+        if ($service !== null && $service->isWorker()) {
+            $position = null;
+            foreach (self::constructionOrder($graph) as $index => $entry) {
+                if ($entry->class === $class) {
+                    $position = $index + 1;
+                    break;
+                }
+            }
+            echo "\n  boot position: " . ($position === null ? 'not in eager boot order' : (string) $position) . "\n";
+        }
+
+        return 0;
+    }
+
+    private static function newProject(?string $argument, bool $force, string $cwd): int
+    {
+        if ($argument === null || $argument === '') {
+            fwrite(STDERR, "error: stride new needs a target directory\n");
+
+            return 2;
+        }
+
+        $target = str_starts_with($argument, '/') ? $argument : rtrim($cwd, '/') . '/' . $argument;
+        $target = rtrim($target, '/') === '' ? '/' : rtrim($target, '/');
+        $skeleton = dirname(__DIR__, 2) . '/skeleton';
+        if (!is_dir($skeleton)) {
+            fwrite(STDERR, 'error: skeleton not found at ' . $skeleton . "\n");
+
+            return 1;
+        }
+        if (is_file($target)) {
+            fwrite(STDERR, 'error: target exists and is a file: ' . $target . "\n");
+
+            return 1;
+        }
+        if (is_dir($target) && !$force) {
+            $entries = array_values(array_diff((array) scandir($target), ['.', '..']));
+            if ($entries !== []) {
+                fwrite(STDERR, 'error: target is not empty: ' . $target . " (use --force to scaffold anyway)\n");
+
+                return 2;
+            }
+        }
+        if (!is_dir($target) && !mkdir($target, 0777, true) && !is_dir($target)) {
+            fwrite(STDERR, 'error: cannot create ' . $target . "\n");
+
+            return 1;
+        }
+
+        $count = 0;
+        $iterator = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator($skeleton, \FilesystemIterator::SKIP_DOTS),
+            \RecursiveIteratorIterator::SELF_FIRST,
+        );
+        foreach ($iterator as $item) {
+            $relative = substr($item->getPathname(), strlen($skeleton) + 1);
+            if ($relative === 'var' || str_starts_with($relative, 'var/') || $relative === '.env') {
+                continue;
+            }
+            $destination = $target . '/' . $relative;
+            if ($item->isDir()) {
+                if (!is_dir($destination)) {
+                    mkdir($destination, 0777, true);
+                }
+                continue;
+            }
+            if (!is_dir(dirname($destination))) {
+                mkdir(dirname($destination), 0777, true);
+            }
+            if (copy($item->getPathname(), $destination)) {
+                $count++;
+            }
+        }
+
+        // point the scaffold's path repository at this framework checkout so
+        // `composer install` works before the framework is published anywhere
+        $composerFile = $target . '/composer.json';
+        $decoded = is_file($composerFile) ? json_decode((string) file_get_contents($composerFile), true) : null;
+        if (is_array($decoded) && isset($decoded['repositories']) && is_array($decoded['repositories'])) {
+            foreach ($decoded['repositories'] as $index => $repository) {
+                if (is_array($repository) && ($repository['type'] ?? null) === 'path') {
+                    $decoded['repositories'][$index]['url'] = dirname(__DIR__, 2);
+                }
+            }
+            file_put_contents(
+                $composerFile,
+                json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n",
+            );
+        }
+
+        echo 'created ' . $target . ' (' . $count . " files)\n";
+        echo "next steps:\n";
+        echo '  cd ' . $argument . "\n";
+        echo "  composer install\n";
+        echo "  vendor/bin/stride build\n";
+        echo "  vendor/bin/stride dev\n";
+
+        return 0;
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $options
+     */
     private static function serve(string $root, array $config, array $options): int
     {
         $module = $config['app_module'] ?? null;
@@ -526,7 +827,53 @@ final class Console
     }
 
     /** @param array<string, mixed> $config */
-    private static function sourceSignature(string $root, array $config): string
+    /** @var array<string, array{0: int, 1: int, 2: string}> path => [mtime, size, sha1] */
+    private static array $sourceHashCache = [];
+
+    /**
+     * Non-blocking inotify stream watching the source directories, when the
+     * extension is loaded. Null means the dev loop polls the hash signature.
+     *
+     * @param array<string, mixed> $config
+     * @return resource|null
+     */
+    private static function inotifyStream(string $root, array $config)
+    {
+        if (!function_exists('inotify_init') || !function_exists('inotify_add_watch')) {
+            return null;
+        }
+
+        $stream = @inotify_init();
+        stream_set_blocking($stream, false);
+
+        $mask = IN_MODIFY | IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_MOVE_SELF | IN_DELETE_SELF;
+        $watches = 0;
+        foreach (self::sourceDirectories($root, $config) as $directory) {
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS),
+                \RecursiveIteratorIterator::SELF_FIRST,
+            );
+            $dirs = [$directory];
+            foreach ($iterator as $item) {
+                if ($item->isDir()) {
+                    $dirs[] = $item->getPathname();
+                }
+            }
+            foreach ($dirs as $dir) {
+                if (@inotify_add_watch($stream, $dir, $mask) !== false) {
+                    $watches++;
+                }
+            }
+        }
+
+        return $watches > 0 ? $stream : null;
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     * @return list<string>
+     */
+    private static function sourceDirectories(string $root, array $config): array
     {
         $paths = (array) ($config['paths'] ?? ['app']);
         $directories = [$root . '/config'];
@@ -534,23 +881,97 @@ final class Console
             $directories[] = str_starts_with((string) $path, '/') ? (string) $path : $root . '/' . ltrim((string) $path, '/');
         }
 
+        return array_values(array_filter($directories, static fn (string $directory): bool => is_dir($directory)));
+    }
+
+    private static function sourceFileHash(string $file): string
+    {
+        $mtime = (int) (filemtime($file) ?: 0);
+        $size = (int) (filesize($file) ?: 0);
+        $cached = self::$sourceHashCache[$file] ?? null;
+        if ($cached !== null && $cached[0] === $mtime && $cached[1] === $size) {
+            return $cached[2];
+        }
+
+        $hash = sha1_file($file) ?: '';
+        self::$sourceHashCache[$file] = [$mtime, $size, $hash];
+
+        return $hash;
+    }
+
+    /** @param array<string, mixed> $config */
+    private static function sourceSignature(string $root, array $config): string
+    {
         $entries = [];
-        foreach ($directories as $directory) {
-            if (!is_dir($directory)) {
-                continue;
-            }
+        foreach (self::sourceDirectories($root, $config) as $directory) {
             $iterator = new \RecursiveIteratorIterator(
                 new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS),
             );
             foreach ($iterator as $file) {
                 if ($file->isFile() && $file->getExtension() === 'php') {
-                    $entries[] = $file->getPathname() . ':' . $file->getMTime() . ':' . $file->getSize();
+                    // content-hash keyed: touching a file without editing it is
+                    // not a change, and edits are caught even within one mtime tick
+                    $entries[] = $file->getPathname() . ':' . self::sourceFileHash($file->getPathname());
                 }
             }
         }
         sort($entries);
 
         return sha1(implode("\n", $entries));
+    }
+
+    /**
+     * Content fingerprint of everything that can change the artifact: source
+     * files, config, composer autoload mapping, framework and PHP versions.
+     *
+     * @param array<string, mixed> $config
+     * @return array{hash: string, version: string, php: string, files: array<string, string>}
+     */
+    private static function sourceFingerprint(string $root, array $config): array
+    {
+        $files = [];
+        foreach (self::sourceDirectories($root, $config) as $directory) {
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS),
+            );
+            foreach ($iterator as $file) {
+                if ($file->isFile() && $file->getExtension() === 'php') {
+                    $path = $file->getPathname();
+                    $relative = str_starts_with($path, $root . '/') ? substr($path, strlen($root) + 1) : $path;
+                    $files[$relative] = sha1_file($path) ?: '';
+                }
+            }
+        }
+        if (is_file($root . '/composer.json')) {
+            $files['composer.json'] = sha1_file($root . '/composer.json') ?: '';
+        }
+        ksort($files);
+
+        return [
+            'hash' => sha1((string) json_encode([Version::VERSION, PHP_VERSION, $files], JSON_THROW_ON_ERROR)),
+            'version' => Version::VERSION,
+            'php' => PHP_VERSION,
+            'files' => $files,
+        ];
+    }
+
+    private static function fingerprintMatches(string $root, string $hash): bool
+    {
+        $file = $root . '/var/cache/stride/build-fingerprint.json';
+        if (!is_file($file)) {
+            return false;
+        }
+        $decoded = json_decode((string) file_get_contents($file), true);
+        if (!is_array($decoded) || ($decoded['hash'] ?? null) !== $hash) {
+            return false;
+        }
+        foreach (['app.php', 'routes.json', 'manifest.php', 'preload.php'] as $artifact) {
+            if (!is_file($root . '/var/cache/stride/' . $artifact)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** @return array<string, string> */
@@ -670,7 +1091,10 @@ final class Console
           check             Validate the graph and print diagnostics
           routes            List compiled routes
           routes --json     Print the machine-readable route table
+          graph             Print modules and provider dependencies
           graph --boot      Print construction order, scope and lazy edges
+          why <class>       Explain registration, injection sites and boot position
+          new <dir>         Scaffold a project from the bundled skeleton
           dev               Build and serve with php -S, rebuilding on change
           serve             Serve with the experimental native worker (needs the stride extension)
           openapi           Emit a deterministic OpenAPI 3.1 document from the graph
@@ -684,6 +1108,8 @@ final class Console
           --port <port>     With dev/serve: listen port (default: 8080)
           --workers <n>     With serve: worker processes (default: 1)
           --output <file>   With openapi: write to file instead of stdout
+          --force           With new: scaffold into a non-empty directory
+          --incremental     With build: skip the compile when sources are unchanged
         TEXT;
         echo "\n";
     }
