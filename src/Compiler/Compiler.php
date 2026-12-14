@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Stride\Compiler;
 
 use ReflectionClass;
+use ReflectionIntersectionType;
 use ReflectionMethod;
 use ReflectionNamedType;
 use ReflectionParameter;
+use ReflectionUnionType;
 use Stride\Attributes\Body;
 use Stride\Attributes\Cache;
 use Stride\Attributes\Controller;

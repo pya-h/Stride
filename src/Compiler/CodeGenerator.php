@@ -464,6 +464,9 @@ PHP;
      */
     private function generateProxyClass(string $interface, string $impl, string $proxyClass): string
     {
+        if (!interface_exists($interface)) {
+            return 'final class ' . $proxyClass . ' implements \\' . $interface . "\n{\n}";
+        }
         $reflection = new \ReflectionClass($interface);
         $lines = [];
         $lines[] = 'final class ' . $proxyClass . ' implements \\' . $interface;
@@ -527,6 +530,7 @@ PHP;
         return implode("\n", $lines);
     }
 
+    /** @param \ReflectionClass<object> $context */
     private function renderProxyType(\ReflectionType $type, \ReflectionClass $context, bool $inUnion = false): string
     {
         if ($type instanceof \ReflectionNamedType) {
@@ -547,11 +551,14 @@ PHP;
         if ($type instanceof \ReflectionUnionType) {
             return implode('|', array_map(fn (\ReflectionType $inner): string => $this->renderProxyType($inner, $context, true), $type->getTypes()));
         }
+        if ($type instanceof \ReflectionIntersectionType) {
+            $parts = array_map(fn (\ReflectionType $inner): string => $this->renderProxyType($inner, $context), $type->getTypes());
+            $joined = implode('&', $parts);
 
-        $parts = array_map(fn (\ReflectionType $inner): string => $this->renderProxyType($inner, $context), $type->getTypes());
-        $joined = implode('&', $parts);
+            return $inUnion ? '(' . $joined . ')' : $joined;
+        }
 
-        return $inUnion ? '(' . $joined . ')' : $joined;
+        return 'mixed';
     }
 
     private function proxyDefault(\ReflectionParameter $parameter): string
