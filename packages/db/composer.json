@@ -1,0 +1,26 @@
+{
+    "name": "stride/db",
+    "description": "PDO database support for the Stride framework",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "ext-pdo": "*",
+        "stride/framework": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Stride\\Db\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Stride\\Db\\Tests\\": "tests/"
+        }
+    },
+    "suggest": {
+        "ext-pdo_sqlite": "SQLite driver",
+        "ext-pdo_mysql": "MySQL/MariaDB driver",
+        "ext-pdo_pgsql": "PostgreSQL driver"
+    }
+}

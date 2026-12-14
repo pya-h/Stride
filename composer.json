@@ -32,7 +32,8 @@
             "Example\\Testing\\": "examples/testing/app/",
             "Example\\Streaming\\": "examples/streaming/app/",
             "Example\\Lifecycle\\": "examples/lifecycle/app/",
-            "Example\\Lazy\\": "examples/lazy/app/"
+            "Example\\Lazy\\": "examples/lazy/app/",
+            "Stride\\Db\\": "packages/db/src/"
         }
     },
     "bin": [
@@ -50,5 +51,8 @@
         "check": "@php bin/stride check --root skeleton",
         "cs": "php-cs-fixer fix",
         "cs:check": "php-cs-fixer fix --dry-run --diff"
+    },
+    "suggest": {
+        "stride/db": "PDO database support (optional package: packages/db)"
     }
 }
