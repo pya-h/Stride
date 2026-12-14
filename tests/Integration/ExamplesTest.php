@@ -10,6 +10,7 @@ use Stride\Testing\TestClient;
 
 use function Stride\Tests\assertFalse;
 use function Stride\Tests\assertSame;
+use function Stride\Tests\assertTrue;
 use function Stride\Tests\compileProject;
 use function Stride\Tests\copyTree;
 use function Stride\Tests\diagnosticText;
@@ -193,4 +194,37 @@ test('the lazy example defers a provider until first use', function (): void {
     assertSame(['report' => 'report:ada', 'builds' => 1], json_decode($client->get('/reports/ada')->body, true));
     assertSame(['builds' => 1], $boot(), 'constructed once per worker');
     assertSame(['formatted' => 'ADA!', 'builds' => 1], json_decode($client->get('/reports/format/ada')->body, true));
+});
+
+test('the database example wires the optional stride/db package through DI', function (): void {
+    if (!extension_loaded('pdo_sqlite')) {
+        return;
+    }
+
+    [$root, $result] = buildExample('database');
+    assertSame(2, count($result->graph->routes));
+    assertTrue(str_contains($result->appFile, 'Stride\\Db\\PdoDatabase'), 'compiled app should reference the bound DB implementation');
+
+    // "unused means unused" in practice: an app that never binds DB compiles to an artifact with no DB references.
+    [, $hello] = buildExample('hello');
+    assertFalse(str_contains($hello->appFile, 'Stride\\Db\\'));
+    assertFalse(str_contains($hello->routesJson, 'Stride\\Db\\'));
+
+    $client = new TestClient(Application::create($result->graph->appModule, root: $root));
+
+    assertSame([], json_decode($client->get('/notes')->body, true));
+
+    $created = $client->json('POST', '/notes', ['body' => 'first']);
+    assertSame(201, $created->status);
+    assertSame(['id' => 1, 'body' => 'first'], json_decode($created->body, true));
+
+    $created2 = $client->json('POST', '/notes', ['body' => 'second']);
+    assertSame(['id' => 2, 'body' => 'second'], json_decode($created2->body, true));
+
+    assertSame([
+        ['id' => 1, 'body' => 'first'],
+        ['id' => 2, 'body' => 'second'],
+    ], json_decode($client->get('/notes')->body, true));
+
+    assertSame(422, $client->json('POST', '/notes', ['body' => ''])->status);
 });

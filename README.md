@@ -36,7 +36,7 @@ php bin/stride dev --root skeleton
 Smaller, focused apps live in [`examples/`](examples/): `hello` (the smallest complete
 app), `tasks` (a multi-module REST API), `testing` (a `TestClient` suite), `streaming`
 (SSE, streams and conditional GET), `lifecycle` (request scope, scoped middleware, CORS)
-and `lazy` (deferred providers). See [`examples/README.md`](examples/README.md).
+`lazy` (deferred providers) and `database` (optional `stride/db` package). See [`examples/README.md`](examples/README.md).
 
 ## CLI
 

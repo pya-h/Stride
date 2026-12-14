@@ -12,6 +12,7 @@ required: without `vendor/autoload.php` the framework falls back to its own auto
 | [`streaming/`](streaming/) | Streaming responses, SSE, streamed files and conditional GET/`ETag`. |
 | [`lifecycle/`](lifecycle/) | Request-scoped providers, `RequestLifecycle`, scoped route middleware, global CORS, `#[Version]` and `#[Deprecated]`. |
 | [`lazy/`](lazy/) | `providers.auto_lazy`: an expensive provider built on first use instead of at boot. |
+| [`database/`](database/) | Optional `stride/db` package (PDO, SQLite): lazy connection wired through DI, no core dep. |
 
 Build and check any example with the repository CLI:
 
