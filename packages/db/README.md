@@ -102,7 +102,7 @@ Commands:
 php bin/stride db:make create_notes --root .
 php bin/stride db:migrate --root .
 php bin/stride db:status --root .
-php bin/stride db:rollback --root .   # optional argument: batch steps (default 1)
+php bin/stride db:rollback --root .   # optional argument: number of migrations to roll back (default 1)
 ```
 
 Migrations are recorded in `stride_migrations` and run inside a transaction per migration.

@@ -17,7 +17,7 @@ final class DbCommandProvider implements CommandProvider
     {
         return [
             ['name' => 'db:migrate', 'description' => 'Run pending database migrations'],
-            ['name' => 'db:rollback', 'description' => 'Rollback the last migration batch (argument: steps)'],
+            ['name' => 'db:rollback', 'description' => 'Rollback the last N migrations (argument: N, default 1)'],
             ['name' => 'db:status', 'description' => 'Show migration status'],
             ['name' => 'db:make', 'description' => 'Create a SQL migration file (argument: name)'],
         ];
@@ -116,7 +116,7 @@ final class DbCommandProvider implements CommandProvider
         }
 
         $file = $dir . '/' . gmdate('Ymd_His') . '_' . $slug . '.sql';
-        $template = "-- migrate:up\n\n-- migrate:down\n";
+        $template = "-- migrate:up\n-- Name: {$slug}\n-- migrate:down\n";
         if (file_put_contents($file, $template) === false) {
             fwrite(STDERR, 'error: cannot write ' . $file . "\n");
             return 1;
@@ -129,9 +129,9 @@ final class DbCommandProvider implements CommandProvider
     private function migrator(string $root, array $config): Migrator
     {
         $cfg = new Config($config);
-        $db = new PdoDatabase($cfg);
-        // validate config early (gives clear error)
+        // fail fast with a clear error if the database config is missing/invalid
         DatabaseConfig::fromConfig($cfg);
+        $db = new PdoDatabase($cfg);
 
         return new Migrator($db, $this->migrationsPath($root, $config));
     }

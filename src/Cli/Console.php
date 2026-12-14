@@ -33,11 +33,6 @@ final class Console
         }
 
         $command = $parsed['command'] ?? 'help';
-        if ($command === 'help' || $command === '-h' || $command === '--help') {
-            self::help();
-
-            return 0;
-        }
         if ($command === 'new') {
             return self::newProject($parsed['argument'], $parsed['force'], getcwd() ?: '.');
         }
@@ -65,6 +60,7 @@ final class Console
         }
 
         $builtin = match ($command) {
+            'help' => fn (): int => self::help($config),
             'build' => fn (): int => self::build($root, $config, $parsed),
             'check' => fn (): int => self::check($root, $config),
             'routes' => fn (): int => self::routes($root, $config, $parsed),
@@ -1120,7 +1116,7 @@ final class Console
     /**
      * @param array<string, mixed> $config
      */
-    private static function help(array $config = []): void
+    private static function help(array $config = []): int
     {
         $version = Version::VERSION;
 
@@ -1176,5 +1172,7 @@ final class Console
           --incremental     With build: skip the compile when sources are unchanged
         TEXT;
         echo "\n";
+
+        return 0;
     }
 }

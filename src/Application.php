@@ -211,7 +211,7 @@ final class Application
 
         $headers = $response->headers;
         // A buffered HEAD keeps the representation length a GET would
-        // report; bodyless statuses and streams stay as-is.
+        // report; bodyless statuses and streamed responses have no body.
         $bodyless = ($response->status >= 100 && $response->status < 200)
             || in_array($response->status, [204, 205, 304], true);
         if ($response->stream === null && !$bodyless) {

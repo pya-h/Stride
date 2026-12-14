@@ -37,14 +37,19 @@ final class Migrator
     {
         $this->ensureTable();
         $applied = $this->applied();
+
+        // Load every pending migration before running any, so a broken file
+        // fails fast instead of leaving earlier migrations applied.
+        $pending = [];
+        foreach ($this->files() as $name => $file) {
+            if (!isset($applied[$name])) {
+                $pending[$name] = $this->load($file);
+            }
+        }
+
         $batch = $this->nextBatch();
         $ran = [];
-
-        foreach ($this->files() as $name => $file) {
-            if (isset($applied[$name])) {
-                continue;
-            }
-            $migration = $this->load($file);
+        foreach ($pending as $name => $migration) {
             $this->db->transaction(function (Database $db) use ($migration, $name, $batch): void {
                 $migration->up($db);
                 $db->execute(
@@ -58,42 +63,34 @@ final class Migrator
         return $ran;
     }
 
-    /** @return list<string> rolled back migration names */
+    /**
+     * Roll back the last $steps migrations (default 1), newest first.
+     *
+     * @return list<string> rolled back migration names
+     */
     public function rollback(int $steps = 1): array
     {
         $this->ensureTable();
-        if ($steps < 1) {
-            $steps = 1;
-        }
+        $steps = max($steps, 1);
 
         $applied = $this->applied();
         if ($applied === []) {
             return [];
         }
 
-        $lastBatch = max($applied);
-        $batches = [];
-        foreach ($applied as $name => $batch) {
-            $batches[$batch] ??= [];
-            $batches[$batch][] = $name;
-        }
-        krsort($batches);
+        // $applied is ordered by batch then id; roll back the newest ones first.
+        $targets = array_reverse(array_keys($applied));
+        $targets = array_slice($targets, 0, $steps);
 
-        $targets = [];
-        foreach ($batches as $batch => $names) {
-            $targets = array_merge($targets, array_reverse($names));
-            $steps--;
-            if ($steps <= 0) {
-                break;
-            }
-        }
-
-        $rolled = [];
         $files = $this->files();
         foreach ($targets as $name) {
             if (!isset($files[$name])) {
                 throw new RuntimeException('Migration file missing for applied migration: ' . $name);
             }
+        }
+
+        $rolled = [];
+        foreach ($targets as $name) {
             $migration = $this->load($files[$name]);
             $this->db->transaction(function (Database $db) use ($migration, $name): void {
                 $migration->down($db);
