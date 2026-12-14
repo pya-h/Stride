@@ -47,8 +47,11 @@ app), `tasks` (a multi-module REST API) and `testing` (a `TestClient` suite). Se
 | `stride routes` | List routes, methods, params, bindings, middleware and source |
 | `stride routes --json` | Machine-readable route table |
 | `stride graph --boot` | Construction order, lazy edges and request scope |
+| `stride why <class>` | Registration, injection sites and boot position for a class |
+| `stride new <dir>` | Scaffold a project from the bundled skeleton |
 | `stride dev` | Build and serve with `php -S`, rebuilding on source changes |
 | `stride serve` | Serve with the experimental native worker (needs the stride extension) |
+| `stride openapi` | Emit a deterministic OpenAPI 3.1 document from the graph |
 | `stride doctor` | PHP version, opcache, artifact and permissions |
 
 Run `stride --help` for the full option list, including `--engine php|auto|native`.
@@ -138,11 +141,15 @@ growth (`bench/results/worker-2026-12-14.md`; client-bound, see caveats there).
   prebuilt extensions for Linux/macOS × PHP 8.3/8.4/8.5 as workflow artifacts; building
   from source needs `php-config` and the PHP headers (see `ext/README.md`). Without the
   extension the `auto` engine falls back to PHP.
-- Worker mode is experimental: chunked request bodies are rejected (501), responses are
-  buffered (streaming lands in 1.x), duplicate request headers are joined with `, `,
-  there is no TLS (terminate at a proxy), and in-memory singletons are per worker
-  process because each worker is a fork. See `docs/MODEL.md` §13.4.
-- Streaming, SSE, OpenAPI, auto-lazy providers, lazy interface proxies and conditional
-  GET are planned for 1.x or later.
+- Worker mode is experimental: chunked request bodies are rejected (501), streamed
+  responses are drained buffered before writing, duplicate request headers are joined
+  with `, `, there is no TLS (terminate at a proxy), and in-memory singletons are per
+  worker process because each worker is a fork. See `docs/MODEL.md` §13.4.
+- Streaming (`Response::stream`/`streamFile`), SSE (`Response::sse`), conditional GET
+  (`#[Cache(etag: true)]`), OpenAPI emission (`stride openapi`), auto-lazy providers,
+  lazy interface proxies, CORS (`Stride\Packages\Cors`) and PSR-7/PSR-15 adapters
+  (`Stride\Packages\Psr7`) are implemented in 1.x. Still open: true incremental worker
+  streaming, `cargo-fuzz` sign-off (fuzz-lite tests run in the suite), and per-file
+  incremental graph reuse (`build --incremental` skips unchanged sources wholesale).
 - PHPUnit/PHPStan/php-cs-fixer require `composer install` (dev dependencies).
 - The benchmark numbers are from one machine and are not portable.

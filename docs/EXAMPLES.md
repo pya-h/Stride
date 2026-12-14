@@ -427,6 +427,58 @@ The `$next` chain is built the first time a route is used and cached on the app 
 FPM that is one build per request; in worker mode it is reused for the life of the process.
 No new middleware interface is required.
 
+Guards and interceptors are middleware with intent, not separate concepts:
+
+```php
+// guard: decide before the handler (route params are already bound)
+final class RequireRole implements MiddlewareInterface
+{
+    public function handle(Request $request, Closure $next): Response
+    {
+        if ($request->header('x-role') !== 'admin') {
+            throw new HttpException(403, 'Forbidden.', 'forbidden');
+        }
+
+        return $next($request);
+    }
+}
+
+// interceptor: transform on the way through
+final class Timing implements MiddlewareInterface
+{
+    public function handle(Request $request, Closure $next): Response
+    {
+        $started = hrtime(true);
+        $response = $next($request);
+
+        return $response->withHeader('x-elapsed-ns', (string) (hrtime(true) - $started));
+    }
+}
+```
+
+Streaming, SSE and conditional GET are opt-in response features:
+
+```php
+#[Get('/events')]
+public function events(): HttpResponse
+{
+    return HttpResponse::sse(['tick', ['event' => 'done', 'data' => 'finished']]);
+}
+
+#[Get('/download')]
+public function download(): HttpResponse
+{
+    return HttpResponse::streamFile('/var/data/report.csv'); // bounded memory, content-length set
+}
+
+#[Get('/profile')]
+#[Cache(maxAge: 60, etag: true)] // strong ETag; matching If-None-Match answers 304
+public function profile(): array
+{
+    return ['name' => 'Ada'];
+}
+```
+
 ---
 
 ## 7. Providers: lazy and request-scoped
@@ -1000,9 +1052,10 @@ container.
 - No ORM, migrations, query builder or database abstraction. Those are libraries.
 - No auth, sessions or CSRF. Auth is middleware; sessions are a later package.
 - No templating. Stride is a backend/API framework; return JSON or a `Response`.
-- No PSR-7 request/response in the core. Adapters can be added.
+- No PSR-7 request/response in the core. Adapters live in `Stride\Packages\Psr7`.
 - No file uploads/multipart parsing in 1.0.
-- No queues, cron or WebSockets. Streaming and SSE are 1.x, opt-in.
+- No queues, cron or WebSockets. Streaming and SSE are implemented and opt-in
+  (`Response::stream`, `::streamFile`, `::sse`); the worker drains streams buffered.
 - No runtime reflection, no facades, no service locator, no annotations.
 - No runtime module registration or dynamic provider graphs.
 
