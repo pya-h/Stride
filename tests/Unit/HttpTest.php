@@ -15,6 +15,7 @@ use function Stride\Tests\assertCount;
 use function Stride\Tests\assertSame;
 use function Stride\Tests\assertThrows;
 use function Stride\Tests\assertTrue;
+use function Stride\Tests\runCommand;
 use function Stride\Tests\test;
 
 test('response json sets a safe content type and encodes unescaped slashes', function (): void {
@@ -148,15 +149,36 @@ test('sse rejects CR or LF in event and id fields', function (): void {
     );
 });
 
-test('send echoes stream chunks', function (): void {
-    ob_start();
-    try {
-        Response::stream(['a', 'b'])->send();
-        $out = ob_get_clean();
-    } catch (\Throwable $error) {
-        ob_end_clean();
-        throw $error;
-    }
+test('send drains output buffers and echoes stream chunks', function (): void {
+    $code = <<<'PHP'
+require $argv[1];
+$levels = [];
+\Stride\Http\Response::stream((static function () use (&$levels): \Generator {
+    $levels[] = ob_get_level();
+    yield 'a';
+    $levels[] = ob_get_level();
+    yield 'b';
+})())->send();
+// a buffer that can be flushed but not removed must not hang send()
+ob_start(null, 0, PHP_OUTPUT_HANDLER_CLEANABLE | PHP_OUTPUT_HANDLER_FLUSHABLE);
+\Stride\Http\Response::stream((static function () use (&$levels): \Generator {
+    $levels[] = ob_get_level();
+    yield 'c';
+    $levels[] = ob_get_level();
+    yield 'd';
+})())->send();
+fwrite(STDERR, implode(',', $levels));
+PHP;
 
-    assertSame('ab', $out);
+    $result = runCommand([
+        PHP_BINARY,
+        '-d', 'output_buffering=4096',
+        '-r', $code,
+        '--',
+        dirname(__DIR__, 2) . '/src/autoload.php',
+    ]);
+
+    assertSame(0, $result['code'], $result['stderr']);
+    assertSame('abcd', $result['stdout'], 'a non-removable buffer keeps its tail until shutdown');
+    assertSame('0,0,1,1', $result['stderr'], 'the stream must run without the implicit output buffer');
 });

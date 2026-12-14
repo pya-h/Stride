@@ -128,6 +128,14 @@ test('unknown paths and methods produce 404 and 405', function (): void {
     assertSame(404, $notFound->status);
     assertSame('not_found', json_decode($notFound->body, true)['error']['code']);
 
+    $headMissing = client()->head('/missing');
+    assertSame(404, $headMissing->status);
+    assertSame('', $headMissing->body, 'HEAD suppresses the body of rendered errors too');
+    assertSame(
+        (string) strlen($notFound->body),
+        $headMissing->headers['content-length'] ?? null,
+    );
+
     $notAllowed = client()->put('/users', '');
     assertSame(405, $notAllowed->status);
     assertSame('GET, HEAD, POST', $notAllowed->headers['allow']);
@@ -147,10 +155,16 @@ test('options and head follow the route table', function (): void {
     assertSame('GET, HEAD, POST', $options->headers['allow']);
     assertSame('', $options->body);
 
+    $get = $client->get('/users');
     $head = $client->head('/users');
     assertSame(200, $head->status);
     assertSame('', $head->body);
     assertSame('application/json; charset=utf-8', $head->headers['content-type']);
+    assertSame(
+        (string) strlen($get->body),
+        $head->headers['content-length'] ?? null,
+        'HEAD reports the length a GET would have',
+    );
 });
 
 test('payloads over the configured body limit are rejected before dispatch', function (): void {
@@ -158,6 +172,11 @@ test('payloads over the configured body limit are rejected before dispatch', fun
 
     assertSame(413, $response->status);
     assertSame('payload_too_large', json_decode($response->body, true)['error']['code']);
+
+    $head = client()->request('HEAD', '/users', str_repeat('x', 1_048_577));
+    assertSame(413, $head->status);
+    assertSame('', $head->body, 'HEAD suppresses the body of a 413 too');
+    assertSame((string) strlen($response->body), $head->headers['content-length'] ?? null);
 });
 
 test('an exception with a public message is rendered by the handler', function (): void {

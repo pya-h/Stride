@@ -188,17 +188,37 @@ final class Application
     {
         $limit = (int) $this->config->get('http.max_body_bytes', 1_048_576);
         if ($limit > 0 && strlen($request->body) > $limit) {
-            return $this->kernel->renderError(
+            return $this->suppressHead($request, $this->kernel->renderError(
                 new HttpException(413, 'Payload too large.', 'payload_too_large'),
                 $request,
-            );
+            ));
         }
 
         try {
-            return ($this->pipeline)($request);
+            // The outer boundary applies HEAD suppression to every path,
+            // including global middleware that throws before the kernel.
+            return $this->suppressHead($request, ($this->pipeline)($request));
         } catch (Throwable $error) {
-            return $this->kernel->renderError($error, $request);
+            return $this->suppressHead($request, $this->kernel->renderError($error, $request));
         }
+    }
+
+    private function suppressHead(Request $request, Response $response): Response
+    {
+        if ($request->method !== 'HEAD') {
+            return $response;
+        }
+
+        $headers = $response->headers;
+        // A buffered HEAD keeps the representation length a GET would
+        // report; bodyless statuses and streams stay as-is.
+        $bodyless = ($response->status >= 100 && $response->status < 200)
+            || in_array($response->status, [204, 205, 304], true);
+        if ($response->stream === null && !$bodyless) {
+            $headers['content-length'] = (string) strlen($response->body);
+        }
+
+        return new Response($response->status, $headers, '');
     }
 
     public function run(): void

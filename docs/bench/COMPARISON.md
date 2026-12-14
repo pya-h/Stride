@@ -1,12 +1,16 @@
 # Stride — initial framework comparison (modeled, not measured)
 
-**Status:** design-stage estimate, 2026-12-12.
+**Status:** design-stage estimate, 2026-12-12 (historical).
 
-**Read this first:** no framework was installed, no HTTP benchmark was run, and Stride is
-not implemented. The tables below are order-of-magnitude models built from Stride's design
+**Update:** Stride's M1 PHP MVP, M2 native core and M3 worker are now implemented, and the
+benchmark harness has produced measured results under `bench/results/` (see
+`engines-2026-12-14.md`, `worker-2026-12-14.md` and `etag-2026-12-14.md`). Statements below
+that describe Stride as unimplemented or projected are the original design estimate.
+
+**Read this first:** no framework was installed and no HTTP benchmark was run when this
+page was written. The tables below are order-of-magnitude models built from Stride's design
 microbenchmarks, common PHP-FPM behavior, and the assumptions in §1. They are for design
-direction only. **Do not quote them as measured results.** The M1 benchmark harness will
-replace them.
+direction only. **Do not quote them as measured results.**
 
 ---
 
@@ -90,7 +94,8 @@ How to read it:
 - **Stride does not beat bare PHP.** It removes framework overhead; it cannot remove the
   interpreter or FPM.
 - **Hyperf and RoadRunner can beat Stride on raw throughput** because they keep the process
-  alive. Stride's answer to that is M3 worker mode, which is not implemented yet.
+  alive. Stride's answer to that is M3 worker mode (implemented; measured in
+  `bench/results/worker-2026-12-14.md`), which is experimental in 1.x.
 - The **native engine is a small constant-factor change**, not a 10× jump. At low route
   counts, extension call overhead may erase the gain.
 
@@ -190,7 +195,7 @@ What the columns mean:
 
 | Framework | Wiring | Routing | Validation | Concurrency |
 |---|---|---|---|---|
-| Stride | AOT-compiled graph, no runtime container | static map + generated radix tree, optional native radix | compiled straight-line validators | process-per-request (FPM); worker mode later |
+| Stride | AOT-compiled graph, no runtime container | static map + generated radix tree, optional native radix | compiled straight-line validators | process-per-request (FPM) by default; experimental worker mode on the same kernel |
 | Laravel | runtime container + facades | route collection, regex per route | runtime validator + rule objects | process-per-request |
 | Symfony | compiled container + runtime services | route matcher, compiled matchers | runtime validator + constraints | process-per-request |
 | Slim | PSR-11 container + PSR-15 middleware | FastRoute | external package | process-per-request |

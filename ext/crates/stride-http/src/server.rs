@@ -254,13 +254,40 @@ pub fn write_response<W: Write>(
         write!(out, "{name}: {value}\r\n")?;
     }
     write!(out, "date: {date}\r\n")?;
-    write!(out, "content-length: {}\r\n", response.body.len())?;
+    // 1xx, 204 and 304 responses must not carry Content-Length (RFC 9110),
+    // and a handler body for them would corrupt the next keep-alive reply.
+    let bodyless =
+        (100..200).contains(&response.status) || response.status == 204 || response.status == 304;
+    if !bodyless {
+        // A HEAD reply has no body bytes, so its Content-Length must describe
+        // the GET representation (the PHP side suppresses the body but keeps
+        // the length). Without a known length, omit the header rather than
+        // send 0.
+        if head_only {
+            let known = response
+                .headers
+                .iter()
+                .rev()
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .map(|(_, value)| value.as_str())
+                .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()));
+            match known {
+                Some(length) => write!(out, "content-length: {length}\r\n")?,
+                None if !response.body.is_empty() => {
+                    write!(out, "content-length: {}\r\n", response.body.len())?;
+                }
+                None => {}
+            }
+        } else {
+            write!(out, "content-length: {}\r\n", response.body.len())?;
+        }
+    }
     write!(
         out,
         "connection: {}\r\n\r\n",
         if keep_alive { "keep-alive" } else { "close" }
     )?;
-    if !head_only {
+    if !head_only && !bodyless {
         out.extend_from_slice(&response.body);
     }
     writer.write_all(&out)?;
@@ -410,6 +437,54 @@ mod tests {
                 .expect("utf8")
                 .contains("content-length: 6\r\n")
         );
+    }
+
+    #[test]
+    fn head_responses_keep_a_handler_content_length_without_a_body() {
+        let mut value = response(200, "");
+        value
+            .headers
+            .push(("Content-Length".to_string(), "42".to_string()));
+        let mut out = Vec::new();
+        write_response(&mut out, false, true, true, DATE, &value).expect("write");
+        let text = String::from_utf8(out).expect("utf8");
+
+        assert_eq!(
+            1,
+            text.to_ascii_lowercase().matches("content-length:").count()
+        );
+        assert!(text.contains("content-length: 42\r\n"));
+        assert!(text.ends_with("\r\n\r\n"));
+    }
+
+    #[test]
+    fn bodyless_statuses_omit_content_length_and_drop_the_body() {
+        for status in [204, 304] {
+            let value = Response {
+                status,
+                headers: vec![],
+                body: b"must not be sent".to_vec(),
+            };
+            let mut out = Vec::new();
+            write_response(&mut out, false, false, true, DATE, &value).expect("write");
+            let text = String::from_utf8(out).expect("utf8");
+
+            assert!(
+                !text.to_ascii_lowercase().contains("content-length:"),
+                "status {status}"
+            );
+            assert!(!text.contains("must not be sent"), "status {status}");
+            assert!(text.ends_with("\r\n\r\n"), "status {status}");
+        }
+    }
+
+    #[test]
+    fn head_responses_without_a_known_length_omit_content_length() {
+        let mut out = Vec::new();
+        write_response(&mut out, false, true, true, DATE, &response(200, "")).expect("write");
+        let text = String::from_utf8(out).expect("utf8");
+
+        assert!(!text.to_ascii_lowercase().contains("content-length:"));
     }
 
     /// Reads exactly one response (headers plus Content-Length body).

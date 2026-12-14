@@ -259,6 +259,17 @@ final class Response
         }
 
         if ($this->stream !== null) {
+            // With `output_buffering` enabled (4096 is common in php.ini) the
+            // implicit buffer batches chunks regardless of flush(); a stream
+            // owns the output, so drain the buffers before the first chunk.
+            // A non-removable buffer cannot be drained: stop instead of looping.
+            while (ob_get_level() > 0) {
+                if (!@ob_end_flush()) {
+                    @ob_flush();
+                    break;
+                }
+            }
+
             foreach ($this->stream as $chunk) {
                 // a vanished client ends the stream instead of being written to
                 if (connection_aborted()) {

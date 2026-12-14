@@ -111,7 +111,7 @@ function workerConnect(int $port)
  * @param resource $socket
  * @return array{0: int, 1: array<string, string>, 2: string}
  */
-function workerRead($socket): array
+function workerRead($socket, bool $expectBody = true): array
 {
     stream_set_timeout($socket, 3);
     $buffer = '';
@@ -137,7 +137,7 @@ function workerRead($socket): array
         }
     }
 
-    $length = (int) ($headers['content-length'] ?? 0);
+    $length = $expectBody ? (int) ($headers['content-length'] ?? 0) : 0;
     while (strlen($body) < $length) {
         $chunk = fread($socket, 4096);
         if ($chunk === false || $chunk === '') {
@@ -153,19 +153,19 @@ function workerRead($socket): array
  * @param resource $socket
  * @return array{0: int, 1: array<string, string>, 2: string}
  */
-function workerExchange($socket, string $raw): array
+function workerExchange($socket, string $raw, bool $expectBody = true): array
 {
     fwrite($socket, $raw);
 
-    return workerRead($socket);
+    return workerRead($socket, $expectBody);
 }
 
 /** @return array{0: int, 1: array<string, string>, 2: string} */
-function workerOnce(int $port, string $raw): array
+function workerOnce(int $port, string $raw, bool $expectBody = true): array
 {
     $socket = workerConnect($port);
     try {
-        return workerExchange($socket, $raw);
+        return workerExchange($socket, $raw, $expectBody);
     } finally {
         fclose($socket);
     }
@@ -240,9 +240,22 @@ test('the worker serves the skeleton with forked workers and shuts down on SIGTE
         assertSame(400, $status);
         [$status] = workerOnce($port, "POST /users HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n");
         assertSame(501, $status, 'chunked request bodies must be rejected, not smuggled');
-        [$status, , $body] = workerOnce($port, "GET /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        [$status, $getHeaders, $body] = workerOnce($port, "GET /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
         assertSame(200, $status);
         assertSame('{"status":"ok"}', $body);
+
+        [$status, $headHeaders, $headBody] = workerOnce(
+            $port,
+            "HEAD /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+            false,
+        );
+        assertSame(200, $status);
+        assertSame('', $headBody);
+        assertSame(
+            $getHeaders['content-length'],
+            $headHeaders['content-length'] ?? null,
+            'a worker HEAD keeps the GET representation length',
+        );
     } finally {
         $exit = workerStop($process);
     }

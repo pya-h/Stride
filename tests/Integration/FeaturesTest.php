@@ -403,6 +403,7 @@ test('#[Cache(etag: true)] answers matching conditional requests with 304', func
 
     $head = $client->head('/tagged', ['if-none-match' => $etag]);
     assertSame(304, $head->status);
+    assertFalse(isset($head->headers['content-length']), 'a 304 has no representation length');
 
     $post = $client->post('/tagged', '', ['if-none-match' => '*']);
     assertSame(200, $post->status, 'conditional GET must not turn a POST into a 304');

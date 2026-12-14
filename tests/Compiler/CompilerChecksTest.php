@@ -484,6 +484,16 @@ test('literal Urls::to calls must include required and only known parameters', f
     assertDiagnostic($result, "unknown parameter 'extra'");
 });
 
+test('dynamic Urls::to parameter arrays are checked at runtime, not build time', function (): void {
+    $result = compileFixture('url-dynamic', [
+        'app/AppModule.php' => moduleSource('controllers: [C::class]'),
+        'app/C.php' => controllerSource('/', "#[Get('/users/{id:int}')]\n    #[Name('users.show')]\n    public function show(int \$id): array\n    {\n        return [];\n    }"),
+        'app/Linker.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Http\\Urls;\n\nfinal class Linker\n{\n    public function __construct(private readonly Urls \$urls) {}\n\n    /** @param array<string, mixed> \$params */\n    public function variable(array \$params): string\n    {\n        return \$this->urls->to('users.show', \$params);\n    }\n\n    /** @param array<string, mixed> \$params */\n    public function spread(array \$params): string\n    {\n        return \$this->urls->to('users.show', [...\$params]);\n    }\n\n    public function merged(): string\n    {\n        return \$this->urls->to('users.show', \$this->params() + ['id' => 1]);\n    }\n\n    /** @return array<string, mixed> */\n    private function params(): array\n    {\n        return [];\n    }\n}\n",
+    ]);
+
+    assertNoDiagnostics($result);
+});
+
 test('an unexported provider cannot be injected across modules', function (): void {
     $result = compileFixture('unexported-provider', [
         'app/AppModule.php' => moduleSource('imports: [Left::class, Right::class]'),

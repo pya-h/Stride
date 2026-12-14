@@ -958,8 +958,10 @@ final class Compiler
             [$required, $known] = $routes[$name];
             $keys = [];
             $literalArray = false;
+            $dynamic = false;
             $cursor = $argument + 1;
-            if (($tokens[$cursor][1] ?? null) === ',') {
+            $hasParameters = ($tokens[$cursor][1] ?? null) === ',';
+            if ($hasParameters) {
                 $cursor++;
                 $open = null;
                 if (($tokens[$cursor][0] ?? null) === T_ARRAY && ($tokens[$cursor + 1][1] ?? null) === '(') {
@@ -984,6 +986,11 @@ final class Compiler
                             }
                             continue;
                         }
+                        if ($depth === 1 && $text === '...') {
+                            // A spread can hide or add parameters: the call is dynamic.
+                            $dynamic = true;
+                            continue;
+                        }
                         if ($depth === 1 && $tokens[$scan][0] === T_CONSTANT_ENCAPSED_STRING && ($tokens[$scan + 1][1] ?? null) === '=>') {
                             $key = $this->stringLiteral($text);
                             if ($key !== null) {
@@ -994,7 +1001,7 @@ final class Compiler
                 }
             }
 
-            if ($literalArray) {
+            if ($literalArray && !$dynamic) {
                 foreach (array_keys($required) as $parameter) {
                     if (!isset($keys[$parameter])) {
                         $this->diagnostics->error(
@@ -1015,7 +1022,7 @@ final class Compiler
                         );
                     }
                 }
-            } elseif ($required !== []) {
+            } elseif (!$hasParameters && $required !== []) {
                 $this->diagnostics->error(
                     "Urls::to('" . $name . "') is missing required parameters",
                     $file,

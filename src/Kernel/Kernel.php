@@ -30,13 +30,8 @@ final class Kernel
 
             $match = $this->router->match($request->method, $request->path);
             $request->params = $match['params'];
-            $response = $this->app->dispatch($match['route'], $request, $match['params']);
 
-            if ($request->method === 'HEAD') {
-                $response = new Response($response->status, $response->headers, '');
-            }
-
-            return $response;
+            return $this->app->dispatch($match['route'], $request, $match['params']);
         } catch (Throwable $error) {
             return $this->render($error, $request);
         }
