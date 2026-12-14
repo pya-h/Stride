@@ -70,3 +70,39 @@ final class UserController
 Keep the provider as a worker singleton (default). The connection is opened lazily and
 reconnected once after a disconnect error. Do not share a PDO connection across forked
 workers manually; let each worker own its instance.
+
+## Migrations
+
+SQL (`.sql`) and PHP (`.php`) migrations live in `database/migrations` by default (config: `database.migrations`).
+
+SQL format:
+
+```sql
+-- migrate:up
+CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+
+-- migrate:down
+DROP TABLE notes;
+```
+
+PHP migrations return a `Stride\Db\Migration\Migration` instance.
+
+Register the optional CLI provider (only when the package is installed):
+
+```php
+// config/app.php
+'cli' => [
+    'providers' => [\Stride\Db\Cli\DbCommandProvider::class],
+],
+```
+
+Commands:
+
+```bash
+php bin/stride db:make create_notes --root .
+php bin/stride db:migrate --root .
+php bin/stride db:status --root .
+php bin/stride db:rollback --root .   # optional argument: batch steps (default 1)
+```
+
+Migrations are recorded in `stride_migrations` and run inside a transaction per migration.

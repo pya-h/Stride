@@ -64,18 +64,31 @@ final class Console
             $config['engine'] = $parsed['engine'];
         }
 
-        return match ($command) {
-            'build' => self::build($root, $config, $parsed),
-            'check' => self::check($root, $config),
-            'routes' => self::routes($root, $config, $parsed),
-            'graph' => self::graph($root, $config, $parsed),
-            'doctor' => self::doctor($root, $config),
-            'dev' => self::dev($root, $config, $parsed),
-            'serve' => self::serve($root, $config, $parsed),
-            'openapi' => self::openapi($root, $config, $parsed),
-            'why' => self::why($root, $config, $parsed),
-            default => self::unknown($command),
+        $builtin = match ($command) {
+            'build' => fn (): int => self::build($root, $config, $parsed),
+            'check' => fn (): int => self::check($root, $config),
+            'routes' => fn (): int => self::routes($root, $config, $parsed),
+            'graph' => fn (): int => self::graph($root, $config, $parsed),
+            'doctor' => fn (): int => self::doctor($root, $config),
+            'dev' => fn (): int => self::dev($root, $config, $parsed),
+            'serve' => fn (): int => self::serve($root, $config, $parsed),
+            'openapi' => fn (): int => self::openapi($root, $config, $parsed),
+            'why' => fn (): int => self::why($root, $config, $parsed),
+            default => null,
         };
+        if ($builtin !== null) {
+            return $builtin();
+        }
+
+        foreach (self::commandProviders($config) as $provider) {
+            foreach ($provider->commands() as $entry) {
+                if (($entry['name'] ?? null) === $command) {
+                    return $provider->handle($command, $root, $config, $parsed);
+                }
+            }
+        }
+
+        return self::unknown($command, $config);
     }
 
     /**
@@ -160,7 +173,7 @@ final class Console
             $result['command'] = $arg;
         }
 
-        if ($result['argument'] !== null && !in_array($result['command'], ['why', 'new'], true)) {
+        if ($result['argument'] !== null && !in_array($result['command'], ['why', 'new'], true) && !str_contains((string) $result['command'], ':')) {
             $result['error'] = 'unexpected argument ' . $result['argument'];
         }
 
@@ -1069,15 +1082,45 @@ final class Console
         return str_starts_with($file, $root) ? substr($file, strlen($root)) : $file;
     }
 
-    private static function unknown(string $command): int
+    /**
+     * @param array<string, mixed> $config
+     * @return list<CommandProvider>
+     */
+    private static function commandProviders(array $config = []): array
+    {
+        $configured = $config['cli']['providers'] ?? [];
+        if (!is_array($configured)) {
+            return [];
+        }
+        $providers = [];
+        foreach ($configured as $class) {
+            if (!is_string($class) || $class === '' || !class_exists($class)) {
+                continue;
+            }
+            $provider = new $class();
+            if ($provider instanceof CommandProvider) {
+                $providers[] = $provider;
+            }
+        }
+
+        return $providers;
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    private static function unknown(string $command, array $config = []): int
     {
         fwrite(STDERR, "error: unknown command '" . $command . "'\n");
-        self::help();
+        self::help($config);
 
         return 2;
     }
 
-    private static function help(): void
+    /**
+     * @param array<string, mixed> $config
+     */
+    private static function help(array $config = []): void
     {
         $version = Version::VERSION;
 
@@ -1099,6 +1142,27 @@ final class Console
           serve             Serve with the experimental native worker (needs the stride extension)
           openapi           Emit a deterministic OpenAPI 3.1 document from the graph
           doctor            Report PHP, opcache, artifact and permissions
+        TEXT;
+        echo "\n";
+
+        $extra = [];
+        foreach (self::commandProviders($config) as $provider) {
+            foreach ($provider->commands() as $entry) {
+                $name = $entry['name'] ?? '';
+                $description = $entry['description'] ?? '';
+                if (is_string($name) && $name !== '' && is_string($description)) {
+                    $extra[] = [$name, $description];
+                }
+            }
+        }
+        if ($extra !== []) {
+            echo "\nPackage commands:\n";
+            foreach ($extra as [$name, $description]) {
+                echo '  ' . str_pad($name, 18) . $description . "\n";
+            }
+        }
+
+        echo <<<TEXT
 
         Options:
           --root <dir>      Application root (default: current directory)
