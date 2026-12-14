@@ -32,6 +32,7 @@ use Stride\Attributes\Throws;
 use Stride\Attributes\Version;
 use Stride\Http\ExceptionHandler;
 use Stride\Http\MiddlewareInterface;
+use Stride\Http\RequestLifecycle;
 use Stride\Validation\Attributes\Email;
 use Stride\Validation\Attributes\In;
 use Stride\Validation\Attributes\Max;
@@ -403,6 +404,9 @@ final class Compiler
             $this->diagnostics->error('only providers may be lazy or request-scoped: ' . $class, $reflection->getFileName() ?: null, $reflection->getStartLine() ?: null);
             $lazy = false;
             $scope = 'worker';
+        }
+        if ($scope !== 'request' && is_a($class, RequestLifecycle::class, true)) {
+            $this->diagnostics->error('RequestLifecycle may only be implemented by request-scoped providers: ' . $class, $reflection->getFileName() ?: null, $reflection->getStartLine() ?: null, "use #[Provider(scope: 'request')]");
         }
 
         $service = new ServiceDefinition(
@@ -1304,12 +1308,28 @@ final class Compiler
 
             $dependency = $this->graph->services[$target];
             if ($dependency->scope === 'request' && $service->scope === 'worker') {
-                $this->diagnostics->error(
-                    'worker-scoped ' . $service->class . ' cannot inject request-scoped ' . $target,
-                    $service->file,
-                    $service->line,
-                    'inject request-scoped providers as handler parameters instead',
-                );
+                // route middleware is built per request in the generated
+                // pipeline, so it may consume request-scoped providers;
+                // global middleware is built once at boot and may not
+                $routeMiddlewareOnly = is_a($service->class, MiddlewareInterface::class, true)
+                    && !in_array($service->class, $this->graph->globalMiddleware, true);
+                if ($routeMiddlewareOnly) {
+                    $routeMiddlewareOnly = false;
+                    foreach ($this->graph->routes as $route) {
+                        if (in_array($service->class, $route->middleware, true)) {
+                            $routeMiddlewareOnly = true;
+                            break;
+                        }
+                    }
+                }
+                if (!$routeMiddlewareOnly) {
+                    $this->diagnostics->error(
+                        'worker-scoped ' . $service->class . ' cannot inject request-scoped ' . $target,
+                        $service->file,
+                        $service->line,
+                        'inject request-scoped providers as handler parameters or into route middleware instead',
+                    );
+                }
             }
             if ($dependency->lazy && $service->scope === 'worker' && !$service->lazy && $service->kind !== 'controller') {
                 // controllers construct lazily with their lazy dependencies;

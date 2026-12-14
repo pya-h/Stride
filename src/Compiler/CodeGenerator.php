@@ -158,6 +158,37 @@ PHP;
         }
     }
 
+    /**
+     * Route middleware consuming request-scoped providers is constructed per
+     * request inside the generated pipeline builder, never at boot.
+     */
+    private function isRequestScopeMiddleware(ServiceDefinition $service): bool
+    {
+        if (!is_a($service->class, \Stride\Http\MiddlewareInterface::class, true)) {
+            return false;
+        }
+        foreach ($service->dependencies as $dependency) {
+            $target = $this->graph->services[$dependency->target] ?? null;
+            if ($target !== null && !$target->isWorker()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function routeNeedsScope(RouteDefinition $route): bool
+    {
+        foreach ($route->middleware as $middleware) {
+            $service = $this->graph->services[$middleware] ?? null;
+            if ($service !== null && $this->isRequestScopeMiddleware($service)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function isLazyController(ServiceDefinition $service): bool
     {
         if ($service->kind !== 'controller') {
@@ -223,7 +254,7 @@ PHP;
                 $lines[] = '';
                 $lines[] = '    private ?\\' . $service->class . ' $' . $this->serviceProperties[$service->class] . ' = null;';
             }
-            if (isset($this->lazyControllers[$service->class])) {
+            if (isset($this->lazyControllers[$service->class]) || $this->isRequestScopeMiddleware($service)) {
                 $lines[] = '';
                 $lines[] = '    private ?\\' . $service->class . ' $' . $this->serviceProperties[$service->class] . ' = null;';
             }
@@ -391,7 +422,7 @@ PHP;
             }
             // lazy controllers are built on first use; their eager
             // dependencies above are still constructed at boot
-            if (!isset($this->lazyControllers[$service->class])) {
+            if (!isset($this->lazyControllers[$service->class]) && !$this->isRequestScopeMiddleware($service)) {
                 $order[] = $service;
             }
         };
@@ -593,7 +624,13 @@ PHP;
         $lines[] = '            return $scope[\\' . $service->class . '::class];';
         $lines[] = '        }';
         $lines[] = '';
-        $lines[] = '        return $scope[\\' . $service->class . '::class] = ' . $this->constructorExpression($service, 'scope') . ';';
+        if (is_a($service->class, \Stride\Http\RequestLifecycle::class, true)) {
+            $lines[] = '        $instance = ' . $this->constructorExpression($service, 'scope') . ';';
+            $lines[] = '        $instance->onRequest($request);';
+            $lines[] = '        return $scope[\\' . $service->class . '::class] = $instance;';
+        } else {
+            $lines[] = '        return $scope[\\' . $service->class . '::class] = ' . $this->constructorExpression($service, 'scope') . ';';
+        }
         $lines[] = '    }';
 
         return implode("\n", $lines);
@@ -601,34 +638,62 @@ PHP;
 
     private function generateRouteMethods(RouteDefinition $route): string
     {
+        $needsScope = $this->routeNeedsScope($route);
         $lines = [];
         $lines[] = '    private function handle' . $route->id . '(Request $request, array $params): Response';
         $lines[] = '    {';
-        $lines[] = '        $pipeline = $this->pipelines[' . $route->id . '] ??= $this->buildPipeline' . $route->id . '();';
+        if ($needsScope) {
+            // middleware with request-scoped dependencies is built per request
+            // and shares the handler's scope array for this request only
+            $lines[] = '        $scope = [];';
+            $lines[] = '        $pipeline = $this->buildPipeline' . $route->id . '($scope, $request);';
+        } else {
+            $lines[] = '        $pipeline = $this->pipelines[' . $route->id . '] ??= $this->buildPipeline' . $route->id . '();';
+        }
         $lines[] = '';
         $lines[] = '        return $pipeline($request, $params);';
         $lines[] = '    }';
         $lines[] = '';
-        $lines[] = '    private function buildPipeline' . $route->id . '(): \\Closure';
+        $lines[] = '    private function buildPipeline' . $route->id . '(' . ($needsScope ? 'array &$scope, Request $request' : '') . '): \\Closure';
         $lines[] = '    {';
-        $lines[] = '        $next = function (Request $request, array $params): Response {';
-        $lines[] = '            return $this->invoke' . $route->id . '($request, $params);';
-        $lines[] = '        };';
+        if ($needsScope) {
+            foreach ($route->middleware as $middleware) {
+                $service = $this->graph->services[$middleware] ?? null;
+                if ($service !== null && $this->isRequestScopeMiddleware($service)) {
+                    $lines[] = '        $__middleware_' . $this->serviceProperties[$middleware]
+                        . ' = ' . $this->constructorExpression($service, 'scope') . ';';
+                }
+            }
+            $lines[] = '        $next = function (Request $request, array $params) use (&$scope): Response {';
+            $lines[] = '            return $this->invoke' . $route->id . '($request, $params, $scope);';
+            $lines[] = '        };';
+        } else {
+            $lines[] = '        $next = function (Request $request, array $params): Response {';
+            $lines[] = '            return $this->invoke' . $route->id . '($request, $params);';
+            $lines[] = '        };';
+        }
         foreach (array_reverse($route->middleware) as $middleware) {
             if (!isset($this->serviceProperties[$middleware])) {
                 continue;
             }
-            $lines[] = '        $next = function (Request $request, array $params) use ($next): Response {';
-            $lines[] = '            return $this->' . $this->serviceProperties[$middleware] . '->handle($request, static fn (Request $request): Response => $next($request, $params));';
+            $scopedMiddleware = $needsScope && $this->isRequestScopeMiddleware($this->graph->services[$middleware]);
+            $instance = $scopedMiddleware
+                ? '$__middleware_' . $this->serviceProperties[$middleware]
+                : '$this->' . $this->serviceProperties[$middleware];
+            $use = $scopedMiddleware ? '$next, $__middleware_' . $this->serviceProperties[$middleware] : '$next';
+            $lines[] = '        $next = function (Request $request, array $params) use (' . $use . '): Response {';
+            $lines[] = '            return ' . $instance . '->handle($request, static fn (Request $request): Response => $next($request, $params));';
             $lines[] = '        };';
         }
         $lines[] = '';
         $lines[] = '        return $next;';
         $lines[] = '    }';
         $lines[] = '';
-        $lines[] = '    private function invoke' . $route->id . '(Request $request, array $params): Response';
+        $lines[] = '    private function invoke' . $route->id . '(Request $request, array $params' . ($needsScope ? ', array &$scope' : '') . '): Response';
         $lines[] = '    {';
-        $lines[] = '        $scope = [];';
+        if (!$needsScope) {
+            $lines[] = '        $scope = [];';
+        }
         foreach ($route->bindings as $binding) {
             $code = $this->bindingCode($binding);
             if ($code !== '') {

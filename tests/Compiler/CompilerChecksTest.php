@@ -279,6 +279,31 @@ test('lazy_proxy does not help concrete types or static interface methods', func
     assertDiagnostic($static, 'lazy proxy cannot forward static method');
 });
 
+test('RequestLifecycle requires a request-scoped provider', function (): void {
+    $result = compileFixture('lifecycle-worker', [
+        'app/AppModule.php' => moduleSource('providers: [Bad::class], controllers: [C::class]'),
+        'app/Bad.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\nuse Stride\\Http\\Request;\nuse Stride\\Http\\RequestLifecycle;\n\n#[Provider]\nfinal class Bad implements RequestLifecycle\n{\n    public function onRequest(Request \$request): void\n    {\n    }\n}\n",
+        'app/C.php' => simpleController(),
+    ]);
+
+    assertDiagnostic($result, 'RequestLifecycle may only be implemented by request-scoped');
+});
+
+test('request-scoped providers may feed route middleware but not global middleware', function (): void {
+    $files = [
+        'app/AppModule.php' => moduleSource('providers: [Who::class, Mw::class], controllers: [C::class]'),
+        'app/Who.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\n\n#[Provider(scope: 'request')]\nfinal class Who\n{\n    public function id(): int\n    {\n        return 1;\n    }\n}\n",
+        'app/Mw.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Http\\MiddlewareInterface;\nuse Stride\\Http\\Request;\nuse Stride\\Http\\Response;\nuse Closure;\n\nfinal class Mw implements MiddlewareInterface\n{\n    public function __construct(private Who \$who) {}\n\n    public function handle(Request \$request, Closure \$next): Response\n    {\n        return \$next(\$request);\n    }\n}\n",
+        'app/C.php' => controllerSource('/', "#[Get('')]\n    #[Middleware(Mw::class)]\n    public function index(Who \$who): array\n    {\n        return ['id' => \$who->id()];\n    }", "use Stride\\Attributes\\Middleware;\n"),
+    ];
+
+    $routeScoped = compileFixture('route-mw-request-scope', $files);
+    assertNoDiagnostics($routeScoped);
+
+    $global = compileFixture('global-mw-request-scope', $files, ['middleware' => ['{{NS}}\\Mw']]);
+    assertDiagnostic($global, 'cannot inject request-scoped');
+});
+
 test('binding to a class that does not implement the interface is rejected', function (): void {
     $result = compileFixture('bad-binding', [
         'app/AppModule.php' => moduleSource('providers: [P::class], bindings: [I::class => P::class], controllers: [C::class]'),
