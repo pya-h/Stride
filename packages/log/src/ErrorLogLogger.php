@@ -9,9 +9,11 @@ use Psr\Log\LoggerTrait;
 final class ErrorLogLogger implements Logger
 {
     use LoggerTrait;
+    use LogFormatting;
 
     public function log($level, string|\Stringable $message, array $context = []): void
     {
-        error_log((string) $message, 0);
+        $level = self::assertValidLevel($level);
+        error_log('[' . $level . '] ' . self::interpolate((string) $message, $context), 0);
     }
 }

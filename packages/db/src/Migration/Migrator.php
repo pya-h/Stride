@@ -9,6 +9,9 @@ use Stride\Db\Database;
 
 final class Migrator
 {
+    /** @var array<string, Migration> loaded PHP migrations, keyed by real path (named classes cannot be re-required) */
+    private static array $loadedMigrations = [];
+
     public function __construct(
         private readonly Database $db,
         private readonly string $path,
@@ -21,12 +24,19 @@ final class Migrator
         $this->ensureTable();
         $applied = $this->applied();
         $status = [];
-        foreach ($this->files() as $name => $file) {
+        $files = $this->files();
+        foreach ($files as $name => $file) {
             $status[] = [
                 'name' => $name,
                 'batch' => $applied[$name] ?? null,
                 'status' => isset($applied[$name]) ? 'applied' : 'pending',
             ];
+        }
+        // Applied migrations whose files were deleted must stay visible.
+        foreach ($applied as $name => $batch) {
+            if (!isset($files[$name])) {
+                $status[] = ['name' => $name, 'batch' => $batch, 'status' => 'missing'];
+            }
         }
         return $status;
     }
@@ -142,22 +152,28 @@ final class Migrator
         return (is_int($max) || is_string($max) ? (int) $max : 0) + 1;
     }
 
-    /** @return array<string, string> name => absolute path */
+    /** @return array<string, string> name => absolute path, ordered by file name */
     private function files(): array
     {
         if (!is_dir($this->path)) {
             return [];
         }
-        $files = glob(rtrim($this->path, '/') . '/*.{sql,php}', GLOB_BRACE) ?: [];
-        sort($files);
+        // DirectoryIterator instead of glob('*.{sql,php}'): GLOB_BRACE is
+        // unavailable on some platforms (e.g. macOS/BSD glob), which would
+        // silently find no migrations there.
         $out = [];
-        foreach ($files as $file) {
-            if (!is_file($file)) {
+        foreach (new \DirectoryIterator($this->path) as $item) {
+            if (!$item->isFile()) {
                 continue;
             }
-            $name = basename($file);
-            $out[$name] = $file;
+            $extension = strtolower($item->getExtension());
+            if ($extension !== 'sql' && $extension !== 'php') {
+                continue;
+            }
+            $out[$item->getFilename()] = $item->getPathname();
         }
+        ksort($out, SORT_STRING);
+
         return $out;
     }
 
@@ -165,13 +181,17 @@ final class Migrator
     {
         $ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
         if ($ext === 'php') {
+            $key = realpath($file) ?: $file;
+            if (isset(self::$loadedMigrations[$key])) {
+                return self::$loadedMigrations[$key];
+            }
             $migration = require $file;
             if ($migration instanceof Migration) {
-                return $migration;
+                return self::$loadedMigrations[$key] = $migration;
             }
             if (is_object($migration) && method_exists($migration, 'up') && method_exists($migration, 'down')) {
-                /** @var Migration */
-                return $migration;
+                /** @var Migration $migration */
+                return self::$loadedMigrations[$key] = $migration;
             }
             throw new RuntimeException('PHP migration must return a Migration instance: ' . $file);
         }
@@ -186,12 +206,13 @@ final class Migrator
         $sql = (string) file_get_contents($file);
         [$up, $down] = $this->splitSql($sql, $file);
 
-        return new class ($up, $down) implements Migration {
+        return new class (basename($file), $up, $down) implements Migration {
             /**
              * @param list<string> $up
              * @param list<string> $down
              */
             public function __construct(
+                private readonly string $name,
                 private readonly array $up,
                 private readonly array $down,
             ) {}
@@ -205,6 +226,11 @@ final class Migrator
 
             public function down(Database $db): void
             {
+                if ($this->down === []) {
+                    // Rolling back would only delete the ledger row while
+                    // leaving the schema changed. Refuse loudly instead.
+                    throw new RuntimeException('SQL migration has no down statements, refusing to roll back: ' . $this->name);
+                }
                 foreach ($this->down as $statement) {
                     $db->execute($statement);
                 }
@@ -245,18 +271,115 @@ final class Migrator
         return [$upSql, $downSql];
     }
 
-    /** @return list<string> */
+    /**
+     * Split a SQL script on top-level semicolons. Semicolons inside quotes
+     * or comments do not split, and neither do the ones inside a
+     * BEGIN ... END block (triggers/procedures), tracked by keyword depth.
+     *
+     * @return list<string>
+     */
     private function statements(string $sql): array
     {
-        $parts = preg_split('/;\s*(?:\R|$)/', trim($sql)) ?: [];
-        $out = [];
-        foreach ($parts as $part) {
-            $stmt = trim($part);
-            if ($stmt !== '') {
-                $out[] = $stmt;
+        $statements = [];
+        $buffer = '';
+        $length = strlen($sql);
+        $quote = null; // "'", '"', '`', or null
+        $inLineComment = false;
+        $inBlockComment = false;
+        $blockDepth = 0;
+        $word = '';
+
+        for ($i = 0; $i < $length; $i++) {
+            $char = $sql[$i];
+            $next = $sql[$i + 1] ?? '';
+
+            if ($inLineComment) {
+                $buffer .= $char;
+                if ($char === "\n") {
+                    $inLineComment = false;
+                }
+                continue;
             }
+            if ($inBlockComment) {
+                $buffer .= $char;
+                if ($char === '*' && $next === '/') {
+                    $buffer .= $next;
+                    $i++;
+                    $inBlockComment = false;
+                }
+                continue;
+            }
+            if ($quote !== null) {
+                $buffer .= $char;
+                if ($char === $quote) {
+                    if ($next === $quote) {
+                        // doubled quote = escaped quote inside the literal
+                        $buffer .= $next;
+                        $i++;
+                    } else {
+                        $quote = null;
+                    }
+                }
+                continue;
+            }
+
+            if ($char === "'" || $char === '"' || $char === '`') {
+                $blockDepth = self::blockDepthAfterWord($word, $blockDepth);
+                $word = '';
+                $quote = $char;
+                $buffer .= $char;
+                continue;
+            }
+            if ($char === '-' && $next === '-') {
+                $blockDepth = self::blockDepthAfterWord($word, $blockDepth);
+                $word = '';
+                $inLineComment = true;
+                $buffer .= $char;
+                continue;
+            }
+            if ($char === '/' && $next === '*') {
+                $blockDepth = self::blockDepthAfterWord($word, $blockDepth);
+                $word = '';
+                $inBlockComment = true;
+                $buffer .= $char;
+                continue;
+            }
+            if (ctype_alpha($char) || $char === '_') {
+                $word .= $char;
+                $buffer .= $char;
+                continue;
+            }
+            $blockDepth = self::blockDepthAfterWord($word, $blockDepth);
+            $word = '';
+            if ($char === ';' && $blockDepth === 0) {
+                $statement = trim($buffer);
+                if ($statement !== '') {
+                    $statements[] = $statement;
+                }
+                $buffer = '';
+                continue;
+            }
+            $buffer .= $char;
         }
-        return $out;
+        $statement = trim($buffer);
+        if ($statement !== '') {
+            $statements[] = $statement;
+        }
+
+        return $statements;
+    }
+
+    private static function blockDepthAfterWord(string $word, int $depth): int
+    {
+        $upper = strtoupper($word);
+        if ($upper === 'BEGIN') {
+            return $depth + 1;
+        }
+        if ($upper === 'END' && $depth > 0) {
+            return $depth - 1;
+        }
+
+        return $depth;
     }
 
     private function tableName(): string

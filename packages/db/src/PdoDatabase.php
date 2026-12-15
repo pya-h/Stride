@@ -160,14 +160,16 @@ final class PdoDatabase implements Database
         $attempt = 0;
         do {
             $attempt++;
+            $executed = false;
             try {
                 $stmt = $this->connection()->prepare($sql);
                 $this->bind($stmt, $params);
+                $executed = true; // retrying past this point could apply a write twice
                 $stmt->execute();
                 return $read($stmt);
             } catch (PDOException $e) {
                 $inTx = $this->inTransaction;
-                $canRetry = $attempt === 1 && !$inTx && $this->isConnectionLost($e);
+                $canRetry = $attempt === 1 && !$executed && !$inTx && $this->isConnectionLost($e);
                 if ($canRetry) {
                     $this->disconnect();
                     continue;
@@ -186,6 +188,14 @@ final class PdoDatabase implements Database
         $i = 1;
         foreach ($params as $key => $value) {
             $name = $positional ? $i++ : (is_string($key) && str_starts_with($key, ':') ? $key : ':' . (string) $key);
+            // Normalize rich PHP values to bindable scalars.
+            if ($value instanceof \BackedEnum) {
+                $value = $value->value;
+            } elseif ($value instanceof \DateTimeInterface) {
+                $value = $value->format('Y-m-d H:i:s.u');
+            } elseif ($value instanceof \Stringable) {
+                $value = (string) $value;
+            }
             $type = match (true) {
                 is_int($value) => PDO::PARAM_INT,
                 is_bool($value) => PDO::PARAM_BOOL,

@@ -37,12 +37,22 @@ final class FileCache implements Cache
 
             return $default;
         }
+        if (self::containsIncompleteClass($entry['value'])) {
+            return $default;
+        }
 
         return $entry['value'];
     }
 
     public function set(string $key, mixed $value, null|int|\DateInterval $ttl = null): bool
     {
+        // Entries are read back with allowed_classes=false (a cache file must
+        // not become an object-injection vector), so objects/resources can
+        // never round-trip. Reject them instead of storing corrupt data.
+        if (!self::isStorable($value)) {
+            return false;
+        }
+
         $data = serialize([
             'value' => $value,
             'expires' => self::expiration($ttl),
@@ -93,6 +103,9 @@ final class FileCache implements Cache
 
             return false;
         }
+        if (self::containsIncompleteClass($entry['value'])) {
+            return false;
+        }
 
         return true;
     }
@@ -111,6 +124,37 @@ final class FileCache implements Cache
     private function file(string $key): string
     {
         return $this->directory . '/' . md5($key) . '.cache';
+    }
+
+    private static function containsIncompleteClass(mixed $value): bool
+    {
+        if ($value instanceof \__PHP_Incomplete_Class) {
+            return true;
+        }
+        if (is_array($value)) {
+            foreach ($value as $item) {
+                if (self::containsIncompleteClass($item)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static function isStorable(mixed $value): bool
+    {
+        if (is_array($value)) {
+            foreach ($value as $item) {
+                if (!self::isStorable($item)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return !is_object($value) && !is_resource($value);
     }
 
     private static function expiration(null|int|\DateInterval $ttl): ?int

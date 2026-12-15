@@ -38,12 +38,20 @@ final class CacheFactory
 
     private static function redisClient(Config $config): \Redis
     {
-        $host = $config->string('cache.host');
+        $host = $config->string('cache.host', '127.0.0.1');
         $port = $config->int('cache.port', 6379);
 
-        return new \Redis([
-            'host' => $host,
-            'port' => $port,
-        ]);
+        $client = new \Redis();
+        $client->connect($host, $port);
+        $password = $config->get('cache.password');
+        if (is_string($password) && $password !== '') {
+            $client->auth($password);
+        }
+        $database = $config->get('cache.database');
+        if (is_int($database) && $database > 0) {
+            $client->select($database);
+        }
+
+        return $client;
     }
 }

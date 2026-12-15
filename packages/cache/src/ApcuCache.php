@@ -28,13 +28,19 @@ final class ApcuCache implements Cache
             throw new \RuntimeException('The apcu extension is not loaded.');
         }
 
-        $ttlSeconds = null;
+        $ttlSeconds = 0;
         if ($ttl !== null) {
-            $expires = self::expiration($ttl);
-            $ttlSeconds = max(0, $expires - time());
+            $ttlSeconds = self::expiration($ttl) - time();
+            if ($ttlSeconds <= 0) {
+                // An already-expired TTL means "store nothing" (0 would mean
+                // "never expire" to apcu_store).
+                apcu_delete($key);
+
+                return true;
+            }
         }
 
-        return apcu_store($key, $value, $ttlSeconds ?? 0);
+        return apcu_store($key, $value, $ttlSeconds);
     }
 
     public function delete(string $key): bool

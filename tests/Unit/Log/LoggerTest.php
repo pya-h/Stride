@@ -94,3 +94,46 @@ test('log: core src has no references to optional log package', function (): voi
         assertFalse(str_contains($contents, 'Stride\\Log\\'), 'core src must not reference Stride\\Log: ' . $file->getPathname());
     }
 });
+
+test('log: stream logger interpolates context and rejects bad levels', function (): void {
+    $dir = tempDirectory('log-interpolate');
+    $stream = fopen($dir . '/log.txt', 'w+');
+    if (!is_resource($stream)) {
+        fail('cannot open stream');
+    }
+    $logger = new StreamLogger($stream);
+    $logger->info('User {id} did {action}', ['id' => 42, 'action' => 'login']);
+    $err = assertThrows(\InvalidArgumentException::class, static function () use ($logger): void {
+        $logger->log('bogus-level', 'x');
+    });
+    assertTrue(str_contains($err->getMessage(), 'Invalid log level'));
+    rewind($stream);
+    $contents = (string) stream_get_contents($stream);
+    assertContains('User 42 did login', $contents);
+    fclose($stream);
+});
+
+test('log: json logger sanitizes context instead of throwing', function (): void {
+    $dir = tempDirectory('log-json-sanitize');
+    $stream = fopen($dir . '/log.json', 'w+');
+    if (!is_resource($stream)) {
+        fail('cannot open stream');
+    }
+    $logger = new JsonLogger($stream);
+    $resource = fopen('php://temp', 'r');
+    $logger->error('failed {code}', [
+        'code' => 7,
+        'exception' => new RuntimeException('boom'),
+        'handle' => $resource,
+        'object' => new stdClass(),
+    ]);
+    if (is_resource($resource)) {
+        fclose($resource);
+    }
+    rewind($stream);
+    $data = json_decode(trim((string) stream_get_contents($stream)), true);
+    assertSame('failed 7', $data['message'] ?? null);
+    assertSame('boom', $data['context']['exception']['message'] ?? null);
+    assertSame('[resource]', $data['context']['handle'] ?? null);
+    fclose($stream);
+});

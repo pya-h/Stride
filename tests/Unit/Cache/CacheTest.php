@@ -126,3 +126,22 @@ test('cache: file adapter expires zero-second TTL', function (): void {
     assertFalse($cache->has('k'));
     assertNull($cache->get('k'));
 });
+
+test('cache: file adapter rejects objects instead of corrupting them', function (): void {
+    $dir = tempDirectory('cache-file-object');
+    $cache = new FileCache($dir);
+    assertFalse($cache->set('object', new stdClass()));
+    assertFalse($cache->set('nested', ['a' => [new stdClass()]]));
+    assertNull($cache->get('object'));
+    assertTrue($cache->set('list', ['a' => [1, 2]]));
+    assertSame(['a' => [1, 2]], $cache->get('list'));
+});
+
+test('cache: file adapter returns default for legacy object payloads', function (): void {
+    $dir = tempDirectory('cache-file-legacy');
+    $cache = new FileCache($dir);
+    $legacy = $dir . '/' . md5('legacy') . '.cache';
+    file_put_contents($legacy, serialize(['value' => new stdClass(), 'expires' => null]));
+    assertSame('fallback', $cache->get('legacy', 'fallback'));
+    assertFalse($cache->has('legacy'), 'legacy object payload must not count as a hit');
+});

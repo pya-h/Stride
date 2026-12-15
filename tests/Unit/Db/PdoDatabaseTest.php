@@ -158,3 +158,20 @@ test('db: core src has no references to optional db package', function (): void 
         assertFalse(str_contains($contents, 'Stride\\Db\\'), 'core src must not reference Stride\\Db: ' . $file->getPathname());
     }
 });
+
+enum StrideReviewSuit: string
+{
+    case Hearts = 'hearts';
+}
+
+test('db: binds backed enums and DateTime values', function (): void {
+    $db = db();
+    $db->execute('CREATE TABLE t (id INTEGER PRIMARY KEY, suit TEXT, at TEXT)');
+    $db->execute('INSERT INTO t (suit, at) VALUES (?, ?)', [
+        StrideReviewSuit::Hearts,
+        new DateTimeImmutable('2026-01-02 03:04:05'),
+    ]);
+    $row = $db->fetchOne('SELECT suit, at FROM t WHERE id = 1');
+    assertSame('hearts', $row['suit'] ?? null);
+    assertTrue(str_starts_with((string) ($row['at'] ?? ''), '2026-01-02 03:04:05'));
+});

@@ -84,7 +84,11 @@ final class DbCommandProvider implements CommandProvider
             return 0;
         }
         foreach ($rows as $row) {
-            $state = $row['status'] === 'applied' ? '[applied]' : '[pending]';
+            $state = match ($row['status']) {
+                'applied' => '[applied]',
+                'missing' => '[missing file]',
+                default => '[pending]',
+            };
             $batch = $row['batch'] !== null ? ' batch ' . $row['batch'] : '';
             echo $state . $batch . ' ' . $row['name'] . "\n";
         }
@@ -116,6 +120,14 @@ final class DbCommandProvider implements CommandProvider
         }
 
         $file = $dir . '/' . gmdate('Ymd_His') . '_' . $slug . '.sql';
+        // Never overwrite an existing migration (two makes in one second).
+        $unique = $file;
+        $suffix = 2;
+        while (is_file($unique)) {
+            $unique = $dir . '/' . gmdate('Ymd_His') . '_' . $slug . '_' . $suffix . '.sql';
+            $suffix++;
+        }
+        $file = $unique;
         $template = "-- migrate:up\n-- Name: {$slug}\n-- migrate:down\n";
         if (file_put_contents($file, $template) === false) {
             fwrite(STDERR, 'error: cannot write ' . $file . "\n");

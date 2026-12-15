@@ -10,7 +10,7 @@ the package pay for it.
 'database' => [
     'default' => 'app',
     'connections' => [
-        'app' => ['dsn' => 'sqlite::memory:'], // use a file DSN for persistence
+        'app' => ['dsn' => 'sqlite:' . dirname(__DIR__) . '/var/app.sqlite'],
     ],
 ],
 ```

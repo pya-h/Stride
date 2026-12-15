@@ -20,12 +20,18 @@ final class RedisCache implements Cache
     public function set(string $key, mixed $value, null|int|\DateInterval $ttl = null): bool
     {
         if ($ttl === null) {
-            return $this->client->set($key, $value);
+            return (bool) $this->client->set($key, $value);
         }
 
-        $seconds = max(0, self::expiration($ttl) - time());
+        $seconds = self::expiration($ttl) - time();
+        if ($seconds <= 0) {
+            // SETEX rejects a 0 timeout; an expired TTL stores nothing.
+            $this->client->del($key);
 
-        return $this->client->setex($key, $seconds, $value);
+            return true;
+        }
+
+        return (bool) $this->client->setex($key, $seconds, $value);
     }
 
     public function delete(string $key): bool
@@ -35,7 +41,8 @@ final class RedisCache implements Cache
 
     public function has(string $key): bool
     {
-        return $this->client->exists($key);
+        // phpredis exists() returns the key count (int), not a bool.
+        return (bool) $this->client->exists($key);
     }
 
     public function clear(): bool

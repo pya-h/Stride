@@ -372,6 +372,8 @@ function benchStartApp(string $app, string $appRoot, string $runtime, int $fpmWo
             throw new RuntimeException("cannot start php -S for {$app}");
         }
         fclose($pipes[0]);
+        fclose($stdout);
+        fclose($stderr);
 
         return ['url' => 'http://127.0.0.1:' . $port, 'processes' => [$process], 'runDir' => $runDir];
     }
@@ -396,7 +398,14 @@ function benchStartApp(string $app, string $appRoot, string $runtime, int $fpmWo
             }
         }
     }
-    $fpmBin = trim((string) shell_exec('command -v php-fpm8.4 2>/dev/null')) ?: trim((string) shell_exec('command -v php-fpm 2>/dev/null'));
+    $fpmBin = '';
+    foreach (['php-fpm' . PHP_MAJOR_VERSION . '.' . PHP_MINOR_VERSION, 'php-fpm'] as $candidate) {
+        $found = trim((string) shell_exec('command -v ' . escapeshellarg($candidate) . ' 2>/dev/null'));
+        if ($found !== '' && is_executable($found)) {
+            $fpmBin = $found;
+            break;
+        }
+    }
     $nginxBin = trim((string) shell_exec('command -v nginx 2>/dev/null'));
     if ($fpmBin === '' || !is_executable($fpmBin)) {
         throw new RuntimeException('php-fpm binary not found (install php-fpm8.4 or use --runtime=builtin)');
@@ -501,6 +510,8 @@ function benchStartApp(string $app, string $appRoot, string $runtime, int $fpmWo
         throw new RuntimeException("cannot start php-fpm for {$app}");
     }
     fclose($fpmPipes[0]);
+    fclose($fpmOut);
+    fclose($fpmErr);
 
     $nginxOut = fopen($runDir . '/nginx.out', 'w');
     $nginxErr = fopen($runDir . '/nginx.err', 'w');
@@ -510,6 +521,8 @@ function benchStartApp(string $app, string $appRoot, string $runtime, int $fpmWo
         throw new RuntimeException("cannot start nginx for {$app}");
     }
     fclose($nginxPipes[0]);
+    fclose($nginxOut);
+    fclose($nginxErr);
 
     return ['url' => 'http://127.0.0.1:' . $httpPort, 'processes' => [$nginx, $fpm], 'runDir' => $runDir];
 }
@@ -679,8 +692,10 @@ function benchAggregate(array $runs): array
     $sorted = $rates;
     sort($sorted);
     $count = count($sorted);
-    $median = $count === 0 ? 0.0 : $sorted[intdiv($count, 2)] * (isset($sorted[$count - 1]) ? 1.0 : 1.0);
-    if ($count % 2 === 0 && $count >= 2) {
+    $median = 0.0;
+    if ($count % 2 === 1) {
+        $median = $sorted[intdiv($count, 2)];
+    } elseif ($count >= 2) {
         $median = ($sorted[intdiv($count, 2) - 1] + $sorted[intdiv($count, 2)]) / 2;
     }
     $mean = $count === 0 ? 0.0 : array_sum($rates) / $count;
@@ -939,7 +954,7 @@ function benchMain(array $argv): int
     }
 
     $wrkBin = trim((string) shell_exec('command -v wrk 2>/dev/null'));
-    if ($wrkBin === '' || !is_executable($wrkBin)) {
+    if (!$options['onlyVerify'] && ($wrkBin === '' || !is_executable($wrkBin))) {
         throw new RuntimeException('wrk not found: install wrk (see bench/README.md)');
     }
 
@@ -969,7 +984,7 @@ function benchMain(array $argv): int
             'fpm_workers' => $options['fpmWorkers'],
         ],
         'environment' => benchEnvironment($repo, $options['apps']),
-        'out_dir' => $outDir,
+        'out_dir' => basename($outDir),
         'apps' => [],
     ];
 

@@ -9,6 +9,7 @@ use Psr\Log\LoggerTrait;
 final class JsonLogger implements Logger
 {
     use LoggerTrait;
+    use LogFormatting;
 
     /** @var resource */
     private $stream;
@@ -38,11 +39,12 @@ final class JsonLogger implements Logger
     public function log($level, string|\Stringable $message, array $context = []): void
     {
         $data = [
-            'level' => (string) $level,
-            'message' => (string) $message,
-            'context' => $context,
+            'level' => self::assertValidLevel($level),
+            'message' => self::interpolate((string) $message, $context),
+            'context' => self::sanitizeContext($context),
         ];
 
-        fwrite($this->stream, json_encode($data, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n");
+        $encoded = json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+        fwrite($this->stream, (is_string($encoded) ? $encoded : '{}') . "\n");
     }
 }

@@ -11,8 +11,9 @@ return [
         'default' => 'app',
         'connections' => [
             'app' => [
-                // in-memory SQLite for a zero-setup example; use a file DSN for persistence
-                'dsn' => 'sqlite::memory:',
+                // File-backed SQLite: an :memory: database would be a fresh
+                // empty database on every request under PHP-FPM.
+                'dsn' => 'sqlite:' . dirname(__DIR__) . '/var/app.sqlite',
             ],
         ],
     ],

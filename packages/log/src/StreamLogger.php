@@ -9,6 +9,7 @@ use Psr\Log\LoggerTrait;
 final class StreamLogger implements Logger
 {
     use LoggerTrait;
+    use LogFormatting;
 
     /** @var resource */
     private $stream;
@@ -37,7 +38,8 @@ final class StreamLogger implements Logger
 
     public function log($level, string|\Stringable $message, array $context = []): void
     {
-        $line = sprintf("[%s] %s\n", (string) $level, (string) $message);
+        $level = self::assertValidLevel($level);
+        $line = sprintf("[%s] %s\n", $level, self::interpolate((string) $message, $context));
         fwrite($this->stream, $line);
     }
 }
