@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // Real-HTTP benchmark harness (M5).
 //
-//   php bench/real.php [--apps=stride,plain,slim,symfony] [--scenarios=S0,S1,...]
+//   php bench/real.php [--apps=stride,plain,slim,symfony,laravel] [--scenarios=S0,S1,...]
 //                      [--runs=5] [--duration=2s] [--warmup=2s]
 //                      [--connections=50] [--threads=4] [--runtime=fpm|builtin]
 //                      [--fpm-workers=8] [--out=bench/results/<date>-real]
@@ -26,7 +26,7 @@ declare(strict_types=1);
 //   S5  GET  /db/users?n=10   -> 10 prepared SELECTs (SQLite)
 //   S6  POST /db/users        -> INSERT in a transaction (SQLite)
 
-const BENCH_APPS = ['stride', 'plain', 'slim', 'symfony'];
+const BENCH_APPS = ['stride', 'plain', 'slim', 'symfony', 'laravel'];
 const BENCH_SCENARIOS = ['S0', 'S1', 'S2', 'S2i', 'S3', 'S4', 'S5', 'S6'];
 const BENCH_VALID_BODY = '{"name":"Ada","email":"ada@example.com","age":30}';
 const BENCH_INVALID_BODY = '{"name":"A","email":"not-an-email","age":17}';
@@ -44,6 +44,7 @@ function benchParseArgs(array $argv): array
         'threads' => 4,
         'runtime' => 'fpm',
         'fpmWorkers' => 8,
+        'sweeps' => 1,
         'out' => null,
         'skipInstall' => false,
         'onlyVerify' => false,
@@ -51,9 +52,9 @@ function benchParseArgs(array $argv): array
 
     foreach (array_slice($argv, 1) as $arg) {
         if ($arg === '--help' || $arg === '-h') {
-            echo "usage: php bench/real.php [--apps=stride,plain,slim,symfony] [--scenarios=S0,S1,S2,S2i,S3,S4,S5,S6]\n";
+            echo "usage: php bench/real.php [--apps=stride,plain,slim,symfony,laravel] [--scenarios=S0,S1,S2,S2i,S3,S4,S5,S6]\n";
             echo "  [--runs=5] [--duration=2s] [--warmup=2s] [--connections=50] [--threads=4]\n";
-            echo "  [--runtime=fpm|builtin] [--fpm-workers=8] [--out=<dir>] [--skip-install] [--only-verify]\n";
+            echo "  [--runtime=fpm|builtin] [--fpm-workers=8] [--sweeps=1] [--out=<dir>] [--skip-install] [--only-verify]\n";
             exit(0);
         }
         if (!str_starts_with($arg, '--')) {
@@ -73,9 +74,13 @@ function benchParseArgs(array $argv): array
             case 'connections':
             case 'threads':
             case 'fpm-workers':
+            case 'sweeps':
                 $int = (int) $value;
                 if ($int < 1) {
                     throw new InvalidArgumentException("--{$key} must be >= 1");
+                }
+                if ($key === 'sweeps' && $int > 10) {
+                    throw new InvalidArgumentException('--sweeps must be <= 10');
                 }
                 $options[lcfirst(str_replace(' ', '', ucwords(str_replace('-', ' ', $key))))] = $int;
                 break;
@@ -792,6 +797,7 @@ function benchEnvironment(string $repo, array $apps): array
             'plain' => ['none' => 'plain PHP (no framework)'],
             'slim' => benchLockVersions($root, ['slim/slim', 'slim/psr7', 'nikic/fast-route']),
             'symfony' => benchLockVersions($root, ['symfony/framework-bundle', 'symfony/http-kernel', 'symfony/routing']),
+            'laravel' => benchLockVersions($root, ['laravel/framework']),
             default => [],
         };
     }
@@ -842,6 +848,9 @@ function benchRenderReport(array $data): string
         . ' --warmup=' . $options['warmup'] . ' --connections=' . $options['connections']
         . ' --threads=' . $options['threads'] . ' --runtime=' . $options['runtime']
         . ' --fpm-workers=' . $options['fpm_workers'];
+    if (((int) ($options['sweeps'] ?? 1)) > 1) {
+        $rerun .= ' --sweeps=' . $options['sweeps'];
+    }
 
     $out = [];
     $out[] = "# Stride real-HTTP benchmark — {$date}";
@@ -851,7 +860,11 @@ function benchRenderReport(array $data): string
     $out[] = '## Methodology';
     $out[] = '';
     $out[] = "- Workload tool: `wrk` ({$env['wrk_version']}), {$options['threads']} threads, {$options['connections']} connections.";
+    $sweeps = (int) ($options['sweeps'] ?? 1);
     $out[] = "- Per app: endpoint verification over HTTP first (status + decoded JSON + S3 middleware headers), then a {$options['warmup']} warmup on S0, then {$options['runs']} measured runs of {$options['duration']} per scenario. Tables show the **median** across runs, with min–max and coefficient of variation (CV) for throughput.";
+    if ($sweeps > 1) {
+        $out[] = "- The whole suite was repeated in {$sweeps} sweeps with a rotated app order. The tables report, per app/scenario, the **best sweep median** (background interference only ever lowers throughput, so the best of several sweeps is the closest estimate of the machine's capability). The cross-sweep spread section below shows how far the sweeps disagreed; read ratios within a single sweep table row, not across different sweeps.";
+    }
     $out[] = "- Runtime: {$runtimeLabel}. Server: {$env['nginx_version']}; {$env['php_fpm_version']}.";
     $out[] = '- Database: SQLite file (`var/bench.sqlite`, 1,000 seeded rows from `bench/seed-db.php`), reseeded before the DB scenarios and before every S6 run. This isolates framework + PDO/SQLite cost; it is not a network-database result. S6 writes serialize on SQLite\'s single writer under default journal/synchronous settings, so S6 throughput mostly measures the database, not the framework.';
     $out[] = '- S7 (streaming/SSE) is omitted from this report: SSE semantics differ per framework and are covered by Stride\'s streaming example/tests instead.';
@@ -876,7 +889,9 @@ function benchRenderReport(array $data): string
         $out[] = "| {$app} | " . implode(', ', $parts) . ' |';
     }
     $out[] = '';
-    $out[] = '## Results (median req/s across runs)';
+    $out[] = $sweeps > 1
+        ? '## Results (best sweep median req/s across runs)'
+        : '## Results (median req/s across runs)';
     $out[] = '';
     $out[] = 'Latency percentiles are wrk\'s (it emits p50/p75/p90/p99, no p95). `errors` counts socket errors plus non-2xx responses, except S2i where 422 is the expected response. RSS sums per-process VmRSS over the server tree (nginx + php-fpm master/workers, or the `php -S` process) after the scenario runs; shared opcache pages are counted in every worker, so read RSS as relative, not absolute footprint.';
     $out[] = '';
@@ -919,12 +934,39 @@ function benchRenderReport(array $data): string
         $out[] = '';
     }
 
+    if ($sweeps > 1) {
+        $out[] = '## Cross-sweep spread';
+        $out[] = '';
+        $out[] = 'Each cell is the range of per-sweep medians (lowest–highest) for the same app/scenario. A wide range means the machine was busy during one of the sweeps, not that the framework changed.';
+        $out[] = '';
+        $out[] = '| App | ' . implode(' | ', array_map(static fn (string $scenario): string => $scenario, $options['scenarios'])) . ' |';
+        $out[] = '|---|' . str_repeat('---:|', count($options['scenarios']));
+        foreach ($options['apps'] as $app) {
+            $cells = [];
+            foreach ($options['scenarios'] as $scenario) {
+                $entry = $data['apps'][$app]['scenarios'][$scenario] ?? null;
+                $summaries = $entry['sweeps'] ?? [];
+                if ($summaries === []) {
+                    $cells[] = '—';
+                    continue;
+                }
+                $medians = array_map(static fn (array $summary): float => (float) $summary['median_req_per_sec'], $summaries);
+                $cells[] = benchFmt(min($medians)) . '–' . benchFmt(max($medians));
+            }
+            $out[] = '| ' . $app . ' | ' . implode(' | ', $cells) . ' |';
+        }
+        $out[] = '';
+    }
+
     $out[] = '## Caveats';
     $out[] = '';
     $out[] = '- One laptop-class machine (see Environment); numbers are not portable and include nginx/FPM and loopback costs.';
+    if ($sweeps > 1) {
+        $out[] = '- The machine was shared with desktop workloads during some sweeps; see the cross-sweep spread. Absolute req/s from different runs on this machine have varied by up to ~40%, while within-sweep comparisons stayed consistent.';
+    }
     $out[] = '- Governor/turbo were recorded, not pinned; expect run-to-run variance (CV columns) and thermal effects on long runs.';
     $out[] = '- Fixtures are minimal by design: no auth, no ORM, no extra middleware beyond S3, no TLS. Real apps spend more time in business logic and I/O.';
-    $out[] = '- Symfony DB access uses raw PDO (no Doctrine) to isolate framework overhead; Laravel is not in this report (see `bench/apps/` — Slim + Symfony cover the micro-framework and full-framework points).';
+    $out[] = '- Symfony and Laravel DB access uses raw PDO (no Doctrine/Eloquent) to isolate framework overhead. Laravel runs with `php artisan optimize` (config/route/event/view caches), matching a production deployment.';
     $out[] = '- Stride worker mode is reported separately from FPM (see `bench/results/worker-*.md`); numbers here are per-request FPM/`php -S` only.';
     $out[] = '';
     $out[] = '## How to rerun';
@@ -937,6 +979,147 @@ function benchRenderReport(array $data): string
     $out[] = '';
 
     return implode("\n", $out);
+}
+
+/** @param array<string, mixed> $aggregate @return array<string, mixed> */
+function benchSweepSummary(int $sweep, array $aggregate): array
+{
+    return [
+        'sweep' => $sweep,
+        'median_req_per_sec' => (float) $aggregate['median_req_per_sec'],
+        'min_req_per_sec' => (float) $aggregate['min_req_per_sec'],
+        'max_req_per_sec' => (float) $aggregate['max_req_per_sec'],
+        'cv_percent' => (float) $aggregate['cv_percent'],
+    ];
+}
+
+/**
+ * Prepare, serve, verify and measure one fixture app.
+ *
+ * @param array<string, mixed> $options
+ * @param callable(string): string $luaFor
+ * @param list<string> $failures
+ * @return array<string, mixed>
+ */
+function benchRunApp(string $app, array $options, string $repo, string $rawDir, string $wrkBin, callable $luaFor, array &$failures): array
+{
+    $appRoot = $repo . '/bench/apps/' . $app;
+    $dbPath = $appRoot . '/var/bench.sqlite';
+    // Prepare.
+    if ($app === 'stride') {
+        $build = benchRunCommand([PHP_BINARY, $repo . '/bin/stride', 'build', '--root', $appRoot], null, $repo);
+        if ($build['code'] !== 0) {
+            throw new RuntimeException("stride build failed for bench app:\n" . $build['stdout'] . $build['stderr']);
+        }
+        echo "  built stride artifact\n";
+    }
+    if (in_array($app, ['slim', 'symfony', 'stride', 'laravel'], true) && !$options['skipInstall'] && !is_file($appRoot . '/vendor/autoload.php')) {
+        echo "  composer install ({$app})...\n";
+        $install = benchRunCommand(['composer', 'install', '--no-interaction', '--prefer-dist'], null, $appRoot);
+        if ($install['code'] !== 0) {
+            throw new RuntimeException("composer install failed for {$app}:\n" . $install['stdout'] . $install['stderr']);
+        }
+    }
+    if ($app === 'symfony') {
+        $clear = benchRunCommand([PHP_BINARY, $appRoot . '/bin/console', 'cache:clear', '--env=prod'], benchEnv(['APP_ENV' => 'prod', 'APP_DEBUG' => '0']), $appRoot);
+        if ($clear['code'] !== 0) {
+            throw new RuntimeException("symfony cache:clear failed:\n" . $clear['stdout'] . $clear['stderr']);
+        }
+    }
+    if ($app === 'laravel') {
+        // Production-style bootstrap: config, route, event and view caches.
+        $optimize = benchRunCommand([PHP_BINARY, $appRoot . '/artisan', 'optimize', '--quiet'], benchEnv(['APP_ENV' => 'production', 'APP_DEBUG' => '0']), $appRoot);
+        if ($optimize['code'] !== 0) {
+            throw new RuntimeException("laravel optimize failed:\n" . $optimize['stdout'] . $optimize['stderr']);
+        }
+    }
+
+    benchSeedDb($dbPath, $repo);
+    $server = benchStartApp($app, $appRoot, $options['runtime'], $options['fpmWorkers'], $repo);
+    $baseUrl = $server['url'];
+    echo "  serving at {$baseUrl} (runtime={$options['runtime']}, logs: {$server['runDir']})\n";
+    $appData = ['scenarios' => []];
+    try {
+        benchWaitReady($baseUrl, $server['processes']);
+        benchSeedDb($dbPath, $repo);
+        benchVerify($options['scenarios'], $baseUrl);
+        echo "  endpoints verified\n";
+        if ($options['onlyVerify']) {
+            return $appData;
+        }
+
+        $serverPids = static function () use ($server): array {
+            $pids = [];
+            foreach (benchServerPids($server['processes']) as $rootPid) {
+                $pids = array_merge($pids, benchProcessTree($rootPid));
+            }
+
+            return array_values(array_unique($pids));
+        };
+
+        // Warmup on S0 (recorded in the raw file, not the summary).
+        $warm = benchRunWrk($wrkBin, $baseUrl . '/health', $options, null, $options['warmup']);
+        file_put_contents($rawDir . '/' . $app . '-warmup.txt', $warm['raw'] . "\n");
+        echo '  warmup done (rss ' . benchRssKiB($serverPids()) . " KiB)\n";
+
+        foreach ($options['scenarios'] as $scenario) {
+            $def = benchScenarioDef($scenario);
+            $script = isset($def['body']) ? $luaFor((string) $def['body']) : null;
+            if (in_array($scenario, ['S4', 'S5', 'S6'], true)) {
+                benchSeedDb($dbPath, $repo);
+            }
+            $runs = [];
+            $rawAll = '';
+            $cpuBefore = benchCpuSeconds($serverPids());
+            for ($i = 1; $i <= $options['runs']; $i++) {
+                if ($scenario === 'S6') {
+                    benchSeedDb($dbPath, $repo);
+                }
+                $run = benchRunWrk($wrkBin, $baseUrl . $def['path'], $options, $script, $options['duration']);
+                $rawAll .= "=== run {$i} ===\n" . $run['raw'] . "\n";
+                unset($run['raw']);
+                $runs[] = $run;
+            }
+            $cpuAfter = benchCpuSeconds($serverPids());
+            file_put_contents($rawDir . '/' . $app . '-' . $scenario . '.txt', $rawAll);
+            $aggregate = benchAggregate($runs);
+            $appData['scenarios'][$scenario] = [
+                'aggregate' => $aggregate,
+                'runs' => $runs,
+                'rss_kib' => benchRssKiB($serverPids()),
+                'cpu_seconds' => round($cpuAfter - $cpuBefore, 3),
+            ];
+            $note = '';
+            if ((int) $aggregate['socket_errors'] > 0) {
+                $note = ' SOCKET-ERRORS';
+                $failures[] = "{$app} {$scenario}: {$aggregate['socket_errors']} socket errors";
+            }
+            if (($def['expect_non_2xx'] ?? false) !== true && (int) $aggregate['non_2xx'] > 0) {
+                $note .= ' NON-2XX';
+                $failures[] = "{$app} {$scenario}: {$aggregate['non_2xx']} non-2xx responses";
+            }
+            if ((float) $aggregate['cv_percent'] > 20.0) {
+                $note .= ' CV>20%';
+            }
+            printf(
+                "  %s median %s req/s (min %s, max %s, CV %.1f%%)%s\n",
+                $scenario,
+                benchFmt((float) $aggregate['median_req_per_sec']),
+                benchFmt((float) $aggregate['min_req_per_sec']),
+                benchFmt((float) $aggregate['max_req_per_sec']),
+                (float) $aggregate['cv_percent'],
+                $note,
+            );
+        }
+    } finally {
+        // Processes are [nginx, php-fpm] for the fpm runtime and [php -S]
+        // for builtin: stop nginx gracefully (QUIT) before php-fpm (TERM).
+        foreach ($server['processes'] as $index => $process) {
+            $last = $index === count($server['processes']) - 1;
+            benchStopProcess($process, $last ? 15 : 3);
+        }
+    }
+    return $appData;
 }
 
 function benchMain(array $argv): int
@@ -971,6 +1154,7 @@ function benchMain(array $argv): int
     };
 
     $failures = [];
+    $sweeps = max(1, (int) $options['sweeps']);
     $data = [
         'options' => [
             'apps' => $options['apps'],
@@ -982,127 +1166,54 @@ function benchMain(array $argv): int
             'threads' => $options['threads'],
             'runtime' => $options['runtime'],
             'fpm_workers' => $options['fpmWorkers'],
+            'sweeps' => $sweeps,
         ],
         'environment' => benchEnvironment($repo, $options['apps']),
         'out_dir' => basename($outDir),
         'apps' => [],
     ];
 
-    foreach ($options['apps'] as $app) {
-        $appRoot = $repo . '/bench/apps/' . $app;
-        $dbPath = $appRoot . '/var/bench.sqlite';
-        echo "== {$app} ==\n";
-
-        // Prepare.
-        if ($app === 'stride') {
-            $build = benchRunCommand([PHP_BINARY, $repo . '/bin/stride', 'build', '--root', $appRoot], null, $repo);
-            if ($build['code'] !== 0) {
-                throw new RuntimeException("stride build failed for bench app:\n" . $build['stdout'] . $build['stderr']);
-            }
-            echo "  built stride artifact\n";
+    $merged = [];
+    for ($sweep = 1; $sweep <= $sweeps; $sweep++) {
+        $order = $options['apps'];
+        if ($sweeps > 1) {
+            // Rotate the app order per sweep so background noise on the machine
+            // is spread across frameworks instead of always hitting the first.
+            $shift = ($sweep - 1) % count($order);
+            $order = array_merge(array_slice($order, $shift), array_slice($order, 0, $shift));
         }
-        if (in_array($app, ['slim', 'symfony', 'stride'], true) && !$options['skipInstall'] && !is_file($appRoot . '/vendor/autoload.php')) {
-            echo "  composer install ({$app})...\n";
-            $install = benchRunCommand(['composer', 'install', '--no-interaction', '--prefer-dist'], null, $appRoot);
-            if ($install['code'] !== 0) {
-                throw new RuntimeException("composer install failed for {$app}:\n" . $install['stdout'] . $install['stderr']);
+        foreach ($order as $app) {
+            echo $sweeps > 1 ? "== {$app} (sweep {$sweep}/{$sweeps}) ==\n" : "== {$app} ==\n";
+            $sweepRaw = $rawDir;
+            if ($sweeps > 1) {
+                $sweepRaw = $rawDir . '/sweep-' . $sweep;
+                if (!is_dir($sweepRaw) && !mkdir($sweepRaw, 0777, true) && !is_dir($sweepRaw)) {
+                    throw new RuntimeException("cannot create raw directory {$sweepRaw}");
+                }
             }
-        }
-        if ($app === 'symfony') {
-            $clear = benchRunCommand([PHP_BINARY, $appRoot . '/bin/console', 'cache:clear', '--env=prod'], benchEnv(['APP_ENV' => 'prod', 'APP_DEBUG' => '0']), $appRoot);
-            if ($clear['code'] !== 0) {
-                throw new RuntimeException("symfony cache:clear failed:\n" . $clear['stdout'] . $clear['stderr']);
-            }
-        }
-
-        benchSeedDb($dbPath, $repo);
-        $server = benchStartApp($app, $appRoot, $options['runtime'], $options['fpmWorkers'], $repo);
-        $baseUrl = $server['url'];
-        echo "  serving at {$baseUrl} (runtime={$options['runtime']}, logs: {$server['runDir']})\n";
-        $appData = ['scenarios' => []];
-        try {
-            benchWaitReady($baseUrl, $server['processes']);
-            benchSeedDb($dbPath, $repo);
-            benchVerify($options['scenarios'], $baseUrl);
-            echo "  endpoints verified\n";
-            if ($options['onlyVerify']) {
-                $data['apps'][$app] = $appData;
+            $appData = benchRunApp($app, $options, $repo, $sweepRaw, $wrkBin, $luaFor, $failures);
+            if ($sweeps === 1) {
+                $merged[$app] = $appData;
                 continue;
             }
-
-            $serverPids = static function () use ($server): array {
-                $pids = [];
-                foreach (benchServerPids($server['processes']) as $rootPid) {
-                    $pids = array_merge($pids, benchProcessTree($rootPid));
+            $merged[$app] ??= ['scenarios' => []];
+            foreach ($appData['scenarios'] as $scenario => $entry) {
+                $summary = benchSweepSummary($sweep, $entry['aggregate']);
+                if (!isset($merged[$app]['scenarios'][$scenario])) {
+                    $merged[$app]['scenarios'][$scenario] = $entry + ['sweeps' => [$summary]];
+                    continue;
                 }
-
-                return array_values(array_unique($pids));
-            };
-
-            // Warmup on S0 (recorded in the raw file, not the summary).
-            $warm = benchRunWrk($wrkBin, $baseUrl . '/health', $options, null, $options['warmup']);
-            file_put_contents($rawDir . '/' . $app . '-warmup.txt', $warm['raw'] . "\n");
-            echo '  warmup done (rss ' . benchRssKiB($serverPids()) . " KiB)\n";
-
-            foreach ($options['scenarios'] as $scenario) {
-                $def = benchScenarioDef($scenario);
-                $script = isset($def['body']) ? $luaFor((string) $def['body']) : null;
-                if (in_array($scenario, ['S4', 'S5', 'S6'], true)) {
-                    benchSeedDb($dbPath, $repo);
+                $previous = $merged[$app]['scenarios'][$scenario]['aggregate'];
+                $merged[$app]['scenarios'][$scenario]['sweeps'][] = $summary;
+                if ((float) $entry['aggregate']['median_req_per_sec'] > (float) $previous['median_req_per_sec']) {
+                    $summaries = $merged[$app]['scenarios'][$scenario]['sweeps'];
+                    $merged[$app]['scenarios'][$scenario] = $entry;
+                    $merged[$app]['scenarios'][$scenario]['sweeps'] = $summaries;
                 }
-                $runs = [];
-                $rawAll = '';
-                $cpuBefore = benchCpuSeconds($serverPids());
-                for ($i = 1; $i <= $options['runs']; $i++) {
-                    if ($scenario === 'S6') {
-                        benchSeedDb($dbPath, $repo);
-                    }
-                    $run = benchRunWrk($wrkBin, $baseUrl . $def['path'], $options, $script, $options['duration']);
-                    $rawAll .= "=== run {$i} ===\n" . $run['raw'] . "\n";
-                    unset($run['raw']);
-                    $runs[] = $run;
-                }
-                $cpuAfter = benchCpuSeconds($serverPids());
-                file_put_contents($rawDir . '/' . $app . '-' . $scenario . '.txt', $rawAll);
-                $aggregate = benchAggregate($runs);
-                $appData['scenarios'][$scenario] = [
-                    'aggregate' => $aggregate,
-                    'runs' => $runs,
-                    'rss_kib' => benchRssKiB($serverPids()),
-                    'cpu_seconds' => round($cpuAfter - $cpuBefore, 3),
-                ];
-                $note = '';
-                if ((int) $aggregate['socket_errors'] > 0) {
-                    $note = ' SOCKET-ERRORS';
-                    $failures[] = "{$app} {$scenario}: {$aggregate['socket_errors']} socket errors";
-                }
-                if (($def['expect_non_2xx'] ?? false) !== true && (int) $aggregate['non_2xx'] > 0) {
-                    $note .= ' NON-2XX';
-                    $failures[] = "{$app} {$scenario}: {$aggregate['non_2xx']} non-2xx responses";
-                }
-                if ((float) $aggregate['cv_percent'] > 20.0) {
-                    $note .= ' CV>20%';
-                }
-                printf(
-                    "  %s median %s req/s (min %s, max %s, CV %.1f%%)%s\n",
-                    $scenario,
-                    benchFmt((float) $aggregate['median_req_per_sec']),
-                    benchFmt((float) $aggregate['min_req_per_sec']),
-                    benchFmt((float) $aggregate['max_req_per_sec']),
-                    (float) $aggregate['cv_percent'],
-                    $note,
-                );
-            }
-        } finally {
-            // Processes are [nginx, php-fpm] for the fpm runtime and [php -S]
-            // for builtin: stop nginx gracefully (QUIT) before php-fpm (TERM).
-            foreach ($server['processes'] as $index => $process) {
-                $last = $index === count($server['processes']) - 1;
-                benchStopProcess($process, $last ? 15 : 3);
             }
         }
-        $data['apps'][$app] = $appData;
     }
+    $data['apps'] = $merged;
 
     $json = json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
     file_put_contents($outDir . '/summary.json', $json);

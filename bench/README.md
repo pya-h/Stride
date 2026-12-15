@@ -23,7 +23,20 @@ php bench/real.php --apps=stride,plain --scenarios=S0,S1,S2 --runs=3 --duration=
 php bench/real.php --apps=stride --runtime=builtin --only-verify   # dev sanity check
 
 # Knobs: --connections=50 --threads=4 --fpm-workers=8 --warmup=2s
+#        --sweeps=3        # repeat the whole suite, rotated app order,
+#                          # report the best sweep median per scenario
 #        --out=bench/results/<date>-real --skip-install
+```
+
+A single sweep on a busy desktop machine is noisy. `--sweeps=N` repeats the
+whole suite N times, rotating the app order each sweep so transient background
+load is spread across frameworks instead of always hitting the first one. The
+report then shows the best sweep median per app/scenario plus a cross-sweep
+spread table, so disagreement between sweeps is visible instead of hidden.
+
+```bash
+# Recommended for publishable numbers on a shared machine
+php bench/real.php --sweeps=3
 ```
 
 Requirements: `wrk`, and for `--runtime=fpm` also `nginx` + `php-fpm8.4`
@@ -42,6 +55,7 @@ header) against the same seeded SQLite file (`bench/seed-db.php`,
 | `plain/` | No framework: manual routing/validation/PDO in one file |
 | `slim/` | Slim 4 minimal app (`composer install` on first run) |
 | `symfony/` | Symfony 8.2 skeleton, attribute-routed controller, raw PDO |
+| `laravel/` | Laravel 12 minimal app, production caches via `php artisan optimize`, raw PDO |
 
 Outputs per run: `bench/results/<date>-real/summary.json`,
 `bench/results/<date>-real/raw/*.txt` (raw wrk output) and

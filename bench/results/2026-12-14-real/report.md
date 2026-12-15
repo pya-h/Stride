@@ -22,7 +22,7 @@
 | Governor | schedutil (turbo disabled: no; not changed for this run) |
 | PHP | 8.4.28 (cli) |
 | Extensions | opcache 8.4.28, PDO 8.4.28, pdo_sqlite 8.4.28 |
-| stride | stride/framework repo (d80bb05), stride/db repo packages/db |
+| stride | stride/framework repo (d80bb05; pre-rewrite hash, same content as `2ce8e63`), stride/db repo packages/db |
 | plain | none plain PHP (no framework) |
 | slim | nikic/fast-route 1.4.0, slim/psr7 1.8.2, slim/slim 4.16.1 |
 | symfony | symfony/framework-bundle v8.2.1, symfony/http-kernel v8.2.1, symfony/routing v8.2.1 |
