@@ -2,7 +2,8 @@
 
 Optional PDO database support for [Stride](../../README.md).
 
-- No ORM, no query builder, no runtime reflection.
+- Raw SQL by design (no query builder); the optional `stride/orm` package
+  layers entities/repositories on top when wanted.
 - Lazy connection (connects on first use, not at construction).
 - Worker-safe: single connection per provider instance, stale-connection reconnect (one retry), transaction leak guard.
 - Zero cost for apps that do not require this package.
@@ -73,9 +74,11 @@ workers manually; let each worker own its instance.
 
 ## Migrations
 
-SQL (`.sql`) and PHP (`.php`) migrations live in `database/migrations` by default (config: `database.migrations`).
+SQL (`.sql`) and PHP (`.php`) migrations live in `database/migrations` by default (config: `database.migrations`),
+ordered by their timestamped file names (`20261215_120000_create_notes.php`).
 
-SQL format:
+`db:make` creates a **PHP** migration (portable across dialects via the schema
+builder); `db:make-sql` creates a raw SQL migration:
 
 ```sql
 -- migrate:up
@@ -85,7 +88,29 @@ CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
 DROP TABLE notes;
 ```
 
-PHP migrations return a `Stride\Db\Migration\Migration` instance.
+PHP migrations are classes implementing `Stride\Db\Migration\Migration`
+with `up(Database $db)` / `down(Database $db)`. Use
+`Stride\Db\Schema\SchemaBuilder::forDatabase($db)` for dialect-portable DDL
+(`createTable` with a `TableDefinition` callback, `addColumn`, `dropTable`,
+rename/drop column, indexes, foreign keys) or raw `$db->execute(...)`:
+
+```php
+final class CreateNotes20261215120000 implements Migration
+{
+    public function up(Database $db): void
+    {
+        SchemaBuilder::forDatabase($db)->createTable('notes', static function (TableDefinition $table): void {
+            $table->id();
+            $table->string('body');
+        });
+    }
+
+    public function down(Database $db): void
+    {
+        SchemaBuilder::forDatabase($db)->dropTable('notes');
+    }
+}
+```
 
 Register the optional CLI provider (only when the package is installed):
 
@@ -99,10 +124,18 @@ Register the optional CLI provider (only when the package is installed):
 Commands:
 
 ```bash
-php bin/stride db:make create_notes --root .
+php bin/stride db:make create_notes --root .     # PHP migration (default)
+php bin/stride db:make-sql create_notes --root . # SQL migration
 php bin/stride db:migrate --root .
 php bin/stride db:status --root .
 php bin/stride db:rollback --root .   # optional argument: number of migrations to roll back (default 1)
 ```
 
 Migrations are recorded in `stride_migrations` and run inside a transaction per migration.
+
+## ORM
+
+[`stride/orm`](../orm/README.md) builds entities, typed repositories and a
+generated client on top of this package, and can generate migrations from
+entity diffs (`orm:generate-migration`). Raw SQL via this package always
+remains available.

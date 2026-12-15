@@ -19,7 +19,8 @@ final class DbCommandProvider implements CommandProvider
             ['name' => 'db:migrate', 'description' => 'Run pending database migrations'],
             ['name' => 'db:rollback', 'description' => 'Rollback the last N migrations (argument: N, default 1)'],
             ['name' => 'db:status', 'description' => 'Show migration status'],
-            ['name' => 'db:make', 'description' => 'Create a SQL migration file (argument: name)'],
+            ['name' => 'db:make', 'description' => 'Create a PHP migration (argument: name)'],
+            ['name' => 'db:make-sql', 'description' => 'Create a SQL migration file (argument: name)'],
         ];
     }
 
@@ -35,6 +36,7 @@ final class DbCommandProvider implements CommandProvider
                 'db:rollback' => $this->rollback($root, $config, $options),
                 'db:status' => $this->status($root, $config),
                 'db:make' => $this->make($root, $config, $options),
+                'db:make-sql' => $this->makeSql($root, $config, $options),
                 default => 2,
             };
         } catch (Throwable $e) {
@@ -101,15 +103,8 @@ final class DbCommandProvider implements CommandProvider
      */
     private function make(string $root, array $config, array $options): int
     {
-        $name = $options['argument'] ?? null;
-        if (!is_string($name) || trim($name) === '') {
-            fwrite(STDERR, "error: migration name is required\n");
-            return 2;
-        }
-        $slug = strtolower((string) preg_replace('/[^a-z0-9]+/i', '_', trim($name)));
-        $slug = trim($slug, '_');
-        if ($slug === '') {
-            fwrite(STDERR, "error: invalid migration name\n");
+        $slug = $this->slug($options);
+        if ($slug === null) {
             return 2;
         }
 
@@ -119,15 +114,36 @@ final class DbCommandProvider implements CommandProvider
             return 1;
         }
 
-        $file = $dir . '/' . gmdate('Ymd_His') . '_' . $slug . '.sql';
-        // Never overwrite an existing migration (two makes in one second).
-        $unique = $file;
-        $suffix = 2;
-        while (is_file($unique)) {
-            $unique = $dir . '/' . gmdate('Ymd_His') . '_' . $slug . '_' . $suffix . '.sql';
-            $suffix++;
+        $now = gmdate('Ymd_His');
+        $file = $this->uniquePath($dir, $now . '_' . $slug . '.php');
+        $class = self::migrationClassName($slug, $file);
+        $template = $this->phpTemplate($class);
+        if (file_put_contents($file, $template) === false) {
+            fwrite(STDERR, 'error: cannot write ' . $file . "\n");
+            return 1;
         }
-        $file = $unique;
+        echo 'created: ' . $this->relative($root, $file) . "\n";
+        return 0;
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $options
+     */
+    private function makeSql(string $root, array $config, array $options): int
+    {
+        $slug = $this->slug($options);
+        if ($slug === null) {
+            return 2;
+        }
+
+        $dir = $this->migrationsPath($root, $config);
+        if (!is_dir($dir) && !mkdir($dir, 0777, true) && !is_dir($dir)) {
+            fwrite(STDERR, 'error: cannot create ' . $dir . "\n");
+            return 1;
+        }
+
+        $file = $this->uniquePath($dir, gmdate('Ymd_His') . '_' . $slug . '.sql');
         $template = "-- migrate:up\n-- Name: {$slug}\n-- migrate:down\n";
         if (file_put_contents($file, $template) === false) {
             fwrite(STDERR, 'error: cannot write ' . $file . "\n");
@@ -135,6 +151,97 @@ final class DbCommandProvider implements CommandProvider
         }
         echo 'created: ' . $this->relative($root, $file) . "\n";
         return 0;
+    }
+
+    /** @param array<string, mixed> $options */
+    private function slug(array $options): ?string
+    {
+        $name = $options['argument'] ?? null;
+        if (!is_string($name) || trim($name) === '') {
+            fwrite(STDERR, "error: migration name is required\n");
+            return null;
+        }
+        $slug = strtolower((string) preg_replace('/[^a-z0-9]+/i', '_', trim($name)));
+        $slug = trim($slug, '_');
+        if ($slug === '') {
+            fwrite(STDERR, "error: invalid migration name\n");
+            return null;
+        }
+
+        return $slug;
+    }
+
+    private static function pascalCase(string $slug): string
+    {
+        $parts = array_filter(explode('_', $slug), static fn (string $part): bool => $part !== '');
+
+        return implode('', array_map(static fn (string $part): string => ucfirst($part), $parts));
+    }
+
+    private static function migrationClassName(string $slug, string $file): string
+    {
+        $base = self::pascalCase($slug);
+        if ($base === '' || ctype_digit($base[0])) {
+            $base = 'Migration' . $base;
+        }
+        $suffix = '';
+        if (preg_match('/_(\d+)\.php$/', $file, $matches) === 1) {
+            $suffix = '_' . $matches[1];
+        }
+
+        return $base . gmdate('YmdHis') . $suffix;
+    }
+
+    private function uniquePath(string $dir, string $filename): string
+    {
+        // Never overwrite an existing migration (two makes in one second).
+        $path = $dir . '/' . $filename;
+        if (!is_file($path)) {
+            return $path;
+        }
+        $stem = (string) preg_replace('/\.[^.]+$/', '', $filename);
+        $extension = (string) substr($filename, (int) strrpos($filename, '.'));
+        $suffix = 2;
+        while (is_file($dir . '/' . $stem . '_' . $suffix . $extension)) {
+            $suffix++;
+        }
+
+        return $dir . '/' . $stem . '_' . $suffix . $extension;
+    }
+
+    private function phpTemplate(string $class): string
+    {
+        $template = <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+use Stride\Db\Database;
+use Stride\Db\Migration\Migration;
+use Stride\Db\Schema\SchemaBuilder;
+use Stride\Db\Schema\TableDefinition;
+
+final class CLASSNAME implements Migration {
+    public function up(Database $db): void
+    {
+        $schema = SchemaBuilder::forDatabase($db);
+        $schema->createTable('notes', static function (TableDefinition $table): void {
+            $table->id();
+            $table->string('body');
+        });
+    }
+
+    public function down(Database $db): void
+    {
+        SchemaBuilder::forDatabase($db)->dropTable('notes');
+    }
+}
+
+return new CLASSNAME();
+
+PHP . "\n";
+
+        return str_replace('CLASSNAME', $class, $template);
     }
 
     /** @param array<string, mixed> $config */
