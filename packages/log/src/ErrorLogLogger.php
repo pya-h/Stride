@@ -14,6 +14,6 @@ final class ErrorLogLogger implements Logger
     public function log($level, string|\Stringable $message, array $context = []): void
     {
         $level = self::assertValidLevel($level);
-        error_log('[' . $level . '] ' . self::interpolate((string) $message, $context), 0);
+        error_log('[' . $level . '] ' . self::interpolate(self::stringifyMessage($message), $context), 0);
     }
 }

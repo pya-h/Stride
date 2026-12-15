@@ -35,16 +35,38 @@ trait LogFormatting
 
     private static function assertValidLevel(mixed $level): string
     {
-        $level = (string) $level;
+        if (is_string($level)) {
+            $normalized = $level;
+        } elseif ($level instanceof \Stringable) {
+            try {
+                $normalized = (string) $level;
+            } catch (\Throwable) {
+                throw new \InvalidArgumentException('Invalid log level: __toString() failed.');
+            }
+        } else {
+            throw new \InvalidArgumentException('Invalid log level: ' . get_debug_type($level));
+        }
         $valid = [
             LogLevel::EMERGENCY, LogLevel::ALERT, LogLevel::CRITICAL, LogLevel::ERROR,
             LogLevel::WARNING, LogLevel::NOTICE, LogLevel::INFO, LogLevel::DEBUG,
         ];
-        if (!in_array($level, $valid, true)) {
-            throw new \InvalidArgumentException("Invalid log level: {$level}");
+        if (!in_array($normalized, $valid, true)) {
+            throw new \InvalidArgumentException("Invalid log level: {$normalized}");
         }
 
-        return $level;
+        return $normalized;
+    }
+
+    private static function stringifyMessage(string|\Stringable $message): string
+    {
+        if (is_string($message)) {
+            return $message;
+        }
+        try {
+            return (string) $message;
+        } catch (\Throwable) {
+            return '[unstringable ' . $message::class . ']';
+        }
     }
 
     private static function renderContextValue(mixed $value): ?string
@@ -62,7 +84,11 @@ trait LogFormatting
             return '';
         }
         if ($value instanceof \Stringable) {
-            return (string) $value;
+            try {
+                return (string) $value;
+            } catch (\Throwable) {
+                return null;
+            }
         }
         if (is_array($value)) {
             $encoded = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
@@ -111,7 +137,11 @@ trait LogFormatting
         }
         if (is_object($value)) {
             if ($value instanceof \Stringable) {
-                return (string) $value;
+                try {
+                    return (string) $value;
+                } catch (\Throwable) {
+                    return ['__class' => $value::class, '__error' => '__toString() failed'];
+                }
             }
 
             return ['__class' => $value::class, 'properties' => self::sanitizeValue(get_object_vars($value))];

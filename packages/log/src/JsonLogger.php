@@ -40,7 +40,7 @@ final class JsonLogger implements Logger
     {
         $data = [
             'level' => self::assertValidLevel($level),
-            'message' => self::interpolate((string) $message, $context),
+            'message' => self::interpolate(self::stringifyMessage($message), $context),
             'context' => self::sanitizeContext($context),
         ];
 

@@ -137,3 +137,47 @@ test('log: json logger sanitizes context instead of throwing', function (): void
     assertSame('[resource]', $data['context']['handle'] ?? null);
     fclose($stream);
 });
+
+final class ThrowingStringable implements Stringable
+{
+    public function __toString(): string
+    {
+        throw new RuntimeException('__toString failed');
+    }
+}
+
+test('log: throwing Stringable context and messages never crash the logger', function (): void {
+    $dir = tempDirectory('log-throwing-stringable');
+    $stream = fopen($dir . '/log.txt', 'w+');
+    if (!is_resource($stream)) {
+        fail('cannot open stream');
+    }
+    $logger = new StreamLogger($stream);
+    $logger->info('value {bad}', ['bad' => new ThrowingStringable()]);
+    $logger->info(new ThrowingStringable());
+    rewind($stream);
+    $contents = (string) stream_get_contents($stream);
+    assertContains('value {bad}', $contents);
+    assertContains('[unstringable', $contents);
+    fclose($stream);
+
+    $err = assertThrows(\InvalidArgumentException::class, static function () use ($logger): void {
+        $logger->log(new ThrowingStringable(), 'x');
+    });
+    assertContains('Invalid log level', $err->getMessage());
+});
+
+test('log: json logger records unstringable objects without throwing', function (): void {
+    $dir = tempDirectory('log-json-throwing-stringable');
+    $stream = fopen($dir . '/log.json', 'w+');
+    if (!is_resource($stream)) {
+        fail('cannot open stream');
+    }
+    $logger = new JsonLogger($stream);
+    $logger->error('bad {value}', ['value' => new ThrowingStringable()]);
+    rewind($stream);
+    $data = json_decode(trim((string) stream_get_contents($stream)), true);
+    assertSame('bad {value}', $data['message'] ?? null);
+    assertSame('__toString() failed', $data['context']['value']['__error'] ?? null);
+    fclose($stream);
+});

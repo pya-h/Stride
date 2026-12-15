@@ -145,3 +145,14 @@ test('cache: file adapter returns default for legacy object payloads', function 
     assertSame('fallback', $cache->get('legacy', 'fallback'));
     assertFalse($cache->has('legacy'), 'legacy object payload must not count as a hit');
 });
+
+test('cache: file adapter removes existing values on non-positive TTL', function (): void {
+    $dir = tempDirectory('cache-file-negative-ttl');
+    $cache = new FileCache($dir);
+    assertTrue($cache->set('k', 'v'));
+    assertSame('v', $cache->get('k'));
+
+    assertTrue($cache->set('k', 'new', -1));
+    assertFalse($cache->has('k'));
+    assertNull($cache->get('k'));
+});

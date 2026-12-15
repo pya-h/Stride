@@ -10,20 +10,22 @@ final class RedisCache implements Cache
 
     public function get(string $key, mixed $default = null): mixed
     {
-        if (!$this->client->exists($key)) {
+        $value = $this->client->get($key);
+        if ($value === false && !$this->client->exists($key)) {
             return $default;
         }
 
-        return $this->client->get($key);
+        return $value;
     }
 
     public function set(string $key, mixed $value, null|int|\DateInterval $ttl = null): bool
     {
-        if ($ttl === null) {
+        $expires = self::expiration($ttl);
+        if ($expires === null) {
             return (bool) $this->client->set($key, $value);
         }
 
-        $seconds = self::expiration($ttl) - time();
+        $seconds = $expires - time();
         if ($seconds <= 0) {
             // SETEX rejects a 0 timeout; an expired TTL stores nothing.
             $this->client->del($key);

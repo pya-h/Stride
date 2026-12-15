@@ -39,7 +39,7 @@ final class StreamLogger implements Logger
     public function log($level, string|\Stringable $message, array $context = []): void
     {
         $level = self::assertValidLevel($level);
-        $line = sprintf("[%s] %s\n", $level, self::interpolate((string) $message, $context));
+        $line = sprintf("[%s] %s\n", $level, self::interpolate(self::stringifyMessage($message), $context));
         fwrite($this->stream, $line);
     }
 }

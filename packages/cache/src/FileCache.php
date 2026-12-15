@@ -53,9 +53,18 @@ final class FileCache implements Cache
             return false;
         }
 
+        $expires = self::expiration($ttl);
+        if ($expires !== null && $expires <= time()) {
+            // A zero/negative TTL means "already expired": store nothing and
+            // remove any previous value (consistent with Array/Redis caches).
+            @unlink($this->file($key));
+
+            return true;
+        }
+
         $data = serialize([
             'value' => $value,
-            'expires' => self::expiration($ttl),
+            'expires' => $expires,
         ]);
         $file = $this->file($key);
         $temp = $file . '.' . getmypid() . '.' . bin2hex(random_bytes(4)) . '.tmp';
