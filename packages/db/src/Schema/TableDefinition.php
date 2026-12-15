@@ -23,6 +23,11 @@ final class TableDefinition
     /** @var array<string, true> */
     private array $columnNames = [];
 
+    /** @var list<string> */
+    private array $primaryKeyColumns = [];
+
+    private ?string $idColumn = null;
+
     public function __construct(private readonly string $table)
     {
         Literal::assertIdentifier($table, 'table');
@@ -47,7 +52,35 @@ final class TableDefinition
 
     public function id(string $name = 'id'): void
     {
+        if ($this->primaryKeyColumns !== []) {
+            throw new \InvalidArgumentException('Table definition already has an explicit primary key.');
+        }
         $this->add(new ColumnDefinition($name, 'integer'));
+        $this->idColumn = $name;
+    }
+
+    /**
+     * Explicit primary key for columns that are not database-generated ids
+     * (for example string UUIDs or natural keys).
+     *
+     * @param string|list<string> $columns
+     */
+    public function primaryKey(string|array $columns): void
+    {
+        $columns = is_array($columns) ? array_values($columns) : [$columns];
+        if ($columns === []) {
+            throw new \InvalidArgumentException('Primary key needs at least one column.');
+        }
+        if ($this->idColumn !== null) {
+            throw new \InvalidArgumentException('Table definition already has an auto-increment id primary key.');
+        }
+        foreach ($columns as $column) {
+            Literal::assertIdentifier($column, 'column');
+            if (!isset($this->columnNames[$column])) {
+                throw new \InvalidArgumentException('Primary key references unknown column: ' . $column);
+            }
+        }
+        $this->primaryKeyColumns = $columns;
     }
 
     /** @param array<string, mixed> $options */
@@ -178,11 +211,18 @@ final class TableDefinition
     {
         $parts = [];
         foreach ($this->columns as $column) {
-            if ($column->type === 'integer' && $this->isIdColumn($column)) {
+            if ($this->idColumn !== null && $column->name === $this->idColumn) {
                 $parts[] = $dialect->idColumn($column->name);
                 continue;
             }
             $parts[] = $column->toSql($dialect);
+        }
+        if ($this->primaryKeyColumns !== []) {
+            $columns = array_map(
+                static fn (string $column): string => $dialect->quoteIdentifier($column),
+                $this->primaryKeyColumns,
+            );
+            $parts[] = 'PRIMARY KEY (' . implode(', ', $columns) . ')';
         }
         foreach ($this->constraintBuilders as $build) {
             $parts[] = $build($dialect);
@@ -209,15 +249,5 @@ final class TableDefinition
         }
         $this->columnNames[$column->name] = true;
         $this->columns[] = $column;
-        if ($column->name === 'id' && $column->type === 'integer') {
-            $this->idColumn = $column->name;
-        }
-    }
-
-    private ?string $idColumn = null;
-
-    private function isIdColumn(ColumnDefinition $column): bool
-    {
-        return $this->idColumn === $column->name;
     }
 }

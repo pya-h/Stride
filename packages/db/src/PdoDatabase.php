@@ -81,7 +81,7 @@ final class PdoDatabase implements Database
 
     public function fetchOne(string $sql, array $params = []): ?array
     {
-        $row = $this->run($sql, $params, static fn (PDOStatement $stmt): mixed => $stmt->fetch());
+        $row = $this->run($sql, $params, static fn (PDOStatement $stmt): mixed => $stmt->fetch(), true);
         if ($row === false || $row === null) {
             return null;
         }
@@ -94,7 +94,7 @@ final class PdoDatabase implements Database
 
     public function fetchAll(string $sql, array $params = []): array
     {
-        $rows = $this->run($sql, $params, static fn (PDOStatement $stmt): mixed => $stmt->fetchAll());
+        $rows = $this->run($sql, $params, static fn (PDOStatement $stmt): mixed => $stmt->fetchAll(), true);
         if (!is_array($rows)) {
             throw new QueryException('Expected row list from fetchAll().', $sql, $params);
         }
@@ -153,9 +153,10 @@ final class PdoDatabase implements Database
      * @template T
      * @param array<int|string, mixed> $params
      * @param callable(PDOStatement): T $read
+     * @param bool $retryable true for idempotent reads (safe to replay after a dropped connection)
      * @return T
      */
-    private function run(string $sql, array $params, callable $read): mixed
+    private function run(string $sql, array $params, callable $read, bool $retryable = false): mixed
     {
         $attempt = 0;
         do {
@@ -164,12 +165,15 @@ final class PdoDatabase implements Database
             try {
                 $stmt = $this->connection()->prepare($sql);
                 $this->bind($stmt, $params);
-                $executed = true; // retrying past this point could apply a write twice
+                $executed = true; // retrying a write past this point could apply it twice
                 $stmt->execute();
                 return $read($stmt);
             } catch (PDOException $e) {
                 $inTx = $this->inTransaction;
-                $canRetry = $attempt === 1 && !$executed && !$inTx && $this->isConnectionLost($e);
+                $canRetry = $attempt === 1
+                    && !$inTx
+                    && $this->isConnectionLost($e)
+                    && ($retryable || !$executed);
                 if ($canRetry) {
                     $this->disconnect();
                     continue;
@@ -192,7 +196,7 @@ final class PdoDatabase implements Database
             if ($value instanceof \BackedEnum) {
                 $value = $value->value;
             } elseif ($value instanceof \DateTimeInterface) {
-                $value = $value->format('Y-m-d H:i:s.u');
+                $value = $value->format('Y-m-d H:i:s');
             } elseif ($value instanceof \Stringable) {
                 $value = (string) $value;
             }
