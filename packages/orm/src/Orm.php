@@ -26,6 +26,12 @@ class Orm
     /** @var array<string, string> table or accessor name => entity class */
     private array $entityByAccessor = [];
 
+    /** @var array<string, string> table name => entity class */
+    private array $entityByTable = [];
+
+    /** @var array<class-string, Repository<object>> */
+    private array $repositories = [];
+
     /**
      * @param list<class-string> $entities
      * @param list<array<string, mixed>>|null $metadata embedded entity metadata (generated client)
@@ -86,8 +92,15 @@ class Orm
         if (!isset($this->metadataByEntity[$entityClass])) {
             throw new OrmException('Entity is not registered with this Orm: ' . $entityClass);
         }
+        /** @var Repository<T> $repository */
+        $repository = $this->repositories[$entityClass] ?? new Repository(
+            $this,
+            $this->metadataByEntity[$entityClass],
+            $entityClass,
+        );
+        $this->repositories[$entityClass] = $repository;
 
-        return new Repository($this, $this->metadataByEntity[$entityClass], $entityClass);
+        return $repository;
     }
 
     /**
@@ -157,9 +170,15 @@ class Orm
         if (isset($this->metadataByEntity[$entity])) {
             return;
         }
+        $existing = $this->entityByTable[$table] ?? null;
+        if ($existing !== null && $existing !== $entity) {
+            throw new OrmException("Table '{$table}' is mapped by both {$existing} and {$entity}.");
+        }
         $this->metadataByEntity[$entity] = $metadata;
+        $this->entityByTable[$table] = $entity;
         $this->entityByAccessor[$table] = $entity;
-        $short = substr($entity, (int) strrpos('\\' . $entity, '\\'));
+        $position = strrpos($entity, '\\');
+        $short = $position === false ? $entity : substr($entity, $position + 1);
         $singular = MetadataFactory::snake($short);
         $this->entityByAccessor[$singular] ??= $entity;
     }

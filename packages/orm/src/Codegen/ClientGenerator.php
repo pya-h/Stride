@@ -9,6 +9,7 @@ use Stride\Compiler\Generator;
 use Stride\Compiler\GeneratorContext;
 use Stride\Orm\Attributes\Entity;
 use Stride\Orm\MetadataFactory;
+use Stride\Orm\Orm;
 use Stride\Orm\OrmException;
 
 /**
@@ -49,6 +50,20 @@ final class ClientGenerator implements Generator
 
                 return [];
             }
+        }
+
+        $tables = [];
+        foreach ($metadata as $entry) {
+            $table = (string) ($entry['table'] ?? '');
+            $entity = (string) ($entry['entity'] ?? '');
+            if (isset($tables[$table]) && $tables[$table] !== $entity) {
+                $context->diagnostics->error(
+                    'ORM entities ' . $tables[$table] . ' and ' . $entity . " both map to table '{$table}'.",
+                );
+
+                return [];
+            }
+            $tables[$table] = $entity;
         }
 
         $appNamespace = (string) ($config['namespace'] ?? 'App\\');
@@ -196,13 +211,19 @@ final class ClientGenerator implements Generator
      */
     private static function accessors(array $metadata): array
     {
+        /** @var array<string, true>|null $reserved */
+        static $reserved = null;
+        $reserved ??= self::reservedNames();
+
         $accessors = [];
         $seen = [];
         foreach ($metadata as $entry) {
             $entity = (string) $entry['entity'];
             $table = (string) $entry['table'];
             foreach (array_unique([$table, MetadataFactory::snake(self::shortName($entity))]) as $name) {
-                if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $name) !== 1 || isset($seen[$name])) {
+                if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $name) !== 1
+                    || isset($seen[$name])
+                    || isset($reserved[strtolower($name)])) {
                     continue;
                 }
                 $seen[$name] = true;
@@ -213,8 +234,38 @@ final class ClientGenerator implements Generator
         return $accessors;
     }
 
+    /**
+     * Names that would collide with Orm's public API or PHP magic methods.
+     * Such tables (e.g. a table literally named "transaction") stay usable
+     * through Orm::__get() and repository() but get no generated accessor.
+     *
+     * @return array<string, true>
+     */
+    private static function reservedNames(): array
+    {
+        $names = [
+            '__construct', '__destruct', '__get', '__set', '__isset', '__unset', '__call', '__callstatic',
+            '__tostring', '__invoke', '__clone', 'ormmetadata',
+        ];
+        foreach (get_class_methods(Orm::class) ?: [] as $method) {
+            $names[] = $method;
+        }
+        foreach ((new ReflectionClass(Orm::class))->getProperties() as $property) {
+            $names[] = $property->getName();
+        }
+
+        $reserved = [];
+        foreach ($names as $name) {
+            $reserved[strtolower($name)] = true;
+        }
+
+        return $reserved;
+    }
+
     private static function shortName(string $class): string
     {
-        return substr($class, (int) strrpos('\\' . $class, '\\'));
+        $position = strrpos($class, '\\');
+
+        return $position === false ? $class : substr($class, $position + 1);
     }
 }

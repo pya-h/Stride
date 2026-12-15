@@ -27,8 +27,8 @@ use Stride\Orm\Attributes\UpdatedAt;
  * array{
  *   entity: class-string, table: string, id: string (property name),
  *   idGenerated: bool, createdAt: ?string, updatedAt: ?string,
- *   columns: array<string, array{property:string,column:string,type:string,phpType:string,nullable:bool,unique:bool,hasDefault:bool,default:mixed,length:?int,precision:?int,scale:?int}>,
- *   relations: array<string, array{kind:string,target:class-string,column:?string,mappedBy:?string}>
+ *   columns: array<string, array{property:string,column:string,type:string,phpType:string,enumBacking:?string,nullable:bool,unique:bool,hasDefault:bool,default:mixed,length:?int,precision:?int,scale:?int}>,
+ *   relations: array<string, array{kind:string,target:class-string,column:?string,mappedBy:?string,nullable:bool}>
  * }
  */
 final class MetadataFactory
@@ -67,7 +67,8 @@ final class MetadataFactory
 
     public static function defaultTable(string $entityClass): string
     {
-        $short = substr($entityClass, (int) strrpos('\\' . $entityClass, '\\'));
+        $position = strrpos($entityClass, '\\');
+        $short = $position === false ? $entityClass : substr($entityClass, $position + 1);
 
         return self::pluralize(self::snake($short));
     }
@@ -114,12 +115,18 @@ final class MetadataFactory
                 throw new OrmException('Mapped entity properties cannot be static: ' . $entityClass . '::$' . $name);
             }
 
+            [$phpType, $nullable] = self::propertyType($property, $entityClass);
+            if ($column instanceof Column && $column->nullable) {
+                $nullable = true;
+            }
+
             if ($oneToMany instanceof OneToMany) {
                 $relations[$name] = [
                     'kind' => 'oneToMany',
                     'target' => $oneToMany->target,
                     'column' => null,
                     'mappedBy' => $oneToMany->mappedBy,
+                    'nullable' => false,
                 ];
                 continue;
             }
@@ -131,18 +138,13 @@ final class MetadataFactory
                     'target' => $manyToOne->target,
                     'column' => $fkColumn,
                     'mappedBy' => null,
+                    'nullable' => $manyToOne->nullable || $nullable,
                 ];
-                // Fall through: a ManyToOne property may also carry #[Column]
-                // for nullability, but the FK column itself is synthetic.
-                if ($column === null && $id === null) {
-                    continue;
-                }
+                // The relation property is not a scalar column: the foreign
+                // key is synthetic (or declared separately with #[Column]).
+                continue;
             }
 
-            [$phpType, $nullable] = self::propertyType($property, $entityClass);
-            if ($column instanceof Column && $column->nullable) {
-                $nullable = true;
-            }
             if ($isCreatedAt) {
                 $createdAt = $name;
             }
@@ -150,9 +152,19 @@ final class MetadataFactory
                 $updatedAt = $name;
             }
 
+            $enumBacking = null;
+            if (enum_exists($phpType) && is_subclass_of($phpType, BackedEnum::class)) {
+                $backing = (new \ReflectionEnum($phpType))->getBackingType();
+                $enumBacking = $backing !== null && $backing->getName() === 'int' ? 'int' : 'string';
+            }
+
             $type = $column instanceof Column && $column->type !== null
                 ? $column->type
-                : self::logicalType($phpType, $entityClass, $name);
+                : (($isCreatedAt || $isUpdatedAt)
+                    ? 'datetime'
+                    : ($enumBacking !== null
+                        ? ($enumBacking === 'int' ? 'integer' : 'string')
+                        : self::logicalType($phpType, $entityClass, $name)));
             $columnName = $column instanceof Column && $column->name !== null
                 ? $column->name
                 : self::snake($name);
@@ -177,6 +189,7 @@ final class MetadataFactory
                 'column' => $columnName,
                 'type' => $type,
                 'phpType' => $phpType,
+                'enumBacking' => $enumBacking,
                 'nullable' => $nullable,
                 'unique' => $column instanceof Column && $column->unique,
                 'hasDefault' => $hasDefault,

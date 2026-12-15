@@ -136,13 +136,16 @@ final class Repository
         if (!$entity instanceof $this->entityClass) {
             throw new OrmException('Expected an instance of ' . $this->entityClass . ', got ' . $entity::class);
         }
-        $this->touch($entity, creating: $this->idValue($entity) === null);
+        $id = $this->idValue($entity);
+        $this->touch($entity, creating: $id === null);
 
-        if ($this->idValue($entity) === null) {
+        if ($id === null) {
             return $this->insertEntity($entity);
         }
         $updated = $this->updateEntity($entity);
-        if ($updated === 0) {
+        // MySQL reports 0 affected rows for an UPDATE that changes nothing;
+        // only insert when the row is actually gone.
+        if ($updated === 0 && !$this->exists([$this->idProperty() => $id])) {
             return $this->insertEntity($entity);
         }
 
@@ -178,6 +181,9 @@ final class Repository
 
     public function delete(int|string|object $entityOrId): bool
     {
+        if (is_object($entityOrId) && !$entityOrId instanceof $this->entityClass) {
+            throw new OrmException('Expected an instance of ' . $this->entityClass . ', got ' . $entityOrId::class);
+        }
         $id = is_object($entityOrId) ? $this->idValue($entityOrId) : $entityOrId;
         if ($id === null) {
             return false;
@@ -256,7 +262,11 @@ final class Repository
                 $sql .= ' OFFSET ' . max(0, $offset);
             }
         } elseif ($offset > 0) {
-            $sql .= ' LIMIT -1 OFFSET ' . max(0, $offset);
+            $sql .= match ($this->dialect()->name()) {
+                'mysql' => ' LIMIT 18446744073709551615 OFFSET ' . max(0, $offset),
+                'pgsql' => ' OFFSET ' . max(0, $offset),
+                default => ' LIMIT -1 OFFSET ' . max(0, $offset),
+            };
         }
 
         return $this->db->fetchAll($sql, $params);
@@ -282,6 +292,16 @@ final class Repository
                 && in_array(strtolower($value[0]), ['=', '!=', '<>', '>', '>=', '<', '<=', 'like', 'not like', 'in', 'not in', 'between'], true)) {
                 $operator = strtolower($value[0]);
                 $operand = $value[1] ?? null;
+                if ($operand === null) {
+                    if ($operator === '=') {
+                        $parts[] = $quoted . ' IS NULL';
+                        continue;
+                    }
+                    if ($operator === '!=' || $operator === '<>') {
+                        $parts[] = $quoted . ' IS NOT NULL';
+                        continue;
+                    }
+                }
                 if ($operator === 'in' || $operator === 'not in') {
                     if (!is_array($operand) || $operand === []) {
                         $parts[] = $operator === 'in' ? '1 = 0' : '1 = 1';
@@ -384,9 +404,9 @@ final class Repository
             return null;
         }
         $phpType = (string) ($column['phpType'] ?? 'string');
-        if (enum_exists($phpType) && is_subclass_of($phpType, BackedEnum::class)) {
-            $backing = (new \ReflectionEnum($phpType))->getBackingType();
-            $key = $backing !== null && $backing->getName() === 'int' ? (int) $value : (string) $value;
+        $enumBacking = $column['enumBacking'] ?? null;
+        if ($enumBacking !== null) {
+            $key = $enumBacking === 'int' ? (int) $value : (string) $value;
 
             return $phpType::from($key);
         }
@@ -394,14 +414,59 @@ final class Repository
         return match ($phpType) {
             'int' => (int) $value,
             'float' => (float) $value,
-            'bool' => (bool) $value,
-            'array' => is_string($value) ? (json_decode($value, true) ?? []) : $value,
-            'DateTimeImmutable' => new DateTimeImmutable((string) $value),
-            'DateTime' => new DateTime((string) $value),
-            default => ($column['type'] ?? null) === 'json' && is_string($value)
-                ? (json_decode($value, true) ?? [])
+            'bool' => self::toBool($value),
+            'array' => self::decodeJson($value, $column, true),
+            'string' => ($column['type'] ?? null) === 'json' ? $value : (is_scalar($value) ? (string) $value : $value),
+            'DateTimeImmutable', 'DateTimeInterface' => new DateTimeImmutable((string) $value, new \DateTimeZone('UTC')),
+            'DateTime' => new DateTime((string) $value, new \DateTimeZone('UTC')),
+            default => ($column['type'] ?? null) === 'json'
+                ? self::decodeJson($value, $column, false)
                 : $value,
         };
+    }
+
+    private static function toBool(mixed $value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+        if (is_int($value)) {
+            return $value !== 0;
+        }
+        if (is_float($value)) {
+            return $value != 0.0;
+        }
+        if (is_string($value)) {
+            return in_array(strtolower(trim($value)), ['1', 'true', 't', 'yes', 'y', 'on'], true);
+        }
+
+        return (bool) $value;
+    }
+
+    /**
+     * @param array<string, mixed> $column
+     */
+    private static function decodeJson(mixed $value, array $column, bool $requireArray): mixed
+    {
+        $columnName = (string) ($column['column'] ?? '?');
+        if (!is_string($value)) {
+            if ($requireArray && !is_array($value)) {
+                throw new OrmException('Column ' . $columnName . ' expects a JSON array, got ' . get_debug_type($value));
+            }
+
+            return $value;
+        }
+
+        try {
+            $decoded = json_decode($value, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $error) {
+            throw new OrmException('Invalid JSON in column ' . $columnName . ': ' . $error->getMessage(), 0, $error);
+        }
+        if ($requireArray && !is_array($decoded)) {
+            throw new OrmException('Column ' . $columnName . ' expects a JSON array, got ' . get_debug_type($decoded));
+        }
+
+        return $decoded;
     }
 
     /**
@@ -450,7 +515,22 @@ final class Repository
         }
         foreach ($entities as $index => $entity) {
             $value = $rows[$index][$fkColumn] ?? null;
-            $entity->{$name} = $value !== null ? ($targets[(string) $value] ?? null) : null;
+            if ($value === null) {
+                if (!($relation['nullable'] ?? true)) {
+                    throw new OrmException(
+                        'Relation ' . $this->entityClass . '::$' . $name . ' is not nullable but the foreign key is null.',
+                    );
+                }
+                $entity->{$name} = null;
+                continue;
+            }
+            $target = $targets[(string) $value] ?? null;
+            if ($target === null && !($relation['nullable'] ?? true)) {
+                throw new OrmException(
+                    'Relation ' . $this->entityClass . '::$' . $name . ' points at missing ' . $relation['target'] . ' #' . $value . '.',
+                );
+            }
+            $entity->{$name} = $target;
         }
     }
 
@@ -496,7 +576,11 @@ final class Repository
         if (!$entity instanceof $this->entityClass) {
             throw new OrmException('Expected an instance of ' . $this->entityClass . ', got ' . $entity::class);
         }
-        $data = $this->extract($entity, includeId: $this->idValue($entity) !== null);
+        $id = $this->idValue($entity);
+        if ($id === null && !(bool) ($this->metadata['idGenerated'] ?? true)) {
+            throw new OrmException('Entity ' . $this->entityClass . ' uses a non-generated id; set it before inserting.');
+        }
+        $data = $this->extract($entity, includeId: $id !== null);
         if ($data === []) {
             throw new OrmException('Nothing to insert for ' . $this->entityClass . ' (no mapped values set).');
         }
@@ -587,15 +671,18 @@ final class Repository
             return $value->value;
         }
         if ($value instanceof \DateTimeInterface) {
-            return $value->format('Y-m-d H:i:s');
+            // Store naive UTC datetimes, matching CreatedAt/UpdatedAt.
+            $utc = (new DateTimeImmutable('@' . $value->getTimestamp()))->setTimezone(new \DateTimeZone('UTC'));
+
+            return ($column['type'] ?? null) === 'date' ? $utc->format('Y-m-d') : $utc->format('Y-m-d H:i:s');
         }
-        if (is_object($value)) {
+        if (is_object($value) && (!($value instanceof \JsonSerializable) || ($column['type'] ?? null) !== 'json')) {
             // Relation object used as a criteria/insert value: use its id.
             $repository = $this->orm->repositoryForName($value::class);
 
             return $repository->idValue($value);
         }
-        if (($column['type'] ?? null) === 'json' && is_array($value)) {
+        if (($column['type'] ?? null) === 'json' && (is_array($value) || $value instanceof \JsonSerializable)) {
             return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         }
 
@@ -621,17 +708,24 @@ final class Repository
         $columns = $this->metadata['columns'];
         $relations = $this->metadata['relations'] ?? [];
         foreach ($data as $key => $value) {
+            $key = (string) $key;
             if (isset($columns[$key])) {
                 $entity->{$key} = $this->castForProperty($value, $columns[$key]);
                 continue;
             }
             if (isset($relations[$key])) {
-                $entity->{$key} = $value;
+                $entity->{$key} = $this->relationValue($key, $relations[$key], $value);
                 continue;
             }
             foreach ($columns as $property => $column) {
-                if ((string) $column['column'] === (string) $key) {
+                if ((string) $column['column'] === $key) {
                     $entity->{$property} = $this->castForProperty($value, $column);
+                    continue 2;
+                }
+            }
+            foreach ($relations as $property => $relation) {
+                if (($relation['kind'] ?? null) === 'manyToOne' && (string) ($relation['column'] ?? '') === $key) {
+                    $entity->{$property} = $this->relationValue($property, $relation, $value);
                     continue 2;
                 }
             }
@@ -639,15 +733,49 @@ final class Repository
         }
     }
 
+    /** @param array<string, mixed> $relation */
+    private function relationValue(string $property, array $relation, mixed $value): mixed
+    {
+        if (($relation['kind'] ?? null) !== 'manyToOne') {
+            if (!is_array($value)) {
+                throw new OrmException('Relation ' . $this->entityClass . '::$' . $property . ' expects an array.');
+            }
+
+            return $value;
+        }
+        if ($value === null) {
+            return null;
+        }
+        $target = (string) ($relation['target'] ?? '');
+        if (is_object($value)) {
+            if ($target !== '' && !$value instanceof $target) {
+                throw new OrmException(
+                    'Relation ' . $this->entityClass . '::$' . $property . ' expects ' . $target . ', got ' . $value::class,
+                );
+            }
+
+            return $value;
+        }
+        if (!is_int($value) && !is_string($value)) {
+            throw new OrmException(
+                'Relation ' . $this->entityClass . '::$' . $property . ' expects a related entity or its id.',
+            );
+        }
+        $repository = $this->orm->repositoryForName($target);
+        $related = $repository->find($value);
+        if ($related === null) {
+            throw new OrmException(
+                'Related ' . $target . ' #' . $value . ' for ' . $this->entityClass . '::$' . $property . ' does not exist.',
+            );
+        }
+
+        return $related;
+    }
+
     /** @param array<string, mixed> $column */
     private function castForProperty(mixed $value, array $column): mixed
     {
-        if ($value === null || is_object($value)) {
-            return $value;
-        }
-        // Arrays for json columns and already-typed scalars pass through;
-        // strings for scalar columns are cast to the property type.
-        if (is_array($value) || !is_string($value)) {
+        if ($value === null || is_object($value) || is_array($value)) {
             return $value;
         }
 
@@ -671,8 +799,8 @@ final class Repository
             $column = $this->metadata['columns'][$property] ?? null;
             $phpType = is_array($column) ? (string) ($column['phpType'] ?? 'string') : 'string';
             $entity->{$property} = match ($phpType) {
-                'DateTimeImmutable' => new DateTimeImmutable(),
-                'DateTime' => new DateTime(),
+                'DateTimeImmutable', 'DateTimeInterface' => new DateTimeImmutable('now', new \DateTimeZone('UTC')),
+                'DateTime' => new DateTime('now', new \DateTimeZone('UTC')),
                 default => gmdate('Y-m-d H:i:s'),
             };
         }

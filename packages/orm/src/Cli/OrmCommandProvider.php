@@ -315,8 +315,13 @@ final class OrmCommandProvider implements CommandProvider
         $declaredColumns = [];
         foreach ($columns as $property => $column) {
             $declaredColumns[(string) $column['column']] = true;
-            if ((string) $property === $idProperty && (bool) ($metadata['idGenerated'] ?? true)) {
-                $lines[] = '            $table->id(' . var_export((string) $column['column'], true) . ');';
+            if ((string) $property === $idProperty) {
+                if ((bool) ($metadata['idGenerated'] ?? true)) {
+                    $lines[] = '            $table->id(' . var_export((string) $column['column'], true) . ');';
+                } else {
+                    $lines[] = '            $table->' . $this->columnMethodCall($column);
+                    $lines[] = '            $table->primaryKey(' . var_export((string) $column['column'], true) . ');';
+                }
                 continue;
             }
             $lines[] = '            $table->' . $this->columnMethodCall($column);

@@ -9,6 +9,8 @@ use Stride\Db\Schema\SchemaBuilder;
 use Stride\Db\Schema\TableDefinition;
 use Stride\Orm\Codegen\ClientGenerator;
 
+use function Stride\Tests\assertContains;
+use function Stride\Tests\assertNotContains;
 use function Stride\Tests\assertSame;
 use function Stride\Tests\assertTrue;
 use function Stride\Tests\diagnosticText;
@@ -197,4 +199,97 @@ test('orm: stride build writes the generated client and check passes', function 
     $code = Console::main(['stride', 'build', '--root', $root, '--check']);
     $out = (string) ob_get_clean();
     assertSame(0, $code, $out);
+});
+
+test('orm: generator skips accessors that collide with Orm public methods', function (): void {
+    $root = project('orm-reserved-accessor', [
+        'app/AppModule.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Attributes\Module;
+
+#[Module(controllers: [HelloController::class])]
+final class AppModule {}
+PHP,
+        'app/HelloController.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Attributes\Controller;
+use Stride\Attributes\Get;
+
+#[Controller('/hello')]
+final class HelloController
+{
+    #[Get('')]
+    public function hello(): array
+    {
+        return ['ok' => true];
+    }
+}
+PHP,
+        'app/Ledger.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Orm\Attributes\Column;
+use Stride\Orm\Attributes\Entity;
+use Stride\Orm\Attributes\Id;
+
+#[Entity(table: 'transaction')]
+final class Ledger
+{
+    #[Id]
+    public ?int $id = null;
+
+    #[Column]
+    public string $label = '';
+}
+PHP,
+    ], [
+        'generators' => [ClientGenerator::class],
+        'orm' => [
+            'entities' => ['{{NS}}\\Ledger'],
+            'client_class' => '{{NS}}\\Orm\\Client',
+        ],
+    ]);
+
+    $config = require $root . '/config/app.php';
+    $result = (new Compiler($root, $config))->compile();
+    assertTrue($result->ok(), diagnosticText($result));
+    $source = $result->extraArtifacts['app/Orm/Client.php'] ?? null;
+    assertTrue(is_string($source));
+    assertNotContains('public function transaction()', (string) $source);
+    assertNotContains('public \Stride\Orm\Repository $transaction;', (string) $source);
+    assertContains('public function ledger():', (string) $source);
+
+    // The reserved table stays reachable through Orm::__get().
+    $file = $root . '/app/Orm/Client.php';
+    if (!is_dir(dirname($file))) {
+        mkdir(dirname($file), 0777, true);
+    }
+    file_put_contents($file, (string) $source);
+    require_once $file;
+    $clientClass = rtrim((string) $config['namespace'], '\\') . '\\Orm\\Client';
+    $db = PdoDatabase::fromDsn('sqlite::memory:');
+    SchemaBuilder::forDatabase($db)->createTable('transaction', static function (TableDefinition $table): void {
+        $table->id();
+        $table->string('label');
+    });
+    $client = new $clientClass($db);
+    if (!$client instanceof \Stride\Orm\Orm) {
+        throw new RuntimeException('generated client must extend Orm');
+    }
+    $row = $client->__get('transaction')->create(['label' => 'ledger entry']);
+    assertSame('ledger entry', get_object_vars($row)['label'] ?? null);
 });

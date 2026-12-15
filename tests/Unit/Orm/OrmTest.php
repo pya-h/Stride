@@ -15,6 +15,7 @@ use Stride\Orm\Attributes\UpdatedAt;
 use Stride\Orm\Orm;
 use Stride\Orm\OrmException;
 
+use function Stride\Tests\assertContains;
 use function Stride\Tests\assertFalse;
 use function Stride\Tests\assertNull;
 use function Stride\Tests\assertSame;
@@ -287,4 +288,140 @@ test('orm: core and stride/db sources have no references to the orm package', fu
             );
         }
     }
+});
+
+test('orm: metadata records relation nullability, timestamp and enum types', function (): void {
+    $user = \Stride\Orm\MetadataFactory::fromClass(OrmReviewUser::class);
+    $post = \Stride\Orm\MetadataFactory::fromClass(OrmReviewPost::class);
+
+    assertSame(true, $post['relations']['author']['nullable'] ?? null);
+    assertSame('datetime', $user['columns']['created_at']['type'] ?? null);
+    assertSame('datetime', $user['columns']['updated_at']['type'] ?? null);
+    assertSame('datetime', $post['columns']['seen_at']['type'] ?? null);
+    assertSame('int', $post['columns']['status']['enumBacking'] ?? null);
+});
+
+test('orm: create accepts relation objects, relation ids and fk column names', function (): void {
+    $orm = ormReviewOrm();
+    $users = $orm->repository(OrmReviewUser::class);
+    $posts = $orm->repository(OrmReviewPost::class);
+    $ada = $users->create(['name' => 'Ada', 'email' => 'ada@example.com']);
+
+    $byObject = $posts->create(['title' => 'Object', 'author' => $ada]);
+    assertSame($ada->id, $byObject->author?->id);
+
+    $byId = $posts->create(['title' => 'Id', 'author' => $ada->id]);
+    assertSame($ada->id, $byId->author?->id);
+
+    $byColumn = $posts->create(['title' => 'Column', 'author_id' => $ada->id]);
+    assertSame($ada->id, $byColumn->author?->id);
+
+    assertSame(3, $posts->count(['author' => $ada]));
+    assertSame(3, $posts->count(['author_id' => $ada->id]));
+
+    assertThrows(OrmException::class, static function () use ($posts): void {
+        $posts->create(['title' => 'Ghost', 'author_id' => 999]);
+    });
+});
+
+test('orm: bool and datetime columns hydrate from driver strings', function (): void {
+    $orm = ormReviewOrm();
+    $db = $orm->database();
+    $db->execute(
+        "INSERT INTO users (name, email, age, active, prefs) VALUES ('Ada', 'ada@example.com', 30, '0', '{\"theme\":\"dark\"}')",
+    );
+    $db->execute(
+        "INSERT INTO review_posts (title, author_id, status, seen_at) VALUES ('First', 1, 2, '2026-01-02 03:04:05')",
+    );
+
+    $user = $orm->repository(OrmReviewUser::class)->find(1);
+    assertSame(false, $user?->active);
+    assertSame(['theme' => 'dark'], $user?->prefs);
+
+    $post = $orm->repository(OrmReviewPost::class)->find(1);
+    assertTrue($post?->seen_at instanceof DateTimeImmutable);
+    assertSame('2026-01-02 03:04:05', $post?->seen_at?->format('Y-m-d H:i:s'));
+    assertSame('UTC', $post?->seen_at?->getTimezone()->getName());
+});
+
+test('orm: invalid json in a typed column raises a clear error', function (): void {
+    $orm = ormReviewOrm();
+    $orm->database()->execute(
+        "INSERT INTO users (name, email, age, active, prefs) VALUES ('Ada', 'ada@example.com', 30, 1, 'not-json')",
+    );
+
+    $error = assertThrows(OrmException::class, static function () use ($orm): void {
+        $orm->repository(OrmReviewUser::class)->find(1);
+    });
+    assertContains('Invalid JSON', $error->getMessage());
+});
+
+/** Delegates to a real database but reports 0 for UPDATE (MySQL unchanged-row behaviour). */
+final class OrmZeroRowDatabase implements \Stride\Db\Database
+{
+    public function __construct(private readonly \Stride\Db\Database $inner) {}
+
+    public function fetchOne(string $sql, array $params = []): ?array
+    {
+        return $this->inner->fetchOne($sql, $params);
+    }
+
+    public function fetchAll(string $sql, array $params = []): array
+    {
+        return $this->inner->fetchAll($sql, $params);
+    }
+
+    public function execute(string $sql, array $params = []): int
+    {
+        $result = $this->inner->execute($sql, $params);
+
+        return str_starts_with(strtoupper(ltrim($sql)), 'UPDATE ') ? 0 : $result;
+    }
+
+    public function insert(string $sql, array $params = []): string
+    {
+        return $this->inner->insert($sql, $params);
+    }
+
+    public function transaction(callable $work): mixed
+    {
+        return $this->inner->transaction($work);
+    }
+
+    public function connection(): \PDO
+    {
+        return $this->inner->connection();
+    }
+}
+
+test('orm: save does not insert when an update reports zero changed rows', function (): void {
+    $base = PdoDatabase::fromDsn('sqlite::memory:');
+    $schema = SchemaBuilder::forDatabase($base);
+    $schema->createTable('users', static function (TableDefinition $table): void {
+        $table->id();
+        $table->string('name', 100);
+        $table->string('email')->unique();
+        $table->integer('age');
+        $table->boolean('active');
+        $table->json('prefs')->nullable();
+        $table->datetime('created_at')->nullable();
+        $table->datetime('updated_at')->nullable();
+    });
+    $schema->createTable('review_posts', static function (TableDefinition $table): void {
+        $table->id();
+        $table->string('title', 200);
+        $table->foreignId('author_id', 'users')->nullable();
+        $table->integer('status');
+        $table->json('tags')->nullable();
+        $table->datetime('seen_at')->nullable();
+    });
+
+    $orm = new Orm(new OrmZeroRowDatabase($base), [OrmReviewUser::class, OrmReviewPost::class]);
+    $users = $orm->repository(OrmReviewUser::class);
+    $user = $users->create(['name' => 'Ada', 'email' => 'ada@example.com']);
+    $user->name = 'Ada Lovelace';
+    $users->save($user);
+
+    assertSame(1, $users->count());
+    assertSame('Ada Lovelace', $users->find(1)?->name);
 });
