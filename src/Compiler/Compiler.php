@@ -2044,7 +2044,7 @@ final class Compiler
     private function runGenerators(): void
     {
         $generators = $this->config['generators'] ?? [];
-        if ($generators === [] || $generators === null) {
+        if ($generators === []) {
             return;
         }
         if (!is_array($generators)) {
@@ -2091,6 +2091,28 @@ final class Compiler
                     continue;
                 }
                 $this->generatedArtifacts[$path] = $contents;
+            }
+        }
+
+        // Classes defined by generator outputs (e.g. a generated ORM client
+        // living in a scanned source path) must not enter the graph: that
+        // would make the manifest change between the first build and every
+        // later build. The files still autoload normally at runtime.
+        if ($this->generatedArtifacts !== []) {
+            $generatedFiles = [];
+            foreach (array_keys($this->generatedArtifacts) as $path) {
+                $real = realpath(rtrim($this->root, '/') . '/' . $path);
+                if (is_string($real)) {
+                    $generatedFiles[$real] = true;
+                }
+            }
+            if ($generatedFiles !== []) {
+                foreach ($this->graph->discovered as $class => $discovered) {
+                    $real = realpath($discovered->file);
+                    if (is_string($real) && isset($generatedFiles[$real])) {
+                        unset($this->graph->discovered[$class]);
+                    }
+                }
             }
         }
     }
