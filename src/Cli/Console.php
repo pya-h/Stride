@@ -234,9 +234,9 @@ final class Console
         if ($options['check']) {
             $stale = [];
             foreach ($files as $name => $content) {
-                $path = $root . '/var/cache/stride/' . $name;
+                $path = $root . '/' . $name;
                 if (!is_file($path) || file_get_contents($path) !== $content) {
-                    $stale[] = 'var/cache/stride/' . $name;
+                    $stale[] = $name;
                 }
             }
             if ($stale !== []) {
@@ -260,7 +260,13 @@ final class Console
         }
 
         foreach ($files as $name => $content) {
-            $path = $directory . '/' . $name;
+            $path = $root . '/' . $name;
+            $parent = dirname($path);
+            if (!is_dir($parent) && !mkdir($parent, 0777, true) && !is_dir($parent)) {
+                fwrite(STDERR, 'error: cannot create ' . $parent . "\n");
+
+                return 1;
+            }
             $temporary = $path . '.tmp.' . getmypid();
             if (file_put_contents($temporary, $content) === false || !rename($temporary, $path)) {
                 @unlink($temporary);
@@ -292,7 +298,7 @@ final class Console
             . count($graph->routes) . ' routes, ' . self::countKind($graph, 'provider') . " providers\n";
         echo '  inferred ' . $bindings . ' bindings, ' . $parameters . " parameter bindings\n";
         foreach ($files as $name => $content) {
-            echo '  wrote var/cache/stride/' . str_pad($name, 14) . ' (' . self::size(strlen($content)) . ")\n";
+            echo '  wrote ' . $name . ' (' . self::size(strlen($content)) . ")\n";
         }
         $choice = Engines::select($graph->engine);
         echo '  engine: ' . $graph->engine
@@ -983,15 +989,20 @@ final class Console
         return true;
     }
 
-    /** @return array<string, string> */
+    /**
+     * All files a build writes, keyed by root-relative path: the four core
+     * artifacts under var/cache/stride/ plus any generator artifacts.
+     *
+     * @return array<string, string>
+     */
     private static function artifacts(CompilationResult $result): array
     {
-        return [
-            'app.php' => $result->appFile,
-            'routes.json' => $result->routesJson,
-            'manifest.php' => $result->manifestFile,
-            'preload.php' => $result->preloadFile,
-        ];
+        return array_merge([
+            'var/cache/stride/app.php' => $result->appFile,
+            'var/cache/stride/routes.json' => $result->routesJson,
+            'var/cache/stride/manifest.php' => $result->manifestFile,
+            'var/cache/stride/preload.php' => $result->preloadFile,
+        ], $result->extraArtifacts);
     }
 
     private static function printDiagnostics(CompilationResult $result): bool

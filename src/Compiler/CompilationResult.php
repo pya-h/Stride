@@ -6,6 +6,10 @@ namespace Stride\Compiler;
 
 final readonly class CompilationResult
 {
+    /**
+     * @param array<string, string> $extraArtifacts root-relative path => contents,
+     *        produced by configured generators (see Generator)
+     */
     public function __construct(
         public Graph $graph,
         public Diagnostics $diagnostics,
@@ -15,6 +19,7 @@ final readonly class CompilationResult
         public string $routesJson,
         public string $manifestFile,
         public string $preloadFile,
+        public array $extraArtifacts = [],
     ) {}
 
     public function ok(): bool

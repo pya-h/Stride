@@ -76,6 +76,9 @@ final class Compiler
     /** @var array<string, RouteDefinition> method + shape => route */
     private array $routeShapes = [];
 
+    /** @var array<string, string> root-relative path => contents from generators */
+    private array $generatedArtifacts = [];
+
     /** @param array<string, mixed> $config */
     public function __construct(private readonly string $root, array $config = [])
     {
@@ -94,6 +97,7 @@ final class Compiler
         $this->routeNames = [];
         $this->routeShapes = [];
         $this->thrownExceptions = [];
+        $this->generatedArtifacts = [];
         $this->graph->root = rtrim($this->root, '/');
         $this->graph->config = $this->config;
         $this->graph->appNamespace = (string) ($this->config['namespace'] ?? 'App\\');
@@ -155,6 +159,7 @@ final class Compiler
         $this->buildUrls();
         $this->checkUrlCalls();
         $this->sortRoutes();
+        $this->runGenerators();
 
         return $this->result();
     }
@@ -2036,6 +2041,74 @@ final class Compiler
         }
     }
 
+    private function runGenerators(): void
+    {
+        $generators = $this->config['generators'] ?? [];
+        if ($generators === [] || $generators === null) {
+            return;
+        }
+        if (!is_array($generators)) {
+            $this->diagnostics->error('config generators must be a list of generator class names');
+
+            return;
+        }
+
+        $coreArtifacts = [
+            'var/cache/stride/app.php', 'var/cache/stride/routes.json',
+            'var/cache/stride/manifest.php', 'var/cache/stride/preload.php',
+        ];
+        $context = new GeneratorContext(
+            root: rtrim($this->root, '/'),
+            config: $this->config,
+            discovered: array_values($this->graph->discovered),
+            diagnostics: $this->diagnostics,
+        );
+
+        foreach ($generators as $generatorClass) {
+            if (!is_string($generatorClass) || !$this->classExists($generatorClass) || !is_a($generatorClass, Generator::class, true)) {
+                $this->diagnostics->error(
+                    'configured generator is not a loadable Stride\\Compiler\\Generator: ' . (is_string($generatorClass) ? $generatorClass : get_debug_type($generatorClass)),
+                );
+
+                continue;
+            }
+            try {
+                $files = (new $generatorClass())->generate($context);
+            } catch (Throwable $error) {
+                $this->diagnostics->error('generator ' . $generatorClass . ' failed: ' . $error->getMessage());
+
+                continue;
+            }
+            foreach ($files as $path => $contents) {
+                if (!is_string($contents) || !self::isSafeArtifactPath($path) || in_array($path, $coreArtifacts, true)) {
+                    $this->diagnostics->error('generator ' . $generatorClass . ' produced an invalid artifact path: ' . $path);
+
+                    continue;
+                }
+                if (isset($this->generatedArtifacts[$path])) {
+                    $this->diagnostics->error('two generators produced the same artifact: ' . $path);
+
+                    continue;
+                }
+                $this->generatedArtifacts[$path] = $contents;
+            }
+        }
+    }
+
+    private static function isSafeArtifactPath(string $path): bool
+    {
+        if ($path === '' || str_starts_with($path, '/') || str_contains($path, '\\')) {
+            return false;
+        }
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '..' || $segment === '') {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private function result(): CompilationResult
     {
         $hash = substr(sha1($this->graph->root), 0, 8);
@@ -2052,6 +2125,7 @@ final class Compiler
                 routesJson: '',
                 manifestFile: '',
                 preloadFile: '',
+                extraArtifacts: $this->generatedArtifacts,
             );
         }
 
@@ -2066,6 +2140,7 @@ final class Compiler
             routesJson: $routesJson,
             manifestFile: $manifestFile,
             preloadFile: $preloadFile,
+            extraArtifacts: $this->generatedArtifacts,
         );
     }
 }
