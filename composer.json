@@ -35,7 +35,9 @@
             "Example\\Lazy\\": "examples/lazy/app/",
             "Stride\\Db\\": "packages/db/src/",
             "Stride\\Cache\\": "packages/cache/src/",
-            "Stride\\Log\\": "packages/log/src/"
+            "Stride\\Log\\": "packages/log/src/",
+            "Stride\\Orm\\": "packages/orm/src/",
+            "Example\\Orm\\": "examples/orm/app/"
         }
     },
     "bin": [
@@ -57,6 +59,7 @@
     "suggest": {
         "stride/db": "PDO database support (optional package: packages/db)",
         "stride/cache": "Cache support (optional package: packages/cache)",
-        "stride/log": "PSR-3 logging support (optional package: packages/log)"
+        "stride/log": "PSR-3 logging support (optional package: packages/log)",
+        "stride/orm": "Small ORM with entities, typed repositories and a generated client (optional package: packages/orm)"
     }
 }

@@ -1,0 +1,22 @@
+{
+    "name": "stride/orm",
+    "description": "Optional small, fast ORM for the Stride framework (entities, typed repositories, generated client)",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "ext-pdo": "*",
+        "stride/framework": "^1.0",
+        "stride/db": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Stride\\Orm\\": "src/"
+        }
+    },
+    "suggest": {
+        "ext-pdo_sqlite": "SQLite driver",
+        "ext-pdo_mysql": "MySQL/MariaDB driver",
+        "ext-pdo_pgsql": "PostgreSQL driver"
+    }
+}

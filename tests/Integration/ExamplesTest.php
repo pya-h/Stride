@@ -39,12 +39,16 @@ function buildExample(string $name): array
     if (!$result->ok()) {
         fail($name . ' example failed to compile: ' . diagnosticText($result));
     }
-    writeFiles($root, [
+    $artifacts = [
         'var/cache/stride/app.php' => $result->appFile,
         'var/cache/stride/routes.json' => $result->routesJson,
         'var/cache/stride/manifest.php' => $result->manifestFile,
         'var/cache/stride/preload.php' => $result->preloadFile,
-    ]);
+    ];
+    foreach ($result->extraArtifacts as $path => $contents) {
+        $artifacts[$path] = $contents;
+    }
+    writeFiles($root, $artifacts);
 
     return $built[$name] = [$root, $result];
 }
@@ -255,4 +259,40 @@ test('the log example wires the optional stride/log package through DI', functio
     $response = $client->get('/log/hello');
     assertSame(200, $response->status);
     assertSame(['ok' => true], json_decode($response->body, true));
+});
+
+test('the orm example wires entities, generated client and relations through DI', function (): void {
+    if (!extension_loaded('pdo_sqlite')) {
+        return;
+    }
+
+    [$root, $result] = buildExample('orm');
+    assertSame(5, count($result->graph->routes));
+    assertTrue(is_file($root . '/app/Orm/Client.php'), 'build must emit the generated ORM client');
+
+    [, $hello] = buildExample('hello');
+    assertFalse(str_contains($hello->appFile, 'Stride\\Orm\\'));
+
+    $db = \Stride\Db\PdoDatabase::fromDsn('sqlite:' . $root . '/var/app.sqlite');
+    $ran = (new \Stride\Db\Migration\Migrator($db, $root . '/database/migrations'))->migrate();
+    assertSame(['20261215_000001_create_users_and_posts.php'], $ran);
+
+    $client = new TestClient(Application::create($result->graph->appModule, root: $root));
+    assertSame([], json_decode($client->get('/users')->body, true));
+
+    $created = $client->json('POST', '/users', ['name' => 'Ada', 'email' => 'ada@example.com', 'age' => 30]);
+    assertSame(201, $created->status);
+    assertSame(
+        ['id' => 1, 'name' => 'Ada', 'email' => 'ada@example.com', 'age' => 30, 'posts' => []],
+        json_decode($created->body, true),
+    );
+
+    $post = $client->json('POST', '/users/1/posts', ['title' => 'Hello ORM']);
+    assertSame(201, $post->status);
+    assertSame(['id' => 1, 'title' => 'Hello ORM', 'author_id' => 1], json_decode($post->body, true));
+
+    $user = json_decode($client->get('/users/1')->body, true);
+    assertSame([['id' => 1, 'title' => 'Hello ORM']], $user['posts'] ?? null);
+    assertSame(404, $client->get('/users/99')->status);
+    assertSame(422, $client->json('POST', '/users', ['name' => 'A', 'email' => 'bad', 'age' => 17])->status);
 });

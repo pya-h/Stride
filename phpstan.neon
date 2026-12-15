@@ -7,6 +7,7 @@ parameters:
         - packages/db/src
         - packages/cache/src
         - packages/log/src
+        - packages/orm/src
     excludePaths:
         analyse:
             - tests/Fixtures

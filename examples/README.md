@@ -13,6 +13,7 @@ required: without `vendor/autoload.php` the framework falls back to its own auto
 | [`lifecycle/`](lifecycle/) | Request-scoped providers, `RequestLifecycle`, scoped route middleware, global CORS, `#[Version]` and `#[Deprecated]`. |
 | [`lazy/`](lazy/) | `providers.auto_lazy`: an expensive provider built on first use instead of at boot. |
 | [`database/`](database/) | Optional `stride/db` package (PDO, SQLite): lazy connection wired through DI, no core dep. |
+| [`orm/`](orm/) | Optional `stride/orm` package: entities, generated typed client, relations and migrations (SQLite). |
 | [`cache/`](cache/) | Optional `stride/cache` package: in-memory `ArrayCache` wired through DI. |
 | [`log/`](log/) | Optional `stride/log` package: PSR-3 `ErrorLogLogger` wired through DI. |
 

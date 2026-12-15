@@ -1049,7 +1049,9 @@ container.
 
 ## 15. What is intentionally absent
 
-- No ORM, migrations, query builder or database abstraction. Those are libraries.
+- No ORM, query builder or database abstraction in the core. Those are libraries:
+  `stride/db` (PDO, schema builder, migrations) and `stride/orm` (entities,
+  generated client) ship as optional packages.
 - No auth, sessions or CSRF. Auth is middleware; sessions are a later package.
 - No templating. Stride is a backend/API framework; return JSON or a `Response`.
 - No PSR-7 request/response in the core. Adapters live in `Stride\Packages\Psr7`.

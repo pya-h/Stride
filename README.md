@@ -36,7 +36,8 @@ php bin/stride dev --root skeleton
 Smaller, focused apps live in [`examples/`](examples/): `hello` (the smallest complete
 app), `tasks` (a multi-module REST API), `testing` (a `TestClient` suite), `streaming`
 (SSE, streams and conditional GET), `lifecycle` (request scope, scoped middleware, CORS)
-`lazy` (deferred providers), `database` (optional `stride/db` package), `cache`
+`lazy` (deferred providers), `database` (optional `stride/db` package), `orm`
+(optional `stride/orm` package: entities + generated client), `cache`
 (optional `stride/cache` package) and `log` (optional `stride/log` package). See
 [`examples/README.md`](examples/README.md).
 
@@ -101,7 +102,8 @@ Run `stride --help` for the full option list, including `--engine php|auto|nativ
 Core stays dependency-free. Opt-in packages live under `packages/` and are loaded only
 when an app references their classes:
 
-- `stride/db` — PDO database and migrations.
+- `stride/db` — PDO database, portable schema builder and migrations.
+- `stride/orm` — small ORM: entity attributes, typed repositories, a build-time generated client, relations and diff-generated migrations.
 - `stride/cache` — `ArrayCache`, `FileCache`, `ApcuCache`, `RedisCache`.
 - `stride/log` — PSR-3 `Logger` with `ErrorLogLogger`, `StreamLogger`, `JsonLogger`.
 
