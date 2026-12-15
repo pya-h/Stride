@@ -74,6 +74,12 @@ final class TableDefinition
         if ($this->idColumn !== null) {
             throw new \InvalidArgumentException('Table definition already has an auto-increment id primary key.');
         }
+        if ($this->primaryKeyColumns !== []) {
+            throw new \InvalidArgumentException('Table definition already has an explicit primary key.');
+        }
+        if (count($columns) !== count(array_unique($columns))) {
+            throw new \InvalidArgumentException('Primary key columns must be unique.');
+        }
         foreach ($columns as $column) {
             Literal::assertIdentifier($column, 'column');
             if (!isset($this->columnNames[$column])) {

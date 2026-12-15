@@ -63,11 +63,11 @@ final class ApcuCache implements Cache
 
     public function clear(): bool
     {
-        if (!function_exists('apcu_clear')) {
+        if (!function_exists('apcu_clear_cache')) {
             throw new \RuntimeException('The apcu extension is not loaded.');
         }
 
-        return apcu_clear();
+        return apcu_clear_cache();
     }
 
     private static function expiration(null|int|\DateInterval $ttl): ?int

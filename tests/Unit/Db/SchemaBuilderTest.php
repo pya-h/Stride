@@ -116,3 +116,19 @@ test('schema: primaryKey rejects unknown columns and duplicate id keys', functio
         $generated->primaryKey('id');
     });
 });
+
+test('schema: primaryKey rejects duplicate and repeated declarations', function (): void {
+    $definition = new TableDefinition('keys');
+    $definition->string('a', 10);
+    $definition->string('b', 10);
+    $definition->primaryKey(['a', 'b']);
+    assertThrows(\InvalidArgumentException::class, static function () use ($definition): void {
+        $definition->primaryKey(['a', 'b']);
+    });
+
+    $duplicate = new TableDefinition('keys_dup');
+    $duplicate->string('a', 10);
+    assertThrows(\InvalidArgumentException::class, static function () use ($duplicate): void {
+        $duplicate->primaryKey(['a', 'a']);
+    });
+});
