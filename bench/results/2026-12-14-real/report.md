@@ -1,5 +1,7 @@
 # Stride real-HTTP benchmark — 2026-12-14
 
+> **Superseded by [`2026-12-15-real-bench.md`](../2026-12-15-real-bench.md).** This run had no Laravel row and was measured with a single sweep on a busier machine (Stride S0 6,828 vs 8,669 in the newer report). Kept for history; do not quote as current.
+
 **Status:** measured on one machine with the harness in `bench/real.php`. Raw wrk output is in `bench/results/2026-12-14-real/raw/`; the machine-readable summary is `summary.json` next to this report. This file is generated from that JSON — numbers are not hand-copied.
 
 ## Methodology

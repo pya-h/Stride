@@ -1,0 +1,85 @@
+=== run 1 ===
+/usr/bin/wrk -t 4 -c 50 -d 2s --timeout 10s --latency -s /tmp/stride-real-scripts-359649/wrk-7096ac0bf3c15dd4cb41cc08d1c2e765.lua http://127.0.0.1:37079/users
+Running 2s test @ http://127.0.0.1:37079/users
+  4 threads and 50 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency    32.62ms    3.92ms  50.71ms   84.04%
+    Req/Sec   366.15     26.49   425.00     78.75%
+  Latency Distribution
+     50%   32.17ms
+     75%   34.31ms
+     90%   37.07ms
+     99%   43.20ms
+  2926 requests in 2.01s, 0.85MB read
+  Non-2xx or 3xx responses: 2926
+Requests/sec:   1453.74
+Transfer/sec:    434.42KB
+
+=== run 2 ===
+/usr/bin/wrk -t 4 -c 50 -d 2s --timeout 10s --latency -s /tmp/stride-real-scripts-359649/wrk-7096ac0bf3c15dd4cb41cc08d1c2e765.lua http://127.0.0.1:37079/users
+Running 2s test @ http://127.0.0.1:37079/users
+  4 threads and 50 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency    31.85ms    2.69ms  42.17ms   77.16%
+    Req/Sec   375.60     19.16   414.00     68.75%
+  Latency Distribution
+     50%   31.67ms
+     75%   33.28ms
+     90%   35.04ms
+     99%   38.46ms
+  2999 requests in 2.01s, 0.88MB read
+  Non-2xx or 3xx responses: 2999
+Requests/sec:   1493.24
+Transfer/sec:    446.22KB
+
+=== run 3 ===
+/usr/bin/wrk -t 4 -c 50 -d 2s --timeout 10s --latency -s /tmp/stride-real-scripts-359649/wrk-7096ac0bf3c15dd4cb41cc08d1c2e765.lua http://127.0.0.1:37079/users
+Running 2s test @ http://127.0.0.1:37079/users
+  4 threads and 50 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency    31.55ms    2.23ms  48.24ms   73.15%
+    Req/Sec   378.70     29.89   454.00     82.50%
+  Latency Distribution
+     50%   31.34ms
+     75%   32.79ms
+     90%   34.26ms
+     99%   37.67ms
+  3024 requests in 2.01s, 0.88MB read
+  Non-2xx or 3xx responses: 3024
+Requests/sec:   1506.87
+Transfer/sec:    450.30KB
+
+=== run 4 ===
+/usr/bin/wrk -t 4 -c 50 -d 2s --timeout 10s --latency -s /tmp/stride-real-scripts-359649/wrk-7096ac0bf3c15dd4cb41cc08d1c2e765.lua http://127.0.0.1:37079/users
+Running 2s test @ http://127.0.0.1:37079/users
+  4 threads and 50 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency    31.75ms    2.73ms  49.33ms   75.15%
+    Req/Sec   376.34     37.04   444.00     77.50%
+  Latency Distribution
+     50%   31.37ms
+     75%   32.96ms
+     90%   35.13ms
+     99%   40.31ms
+  3006 requests in 2.01s, 0.88MB read
+  Non-2xx or 3xx responses: 3006
+Requests/sec:   1493.01
+Transfer/sec:    446.15KB
+
+=== run 5 ===
+/usr/bin/wrk -t 4 -c 50 -d 2s --timeout 10s --latency -s /tmp/stride-real-scripts-359649/wrk-7096ac0bf3c15dd4cb41cc08d1c2e765.lua http://127.0.0.1:37079/users
+Running 2s test @ http://127.0.0.1:37079/users
+  4 threads and 50 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency    31.44ms    2.34ms  47.18ms   76.73%
+    Req/Sec   380.41     33.14   455.00     78.75%
+  Latency Distribution
+     50%   31.15ms
+     75%   32.62ms
+     90%   34.05ms
+     99%   39.49ms
+  3038 requests in 2.01s, 0.89MB read
+  Non-2xx or 3xx responses: 3038
+Requests/sec:   1514.45
+Transfer/sec:    452.56KB
+

@@ -1,40 +1,51 @@
-# Stride — initial framework comparison (modeled, not measured)
+# Stride — framework comparison (measured + modeled)
 
-**Status:** design-stage estimate, 2026-12-12 (historical).
+**Status:** measured real-HTTP section (2026-12-15) first; the modeled tables below are the original 2026-12-12 design estimate, kept as historical context.
 
 **Update:** Stride's M1 PHP MVP, M2 native core and M3 worker are now implemented, and the
 benchmark harness has produced measured results under `bench/results/` (see
 `engines-2026-12-14.md`, `worker-2026-12-14.md` and `etag-2026-12-14.md`). Statements below
 that describe Stride as unimplemented or projected are the original design estimate.
 
-### Measured real-HTTP results (2026-12-14)
+### Measured real-HTTP results (2026-12-15)
 
-The modeled tables further down are the original design estimate. Since then the M5
-harness (`php bench/real.php`) has measured real HTTP traffic — nginx + php-fpm
-(8 static workers, opcache on, JIT off), `wrk` (4 threads, 50 connections, warmup +
-5 runs x 2s per scenario, medians below), same scenarios and seeded SQLite fixture
-for every app. Full report with environment, p50/p90/p99 latencies, min-max/CV and
-caveats: [`bench/results/2026-12-14-real-bench.md`](../../bench/results/2026-12-14-real-bench.md)
-(raw wrk output in `bench/results/2026-12-14-real/raw/`, data in `summary.json`).
+The modeled tables further down are the original design estimate. The M5 harness
+(`php bench/real.php`) has since measured real HTTP traffic — nginx + php-fpm
+(8 static workers, opcache on, JIT off), `wrk` (4 threads, 50 connections,
+2s warmup + 5 runs x 2s per scenario), the same scenarios and a seeded SQLite
+fixture for every app. The suite ran three sweeps with a rotated app order; the
+numbers below are the **best sweep median** per app/scenario, because background
+load only ever lowers throughput. Per-run CVs were <= 13.6%; the cross-sweep
+spread is in the report. Full report with environment, p50/p90/p99 latencies and
+caveats: [`bench/results/2026-12-15-real-bench.md`](../../bench/results/2026-12-15-real-bench.md)
+(raw wrk output in `bench/results/2026-12-15-real/raw/`, data in `summary.json`).
 
 Median req/s (one machine, i7-4720HQ, PHP 8.4.28 — not portable):
 
-| Scenario | Stride | Plain PHP | Slim 4 | Symfony 8.2 |
-|---|---:|---:|---:|---:|
-| S0 health | 6,828 | 7,847 | 3,547 | 1,749 |
-| S1 JSON route | 6,428 | 7,039 | 3,293 | 1,525 |
-| S2 validation (valid POST) | 5,651 | 6,664 | 2,945 | 1,659 |
-| S3 middleware stack | 6,223 | 6,673 | 3,486 | 1,553 |
-| S4 DB single query | 4,723 | 5,160 | 2,640 | 1,415 |
-| S5 DB multiple queries (n=10) | 3,492 | 4,700 | 2,485 | 1,138 |
-| S6 DB write/transaction | 161 | 186 | 145 | 138 |
+| Scenario | Stride | Plain PHP | Slim 4 | Symfony 8.2 | Laravel 12 |
+|---|---:|---:|---:|---:|---:|
+| S0 health | 8,669 | 11,157 | 5,538 | 2,809 | 1,672 |
+| S1 JSON route | 8,487 | 11,168 | 5,369 | 2,666 | 1,619 |
+| S2 validation (valid POST) | 8,058 | 10,963 | 5,222 | 2,652 | 1,570 |
+| S2i validation (invalid POST) | 7,863 | 10,642 | 5,223 | 2,644 | 1,578 |
+| S3 middleware stack | 8,416 | 11,032 | 5,322 | 2,703 | 1,592 |
+| S4 DB single query | 6,726 | 8,641 | 4,217 | 2,310 | 1,454 |
+| S5 DB multiple queries (n=10) | 4,955 | 7,617 | 3,765 | 2,205 | 1,394 |
+| S6 DB write/transaction | 179 | 190 | 165 | 164 | 161 |
 
-On this machine Stride's S0 median is ~1.9x Slim 4 and ~3.9x Symfony, within ~15% of
-plain PHP on S0-S4 (the gap widens to ~25% on S5). S6 converges across frameworks
-because SQLite's single-writer commits dominate. All CVs were <=19.5%. Stride worker
-mode is separate from these FPM numbers: a fresh single-connection keep-alive run
-measured 20,413 req/s with stable RSS (`bench/results/worker-fresh-2026-12-14.txt`;
+On this machine Stride's S0 median is ~1.6x Slim 4, ~3.1x Symfony 8.2 and ~5.2x
+Laravel 12, at ~78% of plain PHP on CPU scenarios and ~65-78% on DB reads. S5 is
+the widest gap: Stride's `Database` prepares/binds per call while the other
+fixtures reuse one prepared statement in the 10-query loop, so statement reuse is
+a real cost of the abstraction (tracked in `REMAININGS.md`). S6 converges across
+frameworks because SQLite's single-writer commits dominate. Stride worker mode is
+separate from these FPM numbers: a fresh single-connection keep-alive run measured
+20,413 req/s with stable RSS (`bench/results/worker-fresh-2026-12-14.txt`;
 client-bound, see `worker-2026-12-14.md`).
+
+The previous measured report (`bench/results/2026-12-14-real-bench.md`) had no
+Laravel row and was hit harder by desktop load (Stride S0 6,828 vs 8,669 here);
+treat it as historical and use the 2026-12-15 report for current claims.
 
 **Read this first (for the modeled tables below):** no framework was installed and no
 HTTP benchmark was run when this page was written. The tables below are

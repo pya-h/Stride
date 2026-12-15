@@ -1,0 +1,80 @@
+=== run 1 ===
+/usr/bin/wrk -t 4 -c 50 -d 2s --timeout 10s --latency http://127.0.0.1:35957/health
+Running 2s test @ http://127.0.0.1:35957/health
+  4 threads and 50 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     4.45ms    0.95ms  22.50ms   91.42%
+    Req/Sec     2.71k   841.41    10.08k    98.77%
+  Latency Distribution
+     50%    4.52ms
+     75%    4.84ms
+     90%    5.12ms
+     99%    6.04ms
+  21853 requests in 2.10s, 3.81MB read
+Requests/sec:  10405.81
+Transfer/sec:      1.82MB
+
+=== run 2 ===
+/usr/bin/wrk -t 4 -c 50 -d 2s --timeout 10s --latency http://127.0.0.1:35957/health
+Running 2s test @ http://127.0.0.1:35957/health
+  4 threads and 50 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     4.16ms  625.97us  21.09ms   92.06%
+    Req/Sec     2.90k   393.54     5.30k    97.56%
+  Latency Distribution
+     50%    4.20ms
+     75%    4.39ms
+     90%    4.57ms
+     99%    5.04ms
+  23675 requests in 2.10s, 4.13MB read
+Requests/sec:  11276.92
+Transfer/sec:      1.97MB
+
+=== run 3 ===
+/usr/bin/wrk -t 4 -c 50 -d 2s --timeout 10s --latency http://127.0.0.1:35957/health
+Running 2s test @ http://127.0.0.1:35957/health
+  4 threads and 50 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     4.44ms  566.03us  17.91ms   81.56%
+    Req/Sec     2.71k   214.95     3.25k    66.27%
+  Latency Distribution
+     50%    4.36ms
+     75%    4.68ms
+     90%    5.04ms
+     99%    6.01ms
+  22401 requests in 2.10s, 3.91MB read
+Requests/sec:  10666.53
+Transfer/sec:      1.86MB
+
+=== run 4 ===
+/usr/bin/wrk -t 4 -c 50 -d 2s --timeout 10s --latency http://127.0.0.1:35957/health
+Running 2s test @ http://127.0.0.1:35957/health
+  4 threads and 50 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     4.48ms    0.87ms  28.93ms   95.03%
+    Req/Sec     2.70k   204.97     3.07k    65.48%
+  Latency Distribution
+     50%    4.39ms
+     75%    4.70ms
+     90%    5.08ms
+     99%    5.88ms
+  22583 requests in 2.10s, 3.94MB read
+Requests/sec:  10753.53
+Transfer/sec:      1.88MB
+
+=== run 5 ===
+/usr/bin/wrk -t 4 -c 50 -d 2s --timeout 10s --latency http://127.0.0.1:35957/health
+Running 2s test @ http://127.0.0.1:35957/health
+  4 threads and 50 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency     4.50ms  655.17us  22.92ms   86.40%
+    Req/Sec     2.68k   172.63     2.95k    59.04%
+  Latency Distribution
+     50%    4.40ms
+     75%    4.63ms
+     90%    5.14ms
+     99%    6.32ms
+  22154 requests in 2.10s, 3.87MB read
+Requests/sec:  10547.06
+Transfer/sec:      1.84MB
+
