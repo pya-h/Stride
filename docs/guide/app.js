@@ -116,7 +116,8 @@
         area.remove();
       }
       button.innerHTML = `${checkIcon}<span>Copied</span>`;
-      window.setTimeout(() => { button.innerHTML = `${copyIcon}<span>Copy</span>`; }, 1600);
+      button.classList.add('is-copied');
+      window.setTimeout(() => { button.innerHTML = `${copyIcon}<span>Copy</span>`; button.classList.remove('is-copied'); }, 1600);
     });
     bar.appendChild(button);
   });
@@ -135,6 +136,7 @@
       navLinks.forEach((link) => { link.hidden = false; });
       navGroups.forEach((group) => { group.hidden = false; });
       empty?.classList.remove('is-visible');
+      updateSearchMeta('', 0);
       return;
     }
 
@@ -153,6 +155,7 @@
       group.hidden = !$$('.nav-link', group).some((link) => !link.hidden);
     });
     empty?.classList.toggle('is-visible', hits === 0);
+    updateSearchMeta(query, hits);
   };
 
   let searchTimer = 0;
@@ -229,6 +232,240 @@
     });
   });
   if (chartRows) renderChart('S0');
+
+  /* Sidebar overlay ------------------------------------------------------- */
+  const overlay = $('#sidebar-overlay');
+  const syncOverlay = () => overlay?.classList.toggle('is-open', !!sidebar?.classList.contains('is-open'));
+  const _closeSidebar = closeSidebar;
+  // Wrap close/open to keep overlay in sync.
+  const origMenuClick = menuButton;
+  if (overlay) {
+    overlay.addEventListener('click', () => { _closeSidebar(); syncOverlay(); });
+    // observe sidebar class changes via mutation observer
+    if (sidebar && 'MutationObserver' in window) {
+      new MutationObserver(syncOverlay).observe(sidebar, { attributes: true, attributeFilter: ['class'] });
+    }
+  }
+
+  /* Back to top ----------------------------------------------------------- */
+  const backTop = $('#back-top');
+  const toggleBackTop = () => {
+    if (!backTop) return;
+    const show = window.scrollY > 500;
+    backTop.classList.toggle('is-visible', show);
+  };
+  window.addEventListener('scroll', toggleBackTop, { passive: true });
+  backTop?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+  toggleBackTop();
+
+  /* Header scrolled state ------------------------------------------------- */
+  const header = $('.header');
+  const toggleHeader = () => header?.classList.toggle('is-scrolled', window.scrollY > 8);
+  window.addEventListener('scroll', toggleHeader, { passive: true });
+  toggleHeader();
+
+  /* Search meta ----------------------------------------------------------- */
+  const searchMeta = $('#search-meta');
+  const updateSearchMeta = (query, hits) => {
+    if (!searchMeta) return;
+    searchMeta.textContent = query ? `${hits} section${hits === 1 ? '' : 's'}` : '';
+  };
+
+  /* Reveal on scroll ------------------------------------------------------ */
+  const revealTargets = $$('.section, .card, .chart, .callout, .stat, .step');
+  revealTargets.forEach((el) => el.classList.add('reveal'));
+  if ('IntersectionObserver' in window) {
+    const revealObs = new IntersectionObserver((entries) => {
+      entries.forEach((entry) => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('is-visible');
+          revealObs.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0.08, rootMargin: '0px 0px -40px 0px' });
+    revealTargets.forEach((el) => revealObs.observe(el));
+  } else {
+    revealTargets.forEach((el) => el.classList.add('is-visible'));
+  }
+
+  /* Syntax highlighting --------------------------------------------------- */
+  const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const span = (cls, s) => `<span class="${cls}">${esc(s)}</span>`;
+
+  const phpKeywords = new Set(['abstract','and','array','as','break','case','catch','class','clone','const','continue','declare','default','do','echo','else','elseif','empty','endfor','endforeach','endif','endswitch','endwhile','enum','extends','final','finally','fn','for','foreach','function','global','if','implements','include','include_once','instanceof','insteadof','interface','isset','list','match','namespace','new','or','private','protected','public','readonly','require','require_once','return','static','switch','throw','trait','try','unset','use','while','yield','from','true','false','null','void','never','mixed','self','parent','int','string','bool','float','object','iterable','callable']);
+
+  function highlightPHP(code) {
+    let out = '';
+    let i = 0;
+    while (i < code.length) {
+      const rest = code.slice(i);
+      // Line comment // or # (but not #[)
+      let m = rest.match(/^\/\/[^\n]*/);
+      if (m) { out += span('tok-com', m[0]); i += m[0].length; continue; }
+      if (rest.startsWith('#') && !rest.startsWith('#[')) {
+        m = rest.match(/^#[^\n]*/);
+        if (m) { out += span('tok-com', m[0]); i += m[0].length; continue; }
+      }
+      m = rest.match(/^\/\*[\s\S]*?\*\//);
+      if (m) { out += span('tok-com', m[0]); i += m[0].length; continue; }
+      // PHP tag
+      m = rest.match(/^<\?php/);
+      if (m) { out += span('tok-kw', m[0]); i += m[0].length; continue; }
+      // Attribute
+      if (rest.startsWith('#[')) {
+        let depth = 0; let j = 0;
+        for (; j < rest.length; j++) {
+          if (rest[j] === '[') depth++;
+          else if (rest[j] === ']') { depth--; if (depth === 0) { j++; break; } }
+        }
+        out += span('tok-attr', rest.slice(0, j)); i += j; continue;
+      }
+      // Strings
+      m = rest.match(/^'(?:\\.|[^'\\])*'/s);
+      if (m) { out += span('tok-str', m[0]); i += m[0].length; continue; }
+      m = rest.match(/^"(?:\\.|[^"\\])*"/s);
+      if (m) { out += span('tok-str', m[0]); i += m[0].length; continue; }
+      // Variable
+      m = rest.match(/^\$[A-Za-z_][A-Za-z0-9_]*/);
+      if (m) { out += span('tok-var', m[0]); i += m[0].length; continue; }
+      // Number
+      m = rest.match(/^\b\d[\d_]*(?:\.\d+)?\b/);
+      if (m) { out += span('tok-num', m[0]); i += m[0].length; continue; }
+      // Word / identifier
+      m = rest.match(/^[A-Za-z_\\][A-Za-z0-9_\\]*/);
+      if (m) {
+        const word = m[0];
+        const lower = word.toLowerCase();
+        const next = rest.slice(word.length).match(/^\s*\(/);
+        if (lower === 'true' || lower === 'false' || lower === 'null') out += span('tok-bool', word);
+        else if (phpKeywords.has(lower) || phpKeywords.has(word)) out += span('tok-kw', word);
+        else if (next) out += span('tok-fn', word);
+        else if (/^[A-Z]/.test(word) || word.includes('\\')) out += span('tok-type', word);
+        else out += esc(word);
+        i += word.length; continue;
+      }
+      // Operators
+      m = rest.match(/^(=>|->|::|\?\?|\?->|===|!==|==|!=|<=|>=|\|\||&&)/);
+      if (m) { out += span('tok-op', m[0]); i += m[0].length; continue; }
+      out += esc(rest[0]); i++;
+    }
+    return out;
+  }
+
+  function highlightBash(code) {
+    return code.split('\n').map((line) => {
+      if (/^\s*#/.test(line)) return span('tok-com', line);
+      let m = line.match(/^(\s*)([a-zA-Z0-9_.\/-]+)(.*)$/);
+      if (m) {
+        const [, indent, cmd, rest] = m;
+        let out = esc(indent);
+        const cmds = ['cd','composer','git','php','curl','mkdir','ls','cat','echo','export','sudo','rm','stride'];
+        const isCmd = cmds.includes(cmd) || cmd.startsWith('vendor/bin/') || cmd.startsWith('php');
+        out += isCmd ? span('tok-fn', cmd) : esc(cmd);
+        // Tokenize rest safely (work on raw, escape everything)
+        let r = rest;
+        let j = 0;
+        while (j < r.length) {
+          const sub = r.slice(j);
+          let mm = sub.match(/^"(?:\\.|[^"\\])*"/);
+          if (mm) { out += span('tok-str', mm[0]); j += mm[0].length; continue; }
+          mm = sub.match(/^'(?:\\.|[^'\\])*'/);
+          if (mm) { out += span('tok-str', mm[0]); j += mm[0].length; continue; }
+          mm = sub.match(/^--?[A-Za-z][A-Za-z0-9_=-]*/);
+          if (mm) { out += span('tok-kw', mm[0]); j += mm[0].length; continue; }
+          mm = sub.match(/^\$[A-Za-z_][A-Za-z0-9_]*/);
+          if (mm) { out += span('tok-var', mm[0]); j += mm[0].length; continue; }
+          mm = sub.match(/^\b\d+\b/);
+          if (mm) { out += span('tok-num', mm[0]); j += mm[0].length; continue; }
+          out += esc(sub[0]); j++;
+        }
+        return out;
+      }
+      return esc(line);
+    }).join('\n');
+  }
+
+  function highlightJSON(code) {
+    // Tokenize raw JSON safely
+    let out = '';
+    let i = 0;
+    while (i < code.length) {
+      const rest = code.slice(i);
+      let m = rest.match(/^"(?:\\.|[^"\\])*"/);
+      if (m) {
+        // key if followed by :
+        const after = rest.slice(m[0].length).match(/^\s*:/);
+        out += span(after ? 'tok-key' : 'tok-str', m[0]);
+        i += m[0].length;
+        continue;
+      }
+      m = rest.match(/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/);
+      if (m) { out += span('tok-num', m[0]); i += m[0].length; continue; }
+      m = rest.match(/^\b(true|false|null)\b/);
+      if (m) { out += span('tok-bool', m[0]); i += m[0].length; continue; }
+      out += esc(rest[0]); i++;
+    }
+    return out;
+  }
+
+  function highlightSQLish(code) {
+    return code.split('\n').map((line) => {
+      if (/^\s*--/.test(line)) return span('tok-com', line);
+      let out = '';
+      let i = 0;
+      while (i < line.length) {
+        const rest = line.slice(i);
+        let m = rest.match(/^'(?:\\.|[^'\\])*'/);
+        if (m) { out += span('tok-str', m[0]); i += m[0].length; continue; }
+        m = rest.match(/^\b\d+\b/);
+        if (m) { out += span('tok-num', m[0]); i += m[0].length; continue; }
+        m = rest.match(/^[A-Za-z_][A-Za-z0-9_]*/);
+        if (m) {
+          const kw = /^(SELECT|FROM|WHERE|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|TABLE|DROP|ALTER|INDEX|PRIMARY|KEY|NOT|NULL|DEFAULT|REFERENCES|FOREIGN|CONSTRAINT|AND|OR|ORDER|BY|LIMIT|OFFSET|ASC|DESC|IN|IS|JOIN|ON|BEGIN|COMMIT|ROLLBACK|RETURNING|AUTOINCREMENT)$/i;
+          out += kw.test(m[0]) ? span('tok-kw', m[0]) : esc(m[0]);
+          i += m[0].length; continue;
+        }
+        out += esc(rest[0]); i++;
+      }
+      return out;
+    }).join('\n');
+  }
+
+  function detectLang(code, title) {
+    const t = (title || '').toLowerCase();
+    if (t.includes('terminal') || t.includes('from the stride')) return 'bash';
+    if (t.includes('router errors')) return 'json';
+    if (t.includes('migration workflow')) return 'bash';
+    if (/^\s*\{/.test(code) && /"\w+"\s*:/.test(code)) return 'json';
+    if (/^<\?php/m.test(code) || /#\[/.test(code) || /\$[A-Za-z_]/.test(code)) return 'php';
+    if (/\b(function|class|namespace|use|public|private|protected|final|readonly|static fn|new)\b/.test(code) && /[;{}()]/.test(code)) return 'php';
+    if (/\breturn\s*\[/.test(code) || /=>/.test(code) && /['"\[]/.test(code)) return 'php';
+    if (/^(php|composer|git|curl|cd|mkdir|vendor\/bin\/stride|stride)\b/m.test(code) || /^\s*php bin\/stride/m.test(code)) return 'bash';
+    if (/\b(SELECT|INSERT|CREATE TABLE|ALTER TABLE)\b/i.test(code)) return 'sql';
+    if (t.includes('json') || t.includes('422 response')) return 'json';
+    return 'plain';
+  }
+
+  function highlight(code, lang) {
+    if (lang === 'php') return highlightPHP(code);
+    if (lang === 'bash') return highlightBash(code);
+    if (lang === 'json') return highlightJSON(code);
+    if (lang === 'sql') return highlightSQLish(code);
+    // plain: still highlight some obvious things
+    if (/^<\?php/m.test(code) || /\$[A-Za-z_]/.test(code)) return highlightPHP(code);
+    if (/^(php|composer|git|cd|vendor\/bin)/m.test(code)) return highlightBash(code);
+    return esc(code);
+  }
+
+  $$('.code-block pre code').forEach((codeEl) => {
+    const raw = codeEl.textContent || '';
+    const block = codeEl.closest('.code-block');
+    const title = block?.querySelector('.code-block__title')?.textContent || '';
+    const lang = detectLang(raw, title);
+    codeEl.innerHTML = highlight(raw, lang);
+    codeEl.classList.add('hl');
+    codeEl.dataset.lang = lang;
+  });
 
   /* Curated in-page titles for the table of contents ---------------------- */
   const setYear = $('#year');
