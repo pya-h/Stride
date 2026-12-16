@@ -236,15 +236,9 @@
   /* Sidebar overlay ------------------------------------------------------- */
   const overlay = $('#sidebar-overlay');
   const syncOverlay = () => overlay?.classList.toggle('is-open', !!sidebar?.classList.contains('is-open'));
-  const _closeSidebar = closeSidebar;
-  // Wrap close/open to keep overlay in sync.
-  const origMenuClick = menuButton;
-  if (overlay) {
-    overlay.addEventListener('click', () => { _closeSidebar(); syncOverlay(); });
-    // observe sidebar class changes via mutation observer
-    if (sidebar && 'MutationObserver' in window) {
-      new MutationObserver(syncOverlay).observe(sidebar, { attributes: true, attributeFilter: ['class'] });
-    }
+  // Keep the overlay in sync with the sidebar state.
+  if (overlay && sidebar && 'MutationObserver' in window) {
+    new MutationObserver(syncOverlay).observe(sidebar, { attributes: true, attributeFilter: ['class'] });
   }
 
   /* Back to top ----------------------------------------------------------- */
