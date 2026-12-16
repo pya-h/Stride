@@ -109,6 +109,17 @@ when an app references their classes:
 
 See each package README for install, config and wiring.
 
+## Documentation
+
+- **[The Stride guide](docs/guide/index.html)** — a complete, self-contained
+  HTML walkthrough: quickstart, core concepts, optional packages, the native
+  engine and measured benchmarks. Open the file in a browser.
+- [`docs/EXAMPLES.md`](docs/EXAMPLES.md) — code-first examples.
+- [`docs/MODEL.md`](docs/MODEL.md) — the design model and architecture.
+- [`docs/IDEAS.md`](docs/IDEAS.md) — large, unshipped framework ideas.
+- [`REMAININGS.md`](REMAININGS.md) — concrete deferred work.
+- [`docs/README.md`](docs/README.md) — the full documentation index.
+
 ## Testing
 
 - `php tests/run.php` runs the plain-PHP suite (unit, compiler checks, integration,
@@ -127,11 +138,12 @@ tests/               plain-PHP suite (unit, compiler, integration, golden, scale
 bench/               microbenchmark harness and results
 skeleton/            example app
 examples/            focused example apps (hello, tasks, testing, streaming,
-                     lifecycle, lazy, database, cache, log)
-packages/            optional packages (db, cache, log)
+                     lifecycle, lazy, database, cache, log, orm)
+packages/            optional packages (db, orm, cache, log)
 ext/                 Rust workspace: stride-core (router), stride-ext (PHP extension),
                      stride-http (worker HTTP/1.1 parser and loop)
-docs/                MODEL.md, EXAMPLES.md, UPGRADE.md, bench/COMPARISON.md
+docs/                guide/ (HTML guide), MODEL.md, EXAMPLES.md, UPGRADE.md,
+                     IDEAS.md, bench/COMPARISON.md
 root config         phpunit.xml.dist, phpstan.neon, .php-cs-fixer.php, .github/
 .stuff/              private planning notes (never committed)
 ```
@@ -153,14 +165,16 @@ routes Slim's dynamic match is ~40× slower (112.7 µs vs 2.73 µs). The per-siz
 worker handled 100,000 sequential keep-alive loopback requests at ~24k req/s with no RSS
 growth (`bench/results/worker-2026-12-14.md`; client-bound, see caveats there).
 
-Real-HTTP benchmarks (`bench/real.php`, nginx + php-fpm, wrk, medians of 5x2s runs,
-same machine/scenarios for every app) are in
-`bench/results/2026-12-14-real-bench.md`: on S0 (`GET /health`) Stride medians
-6,828 req/s vs plain PHP 7,847, Slim 4 3,547 and Symfony 8.2 1,749; on the DB
-single-query scenario (S4) 4,723 vs 5,160 / 2,640 / 1,415. The write/transaction
-scenario (S6) converges at ~140-190 req/s for all apps because SQLite commits
-dominate. See `docs/bench/COMPARISON.md` for the measured-vs-modeled split and
-caveats, and `bench/README.md` to rerun.
+Real-HTTP benchmarks (`bench/real.php`, nginx + php-fpm, wrk, 3 sweeps with a
+rotated app order, best sweep median of 5x2s runs per scenario) are in
+`bench/results/2026-12-15-real-bench.md`: on S0 (`GET /health`) Stride measures
+8,669 req/s vs plain PHP 11,157, Slim 4 5,538, Symfony 8.2 2,809 and Laravel 12
+1,672; on the DB single-query scenario (S4) 6,726 vs 8,641 / 4,217 / 2,310 /
+1,454. The write/transaction scenario (S6) converges at ~160-190 req/s for all
+apps because SQLite commits dominate. The report includes per-run CVs, latency
+percentiles and a cross-sweep spread table; `bench/README.md` explains how to
+rerun. See `docs/bench/COMPARISON.md` for the measured-vs-modeled split and
+caveats.
 
 ## Limitations (honest)
 
