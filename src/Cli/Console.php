@@ -788,14 +788,17 @@ final class Console
             }
         }
 
-        // point the scaffold's path repository at this framework checkout so
-        // `composer install` works before the framework is published anywhere
+        // Point the scaffold's path repository at this framework checkout so
+        // `composer install` works before the framework is published anywhere.
+        // The URL is relative to the generated composer.json, so the app stays
+        // portable instead of embedding an absolute home directory.
         $composerFile = $target . '/composer.json';
         $decoded = is_file($composerFile) ? json_decode((string) file_get_contents($composerFile), true) : null;
         if (is_array($decoded) && isset($decoded['repositories']) && is_array($decoded['repositories'])) {
+            $frameworkRoot = dirname(__DIR__, 2);
             foreach ($decoded['repositories'] as $index => $repository) {
                 if (is_array($repository) && ($repository['type'] ?? null) === 'path') {
-                    $decoded['repositories'][$index]['url'] = dirname(__DIR__, 2);
+                    $decoded['repositories'][$index]['url'] = self::relativeDirectory($target, $frameworkRoot);
                 }
             }
             file_put_contents(
@@ -1080,6 +1083,28 @@ final class Console
         }
 
         return number_format($bytes / 1024, 1) . ' kB';
+    }
+
+    /**
+     * Relative path from one absolute directory to another (both on the same
+     * root). Used to keep scaffolded composer.json files portable.
+     */
+    private static function relativeDirectory(string $from, string $to): string
+    {
+        $fromParts = array_values(array_filter(explode('/', trim($from, '/')), static fn (string $part): bool => $part !== ''));
+        $toParts = array_values(array_filter(explode('/', trim($to, '/')), static fn (string $part): bool => $part !== ''));
+
+        $common = 0;
+        while (isset($fromParts[$common], $toParts[$common]) && $fromParts[$common] === $toParts[$common]) {
+            $common++;
+        }
+
+        $parts = array_merge(
+            array_fill(0, max(0, count($fromParts) - $common), '..'),
+            array_slice($toParts, $common),
+        );
+
+        return $parts === [] ? '.' : implode('/', $parts);
     }
 
     private static function relative(string $root, string $file): string

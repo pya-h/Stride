@@ -255,7 +255,11 @@ test('stride new scaffolds a buildable project', function (): void {
     assertTrue(is_file($target . '/config/app.php'));
 
     $composer = json_decode((string) file_get_contents($target . '/composer.json'), true);
-    assertSame(repositoryRoot(), $composer['repositories'][0]['url']);
+    $repositoryUrl = $composer['repositories'][0]['url'];
+    assertTrue(is_string($repositoryUrl));
+    // Relative to the generated composer.json: portable across machines.
+    assertTrue(!str_starts_with($repositoryUrl, '/'), 'path repository must be relative, got: ' . $repositoryUrl);
+    assertSame(repositoryRoot(), realpath($target . '/' . $repositoryUrl));
 
     $again = stride(['new', $target]);
     assertSame(2, $again['code']);
