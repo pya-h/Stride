@@ -61,7 +61,7 @@ final class UserController
     #[Get('/users/{id:int}')]
     public function show(int $id): array
     {
-        return $this->db->fetchOne('SELECT id, email FROM users WHERE id = ?', [$id]) ?? throw new HttpException(404);
+        return $this->db->fetchOne('SELECT id, email FROM users WHERE id = ?', [$id]) ?? throw new HttpException(404, 'Not found.');
     }
 }
 ```
