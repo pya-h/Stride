@@ -248,6 +248,10 @@ test('the cache example wires the optional stride/cache package through DI', fun
 });
 
 test('the log example wires the optional stride/log package through DI', function (): void {
+    if (!interface_exists('Psr\Log\LoggerInterface')) {
+        return; // psr/log is a monorepo dev dependency; the native CI job runs without vendor/
+    }
+
     [$root, $result] = buildExample('log');
     assertSame(1, count($result->graph->routes));
 
