@@ -152,8 +152,30 @@ test('stride doctor reports the environment and artifact', function (): void {
     assertSame(0, $result['code']);
     assertContains('php:', $result['stdout']);
     assertContains('opcache:', $result['stdout']);
+    assertContains('pdo drivers:', $result['stdout']);
     assertContains('artifact: present', $result['stdout']);
     assertContains('cache dir: writable', $result['stdout']);
+    assertContains('orm client: not configured', $result['stdout']);
+});
+
+test('stride doctor reports the generated orm client', function (): void {
+    $root = project('cli-orm-doctor', [
+        'app/Orm/Client.php' => "<?php\n\ndeclare(strict_types=1);\n",
+        'app/User.php' => "<?php\n\ndeclare(strict_types=1);\n",
+    ], ['orm' => []]);
+
+    $result = stride(['doctor', '--root', $root]);
+    assertSame(0, $result['code']);
+    assertContains('orm client: present (app/Orm/Client.php)', $result['stdout']);
+
+    // Sources newer than the client are reported as possibly stale.
+    touch($root . '/app/Orm/Client.php', time() - 10);
+    $stale = stride(['doctor', '--root', $root]);
+    assertContains('may be stale', $stale['stdout']);
+
+    unlink($root . '/app/Orm/Client.php');
+    $missing = stride(['doctor', '--root', $root]);
+    assertContains('orm client: missing (app/Orm/Client.php)', $missing['stdout']);
 });
 
 test('the engine flag is stored in the manifest', function (): void {

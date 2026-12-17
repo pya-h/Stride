@@ -498,7 +498,64 @@ final class Console
         echo '  cache dir: ' . (is_dir($cache) ? (is_writable($cache) ? 'writable' : 'not writable') : 'missing') . "\n";
         echo '  config: ' . (isset($config['app_module']) && is_string($config['app_module']) ? $config['app_module'] : 'not set') . "\n";
 
+        // Optional packages are report-only here: a missing driver or a stale
+        // generated client is a hint, never a fatal error.
+        $drivers = extension_loaded('PDO') ? \PDO::getAvailableDrivers() : [];
+        echo '  pdo drivers: ' . ($drivers === [] ? 'none' : implode(', ', $drivers)) . "\n";
+        echo '  orm client: ' . self::doctorOrmClient($root, $config) . "\n";
+
         return 0;
+    }
+
+    /**
+     * Report the generated ORM client's presence and whether app sources are
+     * newer than it (a heuristic for a stale client).
+     *
+     * @param array<string, mixed> $config
+     */
+    private static function doctorOrmClient(string $root, array $config): string
+    {
+        $orm = $config['orm'] ?? null;
+        if (!is_array($orm)) {
+            return 'not configured';
+        }
+
+        $appNamespace = (string) ($config['namespace'] ?? 'App\\');
+        if (!str_ends_with($appNamespace, '\\')) {
+            $appNamespace .= '\\';
+        }
+        $clientClass = ltrim((string) ($orm['client_class'] ?? $appNamespace . 'Orm\\Client'), '\\');
+        if (!str_starts_with($clientClass, $appNamespace)) {
+            return 'skipped (' . $clientClass . ' is outside the app namespace)';
+        }
+
+        $paths = $config['paths'] ?? ['app'];
+        $firstPath = is_array($paths) && isset($paths[0]) && is_string($paths[0]) ? $paths[0] : 'app';
+        $relative = substr($clientClass, strlen($appNamespace));
+        $file = trim($firstPath, '/') . '/' . str_replace('\\', '/', $relative) . '.php';
+        $absolute = $root . '/' . $file;
+        if (!is_file($absolute)) {
+            return 'missing (' . $file . ')';
+        }
+
+        $generatedAt = (int) filemtime($absolute);
+        foreach (is_array($paths) ? $paths : [] as $path) {
+            if (!is_string($path)) {
+                continue;
+            }
+            $directory = $root . '/' . trim($path, '/');
+            if (!is_dir($directory)) {
+                continue;
+            }
+            $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS));
+            foreach ($iterator as $source) {
+                if ($source instanceof \SplFileInfo && $source->getExtension() === 'php' && $source->getMTime() > $generatedAt) {
+                    return 'present (' . $file . '), may be stale: sources changed since generation';
+                }
+            }
+        }
+
+        return 'present (' . $file . ')';
     }
 
     /**
