@@ -281,7 +281,7 @@ test('stride new scaffolds a buildable project', function (): void {
     assertTrue(is_string($repositoryUrl));
     // Relative to the generated composer.json: portable across machines.
     assertTrue(!str_starts_with($repositoryUrl, '/'), 'path repository must be relative, got: ' . $repositoryUrl);
-    assertSame(repositoryRoot(), realpath($target . '/' . $repositoryUrl));
+    assertSame(realpath(repositoryRoot()), realpath($target . '/' . $repositoryUrl));
 
     $again = stride(['new', $target]);
     assertSame(2, $again['code']);
@@ -293,4 +293,22 @@ test('stride new scaffolds a buildable project', function (): void {
     $build = stride(['build', '--root', $target]);
     assertSame(0, $build['code'], $build['stderr']);
     assertTrue(is_file($target . '/var/cache/stride/app.php'));
+});
+
+test('stride new resolves symlinked target directories', function (): void {
+    // macOS temp dirs sit under /var, a symlink to /private/var: the link adds
+    // path depth, so a lexical relative URL no longer resolves. Reproduce that
+    // shape with a link whose target is deeper than the link itself.
+    $parent = tempDirectory('scaffold-link');
+    mkdir($parent . '/deep/nested', 0777, true);
+    symlink($parent . '/deep/nested', $parent . '/link');
+    $target = $parent . '/link/app';
+
+    $created = stride(['new', $target]);
+    assertSame(0, $created['code'], $created['stderr']);
+
+    $composer = json_decode((string) file_get_contents($target . '/composer.json'), true);
+    $repositoryUrl = $composer['repositories'][0]['url'];
+    assertTrue(!str_starts_with($repositoryUrl, '/'), 'path repository must be relative, got: ' . $repositoryUrl);
+    assertSame(realpath(repositoryRoot()), realpath($target . '/' . $repositoryUrl));
 });

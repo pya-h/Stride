@@ -191,7 +191,8 @@ function removeTree(string $directory): void
         \RecursiveIteratorIterator::CHILD_FIRST,
     );
     foreach ($iterator as $item) {
-        $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
+        // isDir() follows links, so check the link itself before deciding.
+        !$item->isLink() && $item->isDir() ? rmdir($item->getPathname()) : unlink($item->getPathname());
     }
     rmdir($directory);
 }

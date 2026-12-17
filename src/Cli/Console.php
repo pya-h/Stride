@@ -852,10 +852,14 @@ final class Console
         $composerFile = $target . '/composer.json';
         $decoded = is_file($composerFile) ? json_decode((string) file_get_contents($composerFile), true) : null;
         if (is_array($decoded) && isset($decoded['repositories']) && is_array($decoded['repositories'])) {
-            $frameworkRoot = dirname(__DIR__, 2);
+            // Resolve symlinks first: the relative URL is walked by Composer
+            // from the real composer.json directory, and temporary or home
+            // paths are often symlinked (macOS /var -> /private/var).
+            $frameworkRoot = realpath(dirname(__DIR__, 2)) ?: dirname(__DIR__, 2);
+            $resolvedTarget = realpath($target) ?: $target;
             foreach ($decoded['repositories'] as $index => $repository) {
                 if (is_array($repository) && ($repository['type'] ?? null) === 'path') {
-                    $decoded['repositories'][$index]['url'] = self::relativeDirectory($target, $frameworkRoot);
+                    $decoded['repositories'][$index]['url'] = self::relativeDirectory($resolvedTarget, $frameworkRoot);
                 }
             }
             file_put_contents(
