@@ -68,6 +68,7 @@
       <a class="nav-link" href="#benchmarks">Benchmarks</a>
       <a class="nav-link" href="#comparison">Comparison</a>
       <a class="nav-link" href="#limits">Limitations &amp; roadmap</a>
+      <a class="nav-link" href="#ideas">Ideas beyond 1.0</a>
     </div>
   </nav>
   <div class="sidebar-overlay" id="sidebar-overlay" aria-hidden="true"></div>
@@ -450,6 +451,11 @@ final class RequireApiKey implements MiddlewareInterface
           <li>The controller method.</li>
         </ol>
         <p>The compiler knows the exact middleware list per route and generates one handler per route. The <code>$next</code> chain is cached on the app instance: once per request under FPM, for the process lifetime in worker mode.</p>
+        <h3>Ships with</h3>
+        <ul>
+          <li><code>Stride\Packages\Cors\CorsMiddleware</code> — CORS for actual and preflight requests. Register it as <em>global</em> middleware when preflight matters, because the kernel answers <code>OPTIONS</code> before route pipelines run. Configure origins, methods, headers, exposed headers, credentials and preflight max-age.</li>
+          <li><code>Stride\Packages\Psr7\PsrMiddlewareAdapter</code> / <code>StrideMiddlewareAdapter</code> — bridge PSR-7/PSR-15 middleware in both directions around Stride's own request/response types.</li>
+        </ul>
         <div class="callout">
           <span class="callout__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m13 2-9 12h7l-1 8 9-12h-7l1-8Z"/></svg></span>
           <p>Guards and interceptors are middleware with intent, not separate concepts. A guard decides before the handler; an interceptor transforms on the way through.</p>
@@ -577,6 +583,7 @@ Application::create(AppModule::class, root: dirname(__DIR__))-&gt;run();</code><
             <thead><tr><th>Command</th><th>Purpose</th></tr></thead>
             <tbody>
               <tr><td><code>stride build</code></td><td>Compile the graph and write the artifact.</td></tr>
+              <tr><td><code>stride build --incremental</code></td><td>Skip the rebuild when no source changed (content fingerprint).</td></tr>
               <tr><td><code>stride build --check</code></td><td>Fail if the artifact is stale (CI gate).</td></tr>
               <tr><td><code>stride check</code></td><td>Compile in memory and print every diagnostic.</td></tr>
               <tr><td><code>stride routes</code></td><td>List routes, methods, params, bindings, middleware and source.</td></tr>
@@ -587,7 +594,7 @@ Application::create(AppModule::class, root: dirname(__DIR__))-&gt;run();</code><
               <tr><td><code>stride dev</code></td><td>Build, serve with <code>php -S</code>, rebuild on change.</td></tr>
               <tr><td><code>stride serve</code></td><td>Experimental native worker (needs the extension).</td></tr>
               <tr><td><code>stride openapi</code></td><td>Deterministic OpenAPI 3.1 document from the graph.</td></tr>
-              <tr><td><code>stride doctor</code></td><td>PHP version, opcache, artifact and permissions.</td></tr>
+              <tr><td><code>stride doctor</code></td><td>PHP, opcache, artifact, cache permissions, PDO drivers and ORM client hints (report-only).</td></tr>
             </tbody>
           </table>
         </div>
@@ -640,7 +647,7 @@ vendor/bin/php-cs-fixer fix --dry-run</code></pre>
       <section class="section" id="database" data-title="Database">
         <div class="section__kicker">Optional package</div>
         <h2>Database <span class="pill pill--accent">stride/db</span></h2>
-        <p>Raw PDO by design: no query builder, no hidden SQL. It is lazy (connects on first use), worker-safe (stale-connection reconnect with one retry) and transaction-guarded.</p>
+        <p>Raw PDO by design: no query builder, no hidden SQL. It is lazy (connects on first use), worker-safe (stale-connection reconnect with one retry) and transaction-guarded. Prepared statements are cached per SQL text (bounded, dropped with the connection), so a loop that runs the same query with different parameters prepares and parses it once.</p>
         <div class="code-block">
           <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">composer require stride/db</span></div>
           <pre><code>composer require stride/db</code></pre>
@@ -984,6 +991,318 @@ final class AppModule {}</code></pre>
           <li>The ecosystem is new. Laravel and Symfony have years of packages and hiring pools.</li>
           <li>Native worker mode is experimental; FPM is the supported default.</li>
         </ul>
+      </section>
+
+      <section class="section" id="ideas" data-title="Ideas beyond 1.0">
+        <div class="section__kicker">After 1.0</div>
+        <h2>Ideas beyond 1.0</h2>
+        <p>Large, opinionated feature ideas from <code>docs/IDEAS.md</code> that fit Stride's premise: move work to build time, keep the runtime small, make optional features pay-per-use. <strong>None are shipped or promised</strong>; each lists the problem, the proposed shape, what it would change, and its rough size. Size means implementation effort (<em>S</em> ≈ days, <em>M</em> ≈ weeks, <em>L</em> ≈ months, <em>XL</em> ≈ a multi-quarter project), never value.</p>
+        <p>Ideas marked <span class="pill pill--accent">Partial</span> have a first slice in the framework today; the card says what exists and what is still missing. Smaller, concrete gaps in shipped packages live in <code>REMAININGS.md</code> instead.</p>
+        <div class="ideas">
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">01</span> Incremental compiler with a persistent build graph</h3>
+              <span class="pill">Size M</span>
+              <span class="pill pill--accent">Partial</span>
+            </div>
+            <p><strong>Problem.</strong> <code>stride build</code> re-discovers and re-parses the whole project. That is fine at 50 classes, annoying at 5,000, and it blocks editor-grade feedback.</p>
+            <p><strong>Idea.</strong> Cache a content-addressed graph of files, tokens, class metadata, route contributions and generated artifacts, then rebuild only the transitive closure of changed files. <code>stride watch --incremental</code> would emit diagnostics as files change and reuse unchanged route tables.</p>
+            <p><strong>Shipped today.</strong> <code>stride build --incremental</code> skips a rebuild when the source fingerprint is unchanged, and <code>stride dev</code> watches files with inotify and rebuilds on change.</p>
+            <p><strong>Effect.</strong> Makes large Stride apps feel instant and makes CI incremental without a separate build server.</p>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">02</span> Compile-time typed HTTP client for other services</h3>
+              <span class="pill">Size L</span>
+              <span class="pill">Planned</span>
+            </div>
+            <p><strong>Problem.</strong> Stride makes the server side typed, then PHP teams hand-write Guzzle/PSR-18 clients with array shapes and runtime validation at the boundary.</p>
+            <p><strong>Idea.</strong> Generate a typed client from an OpenAPI 3.1 document (including the one Stride emits) or a shared DTO package. The generated client exposes methods with native parameter/return types, DTO hydration and compiler-checked error mappings.</p>
+            <p><strong>Effect.</strong> Closes the "typed inside, untyped outside" gap and makes Stride a good citizen in a service mesh.</p>
+            <div class="code-block">
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">generated client</span></div>
+              <pre><code>$users = $stride-&gt;users;                 // generated typed client
+  $user  = $users-&gt;show(42);               // UserDto, not array
+  $users-&gt;create(new CreateUserDto(...));  // compile-time shape</code></pre>
+            </div>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">03</span> Contract-first API mode</h3>
+              <span class="pill">Size L</span>
+              <span class="pill">Planned</span>
+            </div>
+            <p><strong>Problem.</strong> Today attributes are the source of truth and OpenAPI is an output. Teams that already have an API contract cannot start from it.</p>
+            <p><strong>Idea.</strong> An optional <code>contract</code> provider treats an OpenAPI document as the source of truth: <strong>generate</strong> scaffolds typed DTOs/controllers from the contract, or <strong>verify</strong> keeps hand-written code and makes <code>stride check</code> fail when the implementation drifts.</p>
+            <p><strong>Effect.</strong> Contract-first is how many platform teams work; meeting them where they are broadens adoption.</p>
+            <div class="code-block">
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">terminal</span></div>
+              <pre><code>stride contract:generate api/openapi.yaml --out app/Api
+  stride contract:verify</code></pre>
+            </div>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">04</span> First-class event bus and CQRS primitives</h3>
+              <span class="pill">Size L</span>
+              <span class="pill">Planned</span>
+            </div>
+            <p><strong>Problem.</strong> Stride has no events. Real apps either call services directly or bolt on a third-party dispatcher, losing compile-time wiring.</p>
+            <p><strong>Idea.</strong> A small, typed event bus with an in-process transport (generated listeners, no runtime reflection), a database outbox (events written in the same transaction as state changes, drained by a worker) and an optional broker adapter (Redis Streams, AMQP, SQS).</p>
+            <p><strong>Effect.</strong> Adds the missing architectural layer between "controller calls service" and a full message-broker stack.</p>
+            <div class="code-block">
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">events</span></div>
+              <pre><code>#[Event]
+  final readonly class UserCreated { public function __construct(public int $id) {} }
+
+  #[Listener(UserCreated::class)]
+  final class SendWelcomeEmail { public function __invoke(UserCreated $event): void {} }</code></pre>
+            </div>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">05</span> Typed queue package with build-time job metadata</h3>
+              <span class="pill">Size L</span>
+              <span class="pill">Planned</span>
+            </div>
+            <p><strong>Problem.</strong> Queues are the most common reason teams reach for Laravel or Symfony. Stride currently has nothing.</p>
+            <p><strong>Idea.</strong> <code>stride/queue</code> with job classes, compile-time payload contracts and pluggable drivers: database, Redis, SQS and a synchronous in-memory driver for tests. The compiler validates serialisation shape and retry policy.</p>
+            <p><strong>Effect.</strong> Turns Stride from "API core" into a plausible default for small product backends.</p>
+            <div class="code-block">
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">job</span></div>
+              <pre><code>#[Job(tries: 3, backoff: [1, 5, 30], queue: 'mail')]
+  final readonly class SendWelcomeEmail
+  {
+      public function __construct(public int $userId) {}
+      public function handle(Mailer $mailer): void { /* … */ }
+  }</code></pre>
+            </div>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">06</span> Auth and session package with a compiled policy graph</h3>
+              <span class="pill">Size L</span>
+              <span class="pill">Planned</span>
+            </div>
+            <p><strong>Problem.</strong> Auth is the other big reason teams pick a full-stack framework. Hand-rolled JWT checks are easy to get subtly wrong.</p>
+            <p><strong>Idea.</strong> <code>stride/auth</code> with pluggable authenticators (bearer token, session cookie, API key, mTLS header), <code>#[Auth]</code> / <code>#[Can(...)]</code> attributes compiled into guards and OpenAPI security schemes, a build-time policy graph with conflict reporting, and session storage adapters plus CSRF for cookie mode.</p>
+            <p><strong>Effect.</strong> Removes a recurring reason to leave the framework without forcing a heavy identity system into core.</p>
+            <div class="code-block">
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">guards and policies</span></div>
+              <pre><code>#[Auth]
+  #[Can('users.update', User::class)]
+  #[Put('/users/{id:int}')]
+  public function update(int $id, UpdateUserDto $body): UserDto { /* … */ }</code></pre>
+            </div>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">07</span> Multi-tenancy as a compiler-visible concern</h3>
+              <span class="pill">Size XL</span>
+              <span class="pill">Planned</span>
+            </div>
+            <p><strong>Problem.</strong> SaaS teams add tenant filters by hand and inevitably miss one query. Cross-tenant leaks are the worst class of bug.</p>
+            <p><strong>Idea.</strong> Make tenant scope explicit in the graph: <code>#[TenantScoped]</code> on entities/repositories, <code>#[TenantFrom('header:x-tenant')]</code> on a provider, tenant predicates added to every generated query, per-schema migrations for hard isolation and a <code>stride tenant:audit</code> command that lists unscoped access paths. Escape hatches require an explicit <code>withoutTenantScope()</code> that is easy to grep in review.</p>
+            <p><strong>Effect.</strong> Multi-tenancy is a product-level feature that frameworks usually leave entirely to the app.</p>
+            <div class="code-block">
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">tenant scope</span></div>
+              <pre><code>#[TenantScoped]
+  #[Entity]
+  final class Invoice { /* … */ }
+
+  #[TenantFrom('header:x-tenant')]
+  final readonly class TenantContext { public function __construct(public string $tenantId) {} }</code></pre>
+            </div>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">08</span> Native worker as a first-class deployment target</h3>
+              <span class="pill">Size L</span>
+              <span class="pill pill--accent">Partial</span>
+            </div>
+            <p><strong>Problem.</strong> Worker mode is experimental and client-bound in benchmarks. It needs operational features before anyone should run it in production.</p>
+            <p><strong>Idea.</strong> Graceful shutdown with in-flight draining on SIGTERM, worker lifecycle hooks (<code>onBoot</code>, <code>onRequest</code>, <code>onShutdown</code>) with strict "no request state in singletons" checks, health/readiness endpoints, max-request recycling, structured access logs, backpressure config and a <code>stride serve --check</code> mode that validates the app is worker-safe.</p>
+            <p><strong>Shipped today.</strong> An experimental native worker server (<code>stride serve</code>) exists behind the optional extension, with a PHP-engine fallback.</p>
+            <p><strong>Effect.</strong> Worker mode is Stride's answer to RoadRunner/Hyperf, but only if it is boring to operate.</p>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">09</span> Streaming-first response toolkit</h3>
+              <span class="pill">Size M</span>
+              <span class="pill pill--accent">Partial</span>
+            </div>
+            <p><strong>Problem.</strong> SSE and file streaming exist, but NDJSON, chunked CSV export, server-driven pagination and backpressure-aware generators are still manual.</p>
+            <p><strong>Idea.</strong> <code>Response::ndjson(iterable)</code> and <code>Response::csv(iterable, headers)</code>, a backpressure-aware <code>stream()</code> with flush policy and client-disconnect detection, compile-time rejection of non-streamable return types, OpenAPI extensions for streaming endpoints and worker-mode stream budgets.</p>
+            <p><strong>Shipped today.</strong> <code>Response::stream()</code>, <code>Response::streamFile()</code> and <code>Response::sse()</code> exist today.</p>
+            <p><strong>Effect.</strong> Exports, feeds and AI-style token streams are increasingly common API shapes.</p>
+            <div class="code-block">
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">streaming helpers</span></div>
+              <pre><code>return Response::ndjson($rows);                  // one JSON value per line
+  return Response::csv($rows, ['id', 'email']);    // chunked CSV export</code></pre>
+            </div>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">10</span> Edge and FrankenPHP deployment adapters</h3>
+              <span class="pill">Size M (per adapter)</span>
+              <span class="pill">Planned</span>
+            </div>
+            <p><strong>Problem.</strong> Stride's artifact is portable PHP, but bootstrap is tied to <code>Application::run()</code> and FPM conventions.</p>
+            <p><strong>Idea.</strong> Thin adapters for alternate runtimes: FrankenPHP worker mode with Caddy, AWS Lambda/Bref (boot the compiled artifact once per container), a RoadRunner PSR-7 worker and a static export for read-only cacheable APIs shipped to a CDN or edge function.</p>
+            <p><strong>Effect.</strong> Deployment flexibility without changing the app model.</p>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">11</span> Compile-time observability contracts</h3>
+              <span class="pill">Size M</span>
+              <span class="pill">Planned</span>
+            </div>
+            <p><strong>Problem.</strong> Metrics and tracing are usually added after the fact, with string keys that drift and no check that every route is covered.</p>
+            <p><strong>Idea.</strong> Declare observability intent in attributes and compile it: <code>#[Metric('users.created')]</code> on handlers/services, <code>#[Trace]</code> on controllers/middleware with span naming rules, generated telemetry docs, a <code>stride observe:audit</code> command that lists routes without metrics/traces/structured logs, and an optional OpenTelemetry exporter that is a no-op by default.</p>
+            <p><strong>Effect.</strong> Makes production readiness a compile-time property instead of a code-review hope.</p>
+            <div class="code-block">
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">observability</span></div>
+              <pre><code>#[Metric('users.created')]
+  #[Trace]
+  public function create(CreateUserDto $body): UserDto { /* … */ }</code></pre>
+            </div>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">12</span> Schema-aware test data and contract fixtures</h3>
+              <span class="pill">Size M</span>
+              <span class="pill pill--accent">Partial</span>
+            </div>
+            <p><strong>Problem.</strong> Tests hand-build arrays that drift from DTOs and database schemas.</p>
+            <p><strong>Idea.</strong> Generate typed factories and fixtures from the compiled graph: <code>stride make:factory User</code> with defaults from column types, enums, nullability and FKs; transaction-scoped seeding that rolls back; golden response fixtures generated from response contracts; and a <code>stride test:contract</code> mode that replays OpenAPI examples against handlers.</p>
+            <p><strong>Shipped today.</strong> <code>Stride\Testing\TestClient</code> runs the real dispatch path in-process.</p>
+            <p><strong>Effect.</strong> The compiler already knows the shapes; using that knowledge in tests is nearly free.</p>
+            <div class="code-block">
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">terminal</span></div>
+              <pre><code>stride make:factory User
+  php tests/run.php</code></pre>
+            </div>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">13</span> Database schema evolution beyond create/add</h3>
+              <span class="pill">Size L</span>
+              <span class="pill pill--accent">Partial</span>
+            </div>
+            <p><strong>Problem.</strong> Type changes, drops, indexes and data backfills are hand-written.</p>
+            <p><strong>Idea.</strong> A conservative diff engine: rename detection via explicit <code>#[Column(previousName: '…')]</code> hints rather than guessing, index/unique/FK add/drop per dialect, two-phase destructive changes (expand → backfill → contract) with warnings instead of silent drops, <code>orm:diff --check</code> in CI and optional typed data migrations.</p>
+            <p><strong>Shipped today.</strong> <code>orm:generate-migration</code> handles new tables and columns conservatively today.</p>
+            <p><strong>Effect.</strong> Schema drift is inevitable; the framework should make the safe path the easy path.</p>
+            <div class="code-block">
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">terminal</span></div>
+              <pre><code>php bin/stride orm:generate-migration
+  php bin/stride orm:diff --check   # fail CI when entities and migrations drift</code></pre>
+            </div>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">14</span> Package registry and capability manifest</h3>
+              <span class="pill">Size M</span>
+              <span class="pill">Planned</span>
+            </div>
+            <p><strong>Problem.</strong> Stride packages are just Composer packages. There is no way to know whether a package is compiler-aware, worker-safe, or adds runtime dependencies to core.</p>
+            <p><strong>Idea.</strong> A small <code>stride.json</code> manifest declaring compiler/generator hooks, CLI providers, runtime dependency footprint (zero for core-compatible packages), worker-safety and request-scope declarations, and minimum Stride/PHP versions. <code>stride doctor</code> and <code>stride build</code> read it, warn on incompatible combinations and print the effective capability set.</p>
+            <p><strong>Effect.</strong> An ecosystem needs contracts, not just packages.</p>
+            <div class="code-block">
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">stride.json</span></div>
+              <pre><code>{
+    "generators": ["Stride\\Orm\\Codegen\\ClientGenerator"],
+    "cli": ["Stride\\Orm\\Cli\\OrmCommandProvider"],
+    "worker_safe": true,
+    "runtime_dependencies": 0,
+    "requires": { "php": "^8.3", "stride/framework": "^1.0" }
+  }</code></pre>
+            </div>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">15</span> Typed GraphQL and RPC adapters (pick one, not both)</h3>
+              <span class="pill">Size XL</span>
+              <span class="pill">Planned</span>
+            </div>
+            <p><strong>Problem.</strong> Some teams need GraphQL or gRPC/protobuf at the edge, but Stride is REST/JSON-centric.</p>
+            <p><strong>Idea.</strong> An optional adapter that maps the compiled graph to another protocol: GraphQL (schema generated from DTOs/response contracts, resolvers are controller methods, N+1 detection via the ORM's batched loader) or RPC (protobuf/gRPC gateway generated from DTOs with the same validation and error mapping).</p>
+            <p><strong>Effect.</strong> Protocol flexibility without a second app model, but only worth it if users ask loudly.</p>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">16</span> Native hot reload and state handoff</h3>
+              <span class="pill">Size L</span>
+              <span class="pill">Planned</span>
+            </div>
+            <p><strong>Problem.</strong> Worker mode currently restarts to pick up code. That is fine for deploys, not for development or long-lived stateful services.</p>
+            <p><strong>Idea.</strong> A supervisor that watches source, builds incrementally and hands new requests to fresh workers while draining old ones; zero-downtime config/secret reload; optional warm-cache snapshots in shared memory so new workers skip cold start. PHP cannot hot-swap classes safely, so the honest model is process rotation.</p>
+            <p><strong>Effect.</strong> Makes the native runtime pleasant to operate, not just fast in a benchmark.</p>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">17</span> A "boring" compatibility and deprecation policy</h3>
+              <span class="pill">Size S–M</span>
+              <span class="pill">Planned</span>
+            </div>
+            <p><strong>Problem.</strong> Frameworks earn trust by not breaking users. Stride is new and moving quickly, which is an adoption risk.</p>
+            <p><strong>Idea.</strong> Make compatibility a first-class artifact: a machine-readable <code>UPGRADE.json</code> of deprecations and removals, <code>stride upgrade:check</code> that reports only the changes affecting this app, semver guarantees per package with a documented compile-time vs internal API split, and golden tests that compile the previous two minor versions' example apps against <code>main</code>.</p>
+            <p><strong>Effect.</strong> Trust compounds. This is cheap compared with the cost of a broken upgrade.</p>
+            <div class="code-block">
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">terminal</span></div>
+              <pre><code>stride upgrade:check</code></pre>
+            </div>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">18</span> Generated admin/read model (optional package)</h3>
+              <span class="pill">Size L</span>
+              <span class="pill">Planned</span>
+            </div>
+            <p><strong>Problem.</strong> Teams need a quick internal read-only UI for support and ops; building one is repetitive and often bypasses API contracts.</p>
+            <p><strong>Idea.</strong> <code>stride/admin</code> generates a server-rendered, read-only admin from ORM metadata and response contracts: list/detail views, filters, pagination, audit log. No editing by default; explicit actions are opt-in and permission-checked.</p>
+            <p><strong>Effect.</strong> A safe operational surface without adding a second framework.</p>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">19</span> Compile-time cost budgets</h3>
+              <span class="pill">Size S–M</span>
+              <span class="pill">Planned</span>
+            </div>
+            <p><strong>Problem.</strong> Performance regressions are easy to introduce and hard to notice until production. Microbenchmarks exist, but app-level budgets do not.</p>
+            <p><strong>Idea.</strong> Let an app declare budgets in config and have <code>stride bench:budget</code> measure the compiled app (boot, route match, one request, artifact size), failing CI when a budget is exceeded and storing JSON results for trend tracking.</p>
+            <p><strong>Effect.</strong> Makes "pay only when used" enforceable.</p>
+            <div class="code-block">
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">config/app.php</span></div>
+              <pre><code>'budgets' =&gt; [
+      'boot_us' =&gt; 150,
+      'static_route_ns' =&gt; 400,
+      'artifact_kb' =&gt; 250,
+      'boot_allocations' =&gt; 2000,
+  ],</code></pre>
+            </div>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
+              <h3><span class="idea__num">20</span> Documentation as a compiled artifact</h3>
+              <span class="pill">Size M</span>
+              <span class="pill pill--accent">Partial</span>
+            </div>
+            <p><strong>Problem.</strong> Docs drift from code. Stride already emits OpenAPI and route tables; it could emit the rest of the developer surface too.</p>
+            <p><strong>Idea.</strong> <code>stride docs</code> generates a static site from the compiled graph: route reference with inferred bindings and middleware, DI graph/boot order/request scope, DTO and validation reference, error catalogue, migration/schema reference from ORM metadata, versioned per artifact hash so docs match the deployed build.</p>
+            <p><strong>Shipped today.</strong> <code>stride openapi</code>, <code>stride routes --json</code> and <code>stride graph</code> already emit machine-readable slices of the graph.</p>
+            <p><strong>Effect.</strong> The compiler already knows the truth; showing it removes a class of stale documentation.</p>
+            <div class="code-block">
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">terminal</span></div>
+              <pre><code>stride docs --output public/docs</code></pre>
+            </div>
+          </article>
+        </div>
+        <div class="callout callout--ok">
+          <span class="callout__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg></span>
+          <p><strong>Sequencing suggestion from IDEAS.md:</strong> incremental compiler and cost budgets first (they make every later change cheaper), then queue and events/outbox (shared infrastructure), then auth, then worker hardening, then the typed HTTP client and contract-first mode. Everything else should follow user demand, not curiosity.</p>
+          <p>The anti-goal is a kitchen-sink framework: every addition must keep the core path small, keep optional packages optional, and preserve a plain-PHP artifact with no runtime dependencies.</p>
+        </div>
       </section>
 
       <section class="section" id="limits" data-title="Limitations and roadmap">

@@ -547,6 +547,26 @@ td code { white-space: nowrap; }
 .sidebar-overlay.is-open { display: block; }
 @media (min-width: 1001px) { .sidebar-overlay { display: none !important; } }
 
+/* Ideas beyond 1.0 -------------------------------------------------------- */
+.ideas { display: flex; flex-direction: column; gap: 14px; margin: 22px 0; }
+.idea {
+  padding: 18px 20px; border-radius: var(--radius);
+  background: var(--bg-elevated); border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+.idea__head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.idea__head h3 { margin: 0; font-size: .98rem; flex: 1 1 240px; }
+.idea__num {
+  display: inline-grid; place-items: center; min-width: 26px; height: 22px; padding: 0 6px;
+  border-radius: 7px; background: var(--accent-soft); color: var(--accent);
+  font-size: .72rem; font-variant-numeric: tabular-nums; margin-right: 6px;
+}
+.idea p { font-size: .88rem; margin: 0 0 8px; color: var(--text-soft); }
+.idea p:last-child { margin-bottom: 0; }
+.idea p strong { color: var(--text); }
+.idea .code-block { margin: 12px 0 4px; }
+@media (max-width: 700px) { .idea { padding: 14px; } }
+
 /* Small details ----------------------------------------------------------- */
 .hero__eyebrow { letter-spacing: .08em; }
 .section h2 { position: relative; }
