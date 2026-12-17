@@ -19,9 +19,15 @@ use Throwable;
  */
 final class PdoDatabase implements Database
 {
+    /** Upper bound on cached prepared statements (one per distinct SQL text). */
+    private const STATEMENT_CACHE_LIMIT = 64;
+
     private ?PDO $pdo = null;
     private bool $inTransaction = false;
     private DatabaseConfig $config;
+
+    /** @var array<string, PDOStatement> */
+    private array $statements = [];
 
     public function __construct(Config $config)
     {
@@ -77,6 +83,7 @@ final class PdoDatabase implements Database
     {
         $this->pdo = null;
         $this->inTransaction = false;
+        $this->statements = [];
     }
 
     public function fetchOne(string $sql, array $params = []): ?array
@@ -163,11 +170,23 @@ final class PdoDatabase implements Database
             $attempt++;
             $executed = false;
             try {
-                $stmt = $this->connection()->prepare($sql);
+                $stmt = $this->statements[$sql] ?? null;
+                if ($stmt instanceof PDOStatement) {
+                    // Discard any open cursor left by a failed execution.
+                    $stmt->closeCursor();
+                } else {
+                    $stmt = $this->remember($sql, $this->connection()->prepare($sql));
+                }
                 $this->bind($stmt, $params);
                 $executed = true; // retrying a write past this point could apply it twice
                 $stmt->execute();
-                return $read($stmt);
+                try {
+                    return $read($stmt);
+                } finally {
+                    // Release the cursor (and SQLite's table locks) so cached
+                    // statements never block later schema changes.
+                    $stmt->closeCursor();
+                }
             } catch (PDOException $e) {
                 $inTx = $this->inTransaction;
                 $canRetry = $attempt === 1
@@ -183,6 +202,22 @@ final class PdoDatabase implements Database
         } while ($attempt < 2);
 
         throw new QueryException('Database query failed after reconnect.', $sql, $params); // @codeCoverageIgnore
+    }
+
+    /**
+     * Store a prepared statement in the bounded per-SQL cache, evicting the
+     * oldest entry when full. Statements are dropped with the connection.
+     */
+    private function remember(string $sql, PDOStatement $stmt): PDOStatement
+    {
+        if (count($this->statements) >= self::STATEMENT_CACHE_LIMIT) {
+            $oldest = array_key_first($this->statements);
+            if ($oldest !== null) {
+                unset($this->statements[$oldest]);
+            }
+        }
+
+        return $this->statements[$sql] = $stmt;
     }
 
     /** @param array<int|string, mixed> $params */

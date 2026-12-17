@@ -175,3 +175,61 @@ test('db: binds backed enums and DateTime values', function (): void {
     assertSame('hearts', $row['suit'] ?? null);
     assertTrue(str_starts_with((string) ($row['at'] ?? ''), '2026-01-02 03:04:05'));
 });
+
+test('db: repeated SQL reuses one prepared statement', function (): void {
+    $db = db();
+    $db->execute('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
+    $db->execute('INSERT INTO t (v) VALUES (?)', ['a']);
+    $db->execute('INSERT INTO t (v) VALUES (?)', ['b']);
+    $cache = new ReflectionProperty(PdoDatabase::class, 'statements');
+    assertSame(['v' => 'a'], $db->fetchOne('SELECT v FROM t WHERE id = ?', [1]));
+    $first = $cache->getValue($db)['SELECT v FROM t WHERE id = ?'];
+    assertSame(['v' => 'b'], $db->fetchOne('SELECT v FROM t WHERE id = ?', [2]));
+    $second = $cache->getValue($db)['SELECT v FROM t WHERE id = ?'];
+    assertTrue($first instanceof PDOStatement);
+    assertTrue($first === $second, 'the same SQL text must reuse the same statement object');
+});
+
+test('db: the statement cache is bounded', function (): void {
+    $db = db();
+    for ($i = 0; $i < 70; $i++) {
+        $db->fetchAll('SELECT ' . $i);
+    }
+    assertSame(64, count((new ReflectionProperty(PdoDatabase::class, 'statements'))->getValue($db)));
+});
+
+test('db: a reused statement resets its cursor between executions', function (): void {
+    $db = db();
+    $db->execute('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)');
+    $db->execute('INSERT INTO t (v) VALUES (?)', ['a']);
+    $db->execute('INSERT INTO t (v) VALUES (?)', ['b']);
+    // fetchOne leaves an open cursor behind; the next run of the same SQL must
+    // start from a fresh result set rather than continue the old one.
+    assertSame(['v' => 'a'], $db->fetchOne('SELECT v FROM t WHERE id = ?', [1]));
+    assertSame(['v' => 'b'], $db->fetchOne('SELECT v FROM t WHERE id = ?', [2]));
+    assertSame([['v' => 'a'], ['v' => 'b']], $db->fetchAll('SELECT v FROM t ORDER BY id'));
+});
+
+test('db: a cached statement survives a failed execution', function (): void {
+    $db = db();
+    $db->execute('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT NOT NULL UNIQUE)');
+    $db->execute('INSERT INTO t (v) VALUES (?)', ['a']);
+    $failed = false;
+    try {
+        $db->execute('INSERT INTO t (v) VALUES (?)', ['a']); // duplicate
+    } catch (QueryException) {
+        $failed = true;
+    }
+    assertTrue($failed);
+    $db->execute('INSERT INTO t (v) VALUES (?)', ['b']);
+    assertSame(2, count($db->fetchAll('SELECT id FROM t')));
+});
+
+test('db: disconnect drops cached statements', function (): void {
+    $db = db();
+    $db->execute('CREATE TABLE t (id INTEGER PRIMARY KEY)');
+    $db->fetchAll('SELECT id FROM t');
+    assertTrue(count((new ReflectionProperty(PdoDatabase::class, 'statements'))->getValue($db)) > 0);
+    $db->disconnect();
+    assertSame([], (new ReflectionProperty(PdoDatabase::class, 'statements'))->getValue($db));
+});
