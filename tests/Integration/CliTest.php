@@ -481,6 +481,55 @@ test('stride env:gen --out - prints generated source without writing', function 
     assertContains('--check cannot be combined with --out -', $invalid['stderr']);
 });
 
+test('stride config:dump masks sensitive keys and supports --json', function (): void {
+    $root = project('cli-config-dump', [], [
+        'name' => 'Demo',
+        'nested' => ['value' => 'visible'],
+        'secret' => 'top-secret',
+        'api_key' => 'abc123',
+        'note' => 'token-in-value',
+        'database' => [
+            'dsn' => 'sqlite::memory:',
+            'host' => 'localhost',
+        ],
+        'auth' => [
+            'user' => 'admin',
+            'password' => 'pw',
+        ],
+    ]);
+
+    $text = stride(['config:dump', '--root', $root]);
+    assertSame(0, $text['code'], $text['stderr']);
+    assertContains('name = Demo', $text['stdout']);
+    assertContains('nested = array(1)', $text['stdout']);
+    assertContains('nested.value = visible', $text['stdout']);
+    assertContains('secret = ***', $text['stdout']);
+    assertContains('api_key = ***', $text['stdout']);
+    assertContains('note = token-in-value', $text['stdout']);
+    assertContains('database = array(2)', $text['stdout']);
+    assertContains('database.dsn = ***', $text['stdout']);
+    assertContains('database.host = localhost', $text['stdout']);
+    assertContains('auth = ***', $text['stdout']);
+    assertFalse(str_contains($text['stdout'], 'top-secret'));
+    assertFalse(str_contains($text['stdout'], 'abc123'));
+    assertFalse(str_contains($text['stdout'], 'sqlite::memory:'));
+    assertFalse(str_contains($text['stdout'], 'admin'));
+    assertFalse(str_contains($text['stdout'], 'pw'));
+
+    $json = stride(['config:dump', '--json', '--root', $root]);
+    assertSame(0, $json['code'], $json['stderr']);
+    $decoded = json_decode($json['stdout'], true);
+    assertTrue(is_array($decoded));
+    assertSame('***', $decoded['secret']);
+    assertSame('***', $decoded['api_key']);
+    assertSame('token-in-value', $decoded['note']);
+    assertSame('visible', $decoded['nested']['value']);
+    assertSame('***', $decoded['database']['dsn']);
+    assertSame('localhost', $decoded['database']['host']);
+    assertSame('***', $decoded['auth']);
+    assertTrue(!str_contains($json['stdout'], 'top-secret'));
+});
+
 test('stride new scaffolds a buildable project', function (): void {
     $parent = tempDirectory('scaffold');
     $target = $parent . '/myapp';

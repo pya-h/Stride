@@ -554,6 +554,7 @@ return [
 $debug = $config-&gt;bool('debug');
 $limit = $config-&gt;int('http.max_body_bytes');</code></pre>
         </div>
+        <p><code>stride config:dump</code> prints the loaded config as dot paths (<code>path = value</code>, <code>path = array(n)</code>) and masks values for keys matching <code>secret|password|passwd|token|key|dsn|auth</code> as <code>***</code>; <code>--json</code> emits the masked structure as JSON. Masking is by key name only, never by value.</p>
         <h3><code>.env</code> accessors: <code>stride env:gen</code></h3>
         <p><code>stride env:gen [--path &lt;file&gt;] [--out &lt;file&gt;] [--array]</code> reads an env file (default <code>.env</code>) and writes a generated accessor (default <code>config/env.php</code>). A missing env file, an invalid key, a forced type that contradicts its value and conflicting paths are errors.</p>
         <ul>
@@ -644,6 +645,7 @@ Application::create(AppModule::class, root: dirname(__DIR__))-&gt;run();</code><
               <tr><td><code>stride serve</code></td><td>Experimental native worker (needs the extension).</td></tr>
               <tr><td><code>stride openapi</code></td><td>Deterministic OpenAPI 3.1 document from the graph.</td></tr>
               <tr><td><code>stride env:gen</code></td><td>Generate typed env accessors from <code>.env</code> (<code>--path</code>, <code>--out</code>, <code>--check</code>, <code>--array</code>).</td></tr>
+              <tr><td><code>stride config:dump</code></td><td>Print resolved config as dot paths with sensitive keys masked (<code>--json</code> for JSON).</td></tr>
               <tr><td><code>stride doctor</code></td><td>PHP, opcache, artifact, cache permissions, PDO drivers, ORM client hints and env-key audit (report-only).</td></tr>
             </tbody>
           </table>

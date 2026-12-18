@@ -79,6 +79,7 @@ final class Console
             'serve' => fn (): int => self::serve($root, $config, $parsed),
             'openapi' => fn (): int => self::openapi($root, $config, $parsed),
             'env:gen' => fn (): int => self::envGen($root, $config, $parsed),
+            'config:dump' => fn (): int => self::configDump($config, $parsed),
             'why' => fn (): int => self::why($root, $config, $parsed),
             default => null,
         };
@@ -1000,6 +1001,97 @@ final class Console
      * @param array<string, mixed> $config
      * @param array<string, mixed> $options
      */
+    private static function configDump(array $config, array $options): int
+    {
+        $masked = self::maskConfig($config);
+        if (($options['json'] ?? false) === true) {
+            $encoded = json_encode(
+                $masked,
+                JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRESERVE_ZERO_FRACTION,
+            );
+            if ($encoded === false) {
+                fwrite(STDERR, 'error: cannot encode config as JSON' . "\n");
+
+                return 1;
+            }
+            echo $encoded . "\n";
+
+            return 0;
+        }
+
+        foreach (self::flattenConfig($masked) as $line) {
+            echo $line . "\n";
+        }
+
+        return 0;
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     * @return array<string, mixed>
+     */
+    private static function maskConfig(array $config): array
+    {
+        $masked = [];
+        foreach ($config as $key => $value) {
+            if (is_string($key) && self::isSensitiveConfigKey($key)) {
+                $masked[$key] = '***';
+                continue;
+            }
+            $masked[$key] = is_array($value) ? self::maskConfig($value) : $value;
+        }
+
+        return $masked;
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     * @return list<string>
+     */
+    private static function flattenConfig(array $config, string $prefix = ''): array
+    {
+        $lines = [];
+        foreach ($config as $key => $value) {
+            $segment = (string) $key;
+            $path = $prefix === '' ? $segment : $prefix . '.' . $segment;
+            if (is_array($value)) {
+                $lines[] = $path . ' = array(' . count($value) . ')';
+                $lines = array_merge($lines, self::flattenConfig($value, $path));
+                continue;
+            }
+            $lines[] = $path . ' = ' . self::formatConfigValue($value);
+        }
+
+        return $lines;
+    }
+
+    private static function isSensitiveConfigKey(string $key): bool
+    {
+        return preg_match('/secret|password|passwd|token|key|dsn|auth/i', $key) === 1;
+    }
+
+    private static function formatConfigValue(mixed $value): string
+    {
+        if (is_string($value)) {
+            return $value;
+        }
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
+        }
+        if ($value === null) {
+            return 'null';
+        }
+        if (is_int($value) || is_float($value)) {
+            return (string) $value;
+        }
+
+        return get_debug_type($value);
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $options
+     */
     private static function why(string $root, array $config, array $options): int
     {
         $argument = $options['argument'];
@@ -1686,6 +1778,7 @@ final class Console
           serve             Serve with the experimental native worker (needs the stride extension)
           openapi           Emit a deterministic OpenAPI 3.1 document from the graph
           env:gen           Generate typed env accessors from .env
+          config:dump       Print the resolved config with sensitive keys masked
           doctor            Report PHP, opcache, artifact and permissions
         TEXT;
         echo "\n";
@@ -1713,6 +1806,7 @@ final class Console
           --root <dir>      Application root (default: current directory)
           --engine <name>   php, auto or native (default: auto)
           --check           With build/env:gen: fail if the artifact is stale
+          --json            With routes/config:dump: emit machine-readable JSON
           --host <host>     With dev/serve: listen host (default: 127.0.0.1)
           --port <port>     With dev/serve: listen port (default: 8080)
           --workers <n>     With serve: worker processes (default: 1)

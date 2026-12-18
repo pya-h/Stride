@@ -57,6 +57,7 @@ app), `tasks` (a multi-module REST API), `testing` (a `TestClient` suite), `stre
 | `stride serve` | Serve with the experimental native worker (needs the stride extension) |
 | `stride openapi` | Emit a deterministic OpenAPI 3.1 document from the graph |
 | `stride env:gen` | Generate typed env accessors from `.env` (`--path`, `--out`, `--check`, `--array`) |
+| `stride config:dump` | Print resolved config as dot paths with sensitive keys masked (`--json` for JSON) |
 | `stride doctor` | PHP version, opcache, artifact, permissions and env-key audit |
 
 Run `stride --help` for the full option list, including `--engine php|auto|native`.
