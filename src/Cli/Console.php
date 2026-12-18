@@ -575,8 +575,145 @@ final class Console
         $drivers = extension_loaded('PDO') ? \PDO::getAvailableDrivers() : [];
         echo '  pdo drivers: ' . ($drivers === [] ? 'none' : implode(', ', $drivers)) . "\n";
         echo '  orm client: ' . self::doctorOrmClient($root, $config) . "\n";
+        echo '  env: ' . self::doctorEnvKeys($root) . "\n";
 
         return 0;
+    }
+
+    private static function doctorEnvKeys(string $root): string
+    {
+        $referenced = self::configEnvKeys($root);
+        if ($referenced === []) {
+            return 'ok';
+        }
+
+        $fromFile = array_fill_keys(EnvFile::keys($root . '/.env'), true);
+        $missing = [];
+        foreach ($referenced as $key) {
+            if (isset($fromFile[$key])) {
+                continue;
+            }
+            if (array_key_exists($key, $_ENV) || array_key_exists($key, $_SERVER)) {
+                continue;
+            }
+            if (getenv($key) !== false) {
+                continue;
+            }
+            $missing[] = $key;
+        }
+        if ($missing === []) {
+            return 'ok';
+        }
+
+        return count($missing) . ' referenced key(s) missing (' . implode(', ', $missing) . ')';
+    }
+
+    /** @return list<string> */
+    private static function configEnvKeys(string $root): array
+    {
+        $files = glob($root . '/config/*.php');
+        if (!is_array($files)) {
+            return [];
+        }
+        sort($files);
+
+        $keys = [];
+        foreach ($files as $file) {
+            if (!is_file($file) || !is_readable($file)) {
+                continue;
+            }
+            $source = @file_get_contents($file);
+            if ($source === false) {
+                continue;
+            }
+            try {
+                foreach (self::envKeysInSource($source) as $key) {
+                    $keys[$key] = true;
+                }
+            } catch (Throwable) {
+                // A malformed config file must not abort the doctor report.
+            }
+        }
+
+        $result = [];
+        foreach (array_keys($keys) as $key) {
+            $result[] = (string) $key;
+        }
+        sort($result);
+
+        return $result;
+    }
+
+    /** @return list<string> */
+    private static function envKeysInSource(string $source): array
+    {
+        $significant = [];
+        foreach (token_get_all($source) as $token) {
+            if (is_array($token)) {
+                if (in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+                    continue;
+                }
+                $significant[] = $token;
+            } else {
+                $significant[] = $token;
+            }
+        }
+
+        $keys = [];
+        $count = count($significant);
+        for ($i = 0; $i < $count; $i++) {
+            $token = $significant[$i];
+            if (!is_array($token)) {
+                continue;
+            }
+            $name = strtolower($token[1]);
+            $isEnv = $token[0] === T_STRING && $name === 'env';
+            if ($token[0] === T_NAME_FULLY_QUALIFIED || $token[0] === T_NAME_QUALIFIED) {
+                $isEnv = $name === '\\stride\\env' || $name === 'stride\\env';
+            }
+            if (!$isEnv) {
+                continue;
+            }
+            $previous = $i > 0 ? $significant[$i - 1] : null;
+            if (is_array($previous)
+                && in_array($previous[0], [T_FUNCTION, T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON, T_NEW], true)
+            ) {
+                continue;
+            }
+            if (($significant[$i + 1] ?? null) !== '(') {
+                continue;
+            }
+            $argument = $significant[$i + 2] ?? null;
+            if (!is_array($argument) || $argument[0] !== T_CONSTANT_ENCAPSED_STRING) {
+                continue;
+            }
+            if (($significant[$i + 3] ?? null) !== ')') {
+                continue;
+            }
+            $key = self::decodeEnvStringLiteral($argument[1]);
+            if ($key !== null && $key !== '') {
+                $keys[] = $key;
+            }
+        }
+
+        return $keys;
+    }
+
+    private static function decodeEnvStringLiteral(string $literal): ?string
+    {
+        if (strlen($literal) < 2) {
+            return null;
+        }
+        $quote = $literal[0];
+        if (($quote !== "'" && $quote !== '"') || $literal[-1] !== $quote) {
+            return null;
+        }
+        $inner = substr($literal, 1, -1);
+        if ($quote === "'") {
+            return str_replace(['\\\\', "\\'"], ['\\', "'"], $inner);
+        }
+
+        return stripcslashes($inner);
     }
 
     /**

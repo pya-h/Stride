@@ -6,6 +6,17 @@ namespace Stride\Config;
 
 final class EnvFile
 {
+    /** @return list<string> */
+    public static function keys(string $path): array
+    {
+        $keys = [];
+        foreach (self::parse($path) as $key => $_) {
+            $keys[] = (string) $key;
+        }
+
+        return $keys;
+    }
+
     /**
      * @return array<string, string>
      */

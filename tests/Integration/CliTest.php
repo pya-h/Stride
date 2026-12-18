@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Stride\Tests\Integration;
 
+use Stride\Cli\Console;
+
 use function Stride\Tests\assertContains;
 use function Stride\Tests\assertFalse;
 use function Stride\Tests\assertSame;
@@ -286,6 +288,62 @@ test('stride build --incremental skips unchanged sources by content hash', funct
     $third = stride(['build', '--incremental', '--root', $root]);
     assertSame(0, $third['code'], $third['stderr']);
     assertContains('built in', $third['stdout']);
+});
+
+test('stride doctor audits config env keys that have no defaults', function (): void {
+    $root = cliProject('cli-doctor-env');
+    writeFiles($root, [
+        '.env' => "DOCTOR_TEST_PRESENT=yes\n",
+        'config/app.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+use function Stride\env;
+
+// env('DOCTOR_TEST_COMMENTED')
+return [
+    'missing' => env('DOCTOR_TEST_MISSING'),
+    'present' => env('DOCTOR_TEST_PRESENT'),
+    'defaulted' => env('DOCTOR_TEST_DEFAULTED', 'fallback'),
+    'single' => env("DOCTOR_TEST_SINGLE"),
+];
+PHP,
+    ]);
+
+    $result = stride(['doctor', '--root', $root]);
+    assertSame(0, $result['code'], $result['stderr']);
+    assertContains('env: 2 referenced key(s) missing (DOCTOR_TEST_MISSING, DOCTOR_TEST_SINGLE)', $result['stdout']);
+    assertFalse(str_contains($result['stdout'], 'DOCTOR_TEST_PRESENT'));
+    assertFalse(str_contains($result['stdout'], 'DOCTOR_TEST_DEFAULTED'));
+    assertFalse(str_contains($result['stdout'], 'DOCTOR_TEST_COMMENTED'));
+
+    writeFiles($root, [
+        'config/app.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+use function Stride\env;
+
+return [
+    'present' => env('DOCTOR_TEST_PRESENT'),
+    'defaulted' => env('DOCTOR_TEST_DEFAULTED', 'fallback'),
+    'real' => env('DOCTOR_TEST_REAL_ENV'),
+];
+PHP,
+    ]);
+    $_ENV['DOCTOR_TEST_REAL_ENV'] = 'set';
+    try {
+        ob_start();
+        $code = Console::main(['stride', 'doctor', '--root', $root]);
+        $out = (string) ob_get_clean();
+    } finally {
+        unset($_ENV['DOCTOR_TEST_REAL_ENV']);
+    }
+    assertSame(0, $code, $out);
+    assertContains('env: ok', $out);
+    assertFalse(str_contains($out, 'DOCTOR_TEST_REAL_ENV'));
 });
 
 test('stride env:gen writes typed config/env.php and prints the classmap hint', function (): void {

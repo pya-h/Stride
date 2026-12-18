@@ -588,7 +588,7 @@ final class EnvDatabase
 $name = App\Env::appName();
 $host = App\Env::database()-&gt;host();</code></pre>
         </div>
-        <p><code>--check</code> compares the expected output with disk without writing (a CI freshness gate, like <code>stride build --check</code>). <code>--out -</code> prints the generated PHP to stdout instead of writing a file.</p>
+        <p><code>--check</code> compares the expected output with disk without writing (a CI freshness gate, like <code>stride build --check</code>). <code>--out -</code> prints the generated PHP to stdout instead of writing a file. <code>stride doctor</code> also audits <code>env('KEY')</code> calls in <code>config/*.php</code> with no default and reports keys missing from both <code>.env</code> and the real environment.</p>
         <p>The command prints the Composer snippet and does not edit <code>composer.json</code>. Register the generated file in the classmap, then refresh the autoloader:</p>
         <div class="code-block">
           <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">composer.json</span></div>
@@ -644,7 +644,7 @@ Application::create(AppModule::class, root: dirname(__DIR__))-&gt;run();</code><
               <tr><td><code>stride serve</code></td><td>Experimental native worker (needs the extension).</td></tr>
               <tr><td><code>stride openapi</code></td><td>Deterministic OpenAPI 3.1 document from the graph.</td></tr>
               <tr><td><code>stride env:gen</code></td><td>Generate typed env accessors from <code>.env</code> (<code>--path</code>, <code>--out</code>, <code>--check</code>, <code>--array</code>).</td></tr>
-              <tr><td><code>stride doctor</code></td><td>PHP, opcache, artifact, cache permissions, PDO drivers and ORM client hints (report-only).</td></tr>
+              <tr><td><code>stride doctor</code></td><td>PHP, opcache, artifact, cache permissions, PDO drivers, ORM client hints and env-key audit (report-only).</td></tr>
             </tbody>
           </table>
         </div>
