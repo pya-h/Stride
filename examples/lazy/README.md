@@ -42,5 +42,5 @@ dependencies, so `/reports/boot` can observe the counter without causing a build
 
 For an eager consumer (global middleware, an exception handler) that must hold a lazy
 provider, `providers.lazy_proxy` generates a forwarding interface proxy that constructs
-the real provider on the first call - see `docs/MODEL.md` §9.3. Every consumer in this app
+the real provider on the first call - see `.stuff/MODEL.md` §9.3. Every consumer in this app
 is lazy itself, so the proxy is not needed here.

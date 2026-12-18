@@ -115,10 +115,12 @@ See each package README for install, config and wiring.
   HTML walkthrough: quickstart, core concepts, optional packages, the native
   engine and measured benchmarks. Open the file in a browser.
 - [`docs/EXAMPLES.md`](docs/EXAMPLES.md) — code-first examples.
-- [`docs/MODEL.md`](docs/MODEL.md) — the design model and architecture.
 - [`docs/IDEAS.md`](docs/IDEAS.md) — large, unshipped framework ideas.
-- [`REMAININGS.md`](REMAININGS.md) — concrete deferred work.
-- [`docs/README.md`](docs/README.md) — the full documentation index.
+- [`docs/bench/COMPARISON.md`](docs/bench/COMPARISON.md) — the measured-vs-modeled
+  split for framework comparisons, with caveats.
+
+Planning docs (design model, upgrade notes, remaining work, tasks, tiny idea
+plans) live in [`.stuff/`](.stuff/) and are not part of the repo.
 
 ## Testing
 
@@ -142,8 +144,8 @@ examples/            focused example apps (hello, tasks, testing, streaming,
 packages/            optional packages (db, orm, cache, log)
 ext/                 Rust workspace: stride-core (router), stride-ext (PHP extension),
                      stride-http (worker HTTP/1.1 parser and loop)
-docs/                guide/ (HTML guide), MODEL.md, EXAMPLES.md, UPGRADE.md,
-                     IDEAS.md, bench/COMPARISON.md
+docs/                guide/ (HTML guide), EXAMPLES.md, IDEAS.md,
+                     bench/COMPARISON.md
 root config         phpunit.xml.dist, phpstan.neon, .php-cs-fixer.php, .github/
 .stuff/              private planning notes (never committed)
 ```
@@ -185,7 +187,7 @@ caveats.
 - Worker mode is experimental: chunked request bodies are rejected (501), streamed
   responses are drained buffered before writing, duplicate request headers are joined
   with `, `, there is no TLS (terminate at a proxy), and in-memory singletons are per
-  worker process because each worker is a fork. See `docs/MODEL.md` §13.4.
+  worker process because each worker is a fork. See `.stuff/MODEL.md` §13.4.
 - Streaming (`Response::stream`/`streamFile`), SSE (`Response::sse`), conditional GET
   (`#[Cache(etag: true)]`), OpenAPI emission (`stride openapi`), auto-lazy providers,
   lazy interface proxies, CORS (`Stride\Packages\Cors`) and PSR-7/PSR-15 adapters

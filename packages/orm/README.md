@@ -10,7 +10,7 @@ requests do no reflection and no runtime metadata discovery.
   `Generator` hook).
 - Dialects: SQLite (verified live), MySQL and PostgreSQL (portable schema
   builder + inspectors; generated DDL is unit-tested per dialect — see
-  `REMAININGS.md` for live-verification status).
+  `.stuff/REMAININGS.md` for live-verification status).
 - Migrations: hand-written PHP migrations (`db:make`), raw SQL
   (`db:make-sql`), or generated from entity diffs
   (`orm:generate-migration`). All run through the `stride/db` migrator.
@@ -126,7 +126,7 @@ Migration files are timestamp-ordered (`20261215_120000_create_users.php`) in
 `database/migrations` and each runs in its own transaction. The generated
 diff covers new tables and missing columns; type changes and drops are
 reported as unsupported on purpose (write those by hand) — see
-`REMAININGS.md`.
+`.stuff/REMAININGS.md`.
 
 Raw SQL remains available everywhere via the `Database` interface; the ORM
 is a layer on top, not a replacement.

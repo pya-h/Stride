@@ -37,7 +37,7 @@ On this machine Stride's S0 median is ~1.6x Slim 4, ~3.1x Symfony 8.2 and ~5.2x
 Laravel 12, at ~78% of plain PHP on CPU scenarios and ~65-78% on DB reads. S5 is
 the widest gap: Stride's `Database` prepares/binds per call while the other
 fixtures reuse one prepared statement in the 10-query loop, so statement reuse is
-a real cost of the abstraction (tracked in `REMAININGS.md`). S6 converges across
+a real cost of the abstraction (tracked in `.stuff/REMAININGS.md`). S6 converges across
 frameworks because SQLite's single-writer commits dominate. Stride worker mode is
 separate from these FPM numbers: a fresh single-connection keep-alive run measured
 20,413 req/s with stable RSS (`bench/results/worker-fresh-2026-12-14.txt`;
