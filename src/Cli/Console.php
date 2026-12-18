@@ -7,8 +7,10 @@ namespace Stride\Cli;
 use Stride\Application;
 use Stride\Compiler\CompilationResult;
 use Stride\Compiler\Compiler;
+use Stride\Compiler\GeneratedArtifacts;
 use Stride\Compiler\Graph;
 use Stride\Compiler\OpenApiEmitter;
+use Stride\Compiler\ProjectAutoloader;
 use Stride\Compiler\ServiceDefinition;
 use Stride\Compiler\TypeName;
 use Stride\Config\Env;
@@ -43,6 +45,11 @@ final class Console
 
         Env::load($root);
 
+        // Help is always reachable, even with a broken config file.
+        if ($command === 'help') {
+            return self::help(self::tryLoadConfig($root));
+        }
+
         $configFile = $root . '/config/app.php';
         $config = is_file($configFile) ? require $configFile : [];
         if (!is_array($config)) {
@@ -60,7 +67,6 @@ final class Console
         }
 
         $builtin = match ($command) {
-            'help' => fn (): int => self::help($config),
             'build' => fn (): int => self::build($root, $config, $parsed),
             'check' => fn (): int => self::check($root, $config),
             'routes' => fn (): int => self::routes($root, $config, $parsed),
@@ -85,6 +91,27 @@ final class Console
         }
 
         return self::unknown($command, $config);
+    }
+
+    /**
+     * Load config/app.php best-effort: help must work without a valid config.
+     *
+     * @return array<string, mixed>
+     */
+    private static function tryLoadConfig(string $root): array
+    {
+        $configFile = $root . '/config/app.php';
+        if (!is_file($configFile)) {
+            return [];
+        }
+
+        try {
+            $config = require $configFile;
+        } catch (Throwable) {
+            return [];
+        }
+
+        return is_array($config) ? $config : [];
     }
 
     /**
@@ -217,11 +244,17 @@ final class Console
     private static function build(string $root, array $config, array $options): int
     {
         $started = hrtime(true);
-        $fingerprint = ($options['check'] ?? false) ? null : self::sourceFingerprint($root, $config);
-        if (($options['incremental'] ?? false) && $fingerprint !== null && self::fingerprintMatches($root, $fingerprint['hash'])) {
-            echo "incremental: sources unchanged, skipping compile\n";
+        $fingerprint = null;
+        if (($options['incremental'] ?? false)) {
+            // Generator-owned files are outputs: exclude them from the
+            // source fingerprint (their content is verified via the
+            // fingerprint's artifact hashes).
+            $fingerprint = self::sourceFingerprint($root, $config, GeneratedArtifacts::load($root));
+            if (self::fingerprintMatches($root, $fingerprint['hash'])) {
+                echo "incremental: sources unchanged, skipping compile\n";
 
-            return 0;
+                return 0;
+            }
         }
 
         $result = (new Compiler($root, $config))->compile();
@@ -277,11 +310,34 @@ final class Console
             @chmod($path, 0644);
         }
 
-        if ($fingerprint !== null) {
-            @file_put_contents(
-                $directory . '/build-fingerprint.json',
-                json_encode($fingerprint, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n",
-            );
+        // Record the generated output paths so later builds exclude them as
+        // inputs and can prune outputs that no longer exist.
+        $previousGenerated = GeneratedArtifacts::load($root);
+        $currentGenerated = array_keys($result->extraArtifacts);
+        GeneratedArtifacts::pruneObsolete($root, $previousGenerated, $currentGenerated);
+        if (!GeneratedArtifacts::save($root, $currentGenerated)) {
+            fwrite(STDERR, 'error: cannot write ' . $directory . '/generated.json' . "\n");
+
+            return 1;
+        }
+
+        // The fingerprint excludes generator outputs: they are verified as
+        // artifact hashes instead, so regenerating identical output does
+        // not force another rebuild.
+        $fingerprint = self::sourceFingerprint($root, $config, array_merge($previousGenerated, $currentGenerated));
+        $fingerprint['artifacts'] = [];
+        foreach ($files as $name => $content) {
+            $fingerprint['artifacts'][$name] = sha1($content);
+        }
+        ksort($fingerprint['artifacts']);
+
+        if (@file_put_contents(
+            $directory . '/build-fingerprint.json',
+            json_encode($fingerprint, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n",
+        ) === false) {
+            fwrite(STDERR, 'error: cannot write ' . $directory . '/build-fingerprint.json' . "\n");
+
+            return 1;
         }
 
         $graph = $result->graph;
@@ -516,7 +572,23 @@ final class Console
     private static function doctorOrmClient(string $root, array $config): string
     {
         $orm = $config['orm'] ?? null;
-        if (!is_array($orm)) {
+        $configured = is_array($orm);
+        if (!$configured) {
+            // The core must not name the optional ORM generator class, so
+            // match by short name (ClientGenerator is the only generator
+            // that emits a client).
+            $generators = $config['generators'] ?? [];
+            if (is_array($generators)) {
+                foreach ($generators as $generator) {
+                    if (is_string($generator) && str_ends_with($generator, '\\ClientGenerator')) {
+                        $configured = true;
+
+                        break;
+                    }
+                }
+            }
+        }
+        if (!$configured) {
             return 'not configured';
         }
 
@@ -529,33 +601,47 @@ final class Console
             return 'skipped (' . $clientClass . ' is outside the app namespace)';
         }
 
-        $paths = $config['paths'] ?? ['app'];
-        $firstPath = is_array($paths) && isset($paths[0]) && is_string($paths[0]) ? $paths[0] : 'app';
-        $relative = substr($clientClass, strlen($appNamespace));
-        $file = trim($firstPath, '/') . '/' . str_replace('\\', '/', $relative) . '.php';
-        $absolute = $root . '/' . $file;
-        if (!is_file($absolute)) {
-            return 'missing (' . $file . ')';
+        $autoloader = new ProjectAutoloader($root, $config);
+        $clientFile = $autoloader->expectedFile($clientClass);
+        if ($clientFile === null || !is_file($clientFile)) {
+            $shown = $clientFile === null ? 'cannot resolve' : self::relative($root, $clientFile);
+            return 'missing (' . $shown . ')';
         }
 
-        $generatedAt = (int) filemtime($absolute);
-        foreach (is_array($paths) ? $paths : [] as $path) {
-            if (!is_string($path)) {
-                continue;
-            }
-            $directory = $root . '/' . trim($path, '/');
-            if (!is_dir($directory)) {
-                continue;
-            }
-            $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS));
-            foreach ($iterator as $source) {
-                if ($source instanceof \SplFileInfo && $source->getExtension() === 'php' && $source->getMTime() > $generatedAt) {
-                    return 'present (' . $file . '), may be stale: sources changed since generation';
+        $generatedAt = (int) filemtime($clientFile);
+        $composerFile = $root . '/composer.json';
+        foreach (self::sourceDirectories($root, $config) as $directory) {
+            foreach (self::phpFilesUnder($directory) as $source) {
+                if ((int) $source->getMTime() > $generatedAt) {
+                    return 'present (' . self::relative($root, $clientFile) . '), may be stale: sources changed since generation';
                 }
             }
         }
+        if (is_file($composerFile) && (int) filemtime($composerFile) > $generatedAt) {
+            return 'present (' . self::relative($root, $clientFile) . '), may be stale: sources changed since generation';
+        }
 
-        return 'present (' . $file . ')';
+        return 'present (' . self::relative($root, $clientFile) . ')';
+    }
+
+    /** @return list<\SplFileInfo> */
+    private static function phpFilesUnder(string $directory): array
+    {
+        $files = [];
+        try {
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS),
+            );
+            foreach ($iterator as $item) {
+                if ($item instanceof \SplFileInfo && $item->isFile() && $item->getExtension() === 'php') {
+                    $files[] = $item;
+                }
+            }
+        } catch (\UnexpectedValueException) {
+            // An unreadable subdirectory must not abort the doctor report.
+        }
+
+        return $files;
     }
 
     /**
@@ -793,8 +879,25 @@ final class Console
             return 2;
         }
 
-        $target = str_starts_with($argument, '/') ? $argument : rtrim($cwd, '/') . '/' . $argument;
-        $target = rtrim($target, '/') === '' ? '/' : rtrim($target, '/');
+        $isAbsolute = str_starts_with($argument, '/')
+            || str_starts_with($argument, '//')
+            || (strlen($argument) >= 2 && preg_match('/^[A-Za-z]:/', $argument) === 1);
+        if ($isAbsolute) {
+            $target = $argument;
+        } else {
+            $target = rtrim($cwd, '/\\') . '/' . $argument;
+        }
+        $trimmed = rtrim($target, '/\\');
+        if ($trimmed !== '') {
+            // Preserve a Windows drive root (C:\).
+            if (preg_match('/^[A-Za-z]:$/', $trimmed) === 1) {
+                $target = $trimmed . '/';
+            } else {
+                $target = $trimmed;
+            }
+        } else {
+            $target = '/';
+        }
         $skeleton = dirname(__DIR__, 2) . '/skeleton';
         if (!is_dir($skeleton)) {
             fwrite(STDERR, 'error: skeleton not found at ' . $skeleton . "\n");
@@ -821,6 +924,7 @@ final class Console
         }
 
         $count = 0;
+        $copyErrors = [];
         $iterator = new \RecursiveIteratorIterator(
             new \RecursiveDirectoryIterator($skeleton, \FilesystemIterator::SKIP_DOTS),
             \RecursiveIteratorIterator::SELF_FIRST,
@@ -842,7 +946,16 @@ final class Console
             }
             if (copy($item->getPathname(), $destination)) {
                 $count++;
+            } else {
+                $copyErrors[] = $destination;
             }
+        }
+        if ($copyErrors !== []) {
+            foreach ($copyErrors as $destination) {
+                fwrite(STDERR, 'error: cannot copy ' . $destination . "\n");
+            }
+
+            return 1;
         }
 
         // Point the scaffold's path repository at this framework checkout so
@@ -862,10 +975,18 @@ final class Console
                     $decoded['repositories'][$index]['url'] = self::relativeDirectory($resolvedTarget, $frameworkRoot);
                 }
             }
-            file_put_contents(
-                $composerFile,
-                json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n",
-            );
+            try {
+                $encoded = json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
+            } catch (\JsonException $error) {
+                fwrite(STDERR, 'error: cannot encode scaffolded composer.json: ' . $error->getMessage() . "\n");
+
+                return 1;
+            }
+            if (@file_put_contents($composerFile, $encoded) === false) {
+                fwrite(STDERR, 'error: cannot write ' . $composerFile . "\n");
+
+                return 1;
+            }
         }
 
         echo 'created ' . $target . ' (' . $count . " files)\n";
@@ -1004,11 +1125,13 @@ final class Console
      * files, config, composer autoload mapping, framework and PHP versions.
      *
      * @param array<string, mixed> $config
+     * @param list<string> $ignored root-relative paths to exclude (generator outputs)
      * @return array{hash: string, version: string, php: string, files: array<string, string>}
      */
-    private static function sourceFingerprint(string $root, array $config): array
+    private static function sourceFingerprint(string $root, array $config, array $ignored = []): array
     {
         $files = [];
+        $ignoredSet = array_flip(array_filter($ignored, static fn (mixed $path): bool => is_string($path) && GeneratedArtifacts::isSafePath($path)));
         foreach (self::sourceDirectories($root, $config) as $directory) {
             $iterator = new \RecursiveIteratorIterator(
                 new \RecursiveDirectoryIterator($directory, \FilesystemIterator::SKIP_DOTS),
@@ -1017,6 +1140,10 @@ final class Console
                 if ($file->isFile() && $file->getExtension() === 'php') {
                     $path = $file->getPathname();
                     $relative = str_starts_with($path, $root . '/') ? substr($path, strlen($root) + 1) : $path;
+                    if (isset($ignoredSet[$relative])) {
+                        continue;
+                    }
+
                     $files[$relative] = sha1_file($path) ?: '';
                 }
             }
@@ -1044,8 +1171,18 @@ final class Console
         if (!is_array($decoded) || ($decoded['hash'] ?? null) !== $hash) {
             return false;
         }
-        foreach (['app.php', 'routes.json', 'manifest.php', 'preload.php'] as $artifact) {
-            if (!is_file($root . '/var/cache/stride/' . $artifact)) {
+        $artifacts = $decoded['artifacts'] ?? null;
+        if (!is_array($artifacts) || $artifacts === []) {
+            return false;
+        }
+
+        foreach ($artifacts as $name => $expectedHash) {
+            if (!is_string($name) || !GeneratedArtifacts::isSafePath($name) || !is_string($expectedHash)) {
+                return false;
+            }
+
+            $path = $root . '/' . $name;
+            if (!is_file($path) || (sha1_file($path) ?: '') !== $expectedHash) {
                 return false;
             }
         }
@@ -1147,13 +1284,22 @@ final class Console
     }
 
     /**
-     * Relative path from one absolute directory to another (both on the same
-     * root). Used to keep scaffolded composer.json files portable.
+     * Relative path from one directory to another. Handles POSIX, Windows
+     * drive and UNC paths, mixed separators and non-normalized input
+     * (".", ".."). When the roots differ (for example across drives) there
+     * is no relative URL, so the absolute target path is returned.
+     *
+     * @param string $from
+     * @param string $to
      */
     private static function relativeDirectory(string $from, string $to): string
     {
-        $fromParts = array_values(array_filter(explode('/', trim($from, '/')), static fn (string $part): bool => $part !== ''));
-        $toParts = array_values(array_filter(explode('/', trim($to, '/')), static fn (string $part): bool => $part !== ''));
+        [$fromRoot, $fromParts] = self::splitPath($from);
+        [$toRoot, $toParts] = self::splitPath($to);
+
+        if (strcasecmp($fromRoot, $toRoot) !== 0) {
+            return rtrim($toRoot, '/') . '/' . implode('/', $toParts);
+        }
 
         $common = 0;
         while (isset($fromParts[$common], $toParts[$common]) && $fromParts[$common] === $toParts[$common]) {
@@ -1166,6 +1312,57 @@ final class Console
         );
 
         return $parts === [] ? '.' : implode('/', $parts);
+    }
+
+    /**
+     * Split a path into a root ("C:", "//server/share", "/") and its
+     * segments, normalizing backslashes, "." and "..".
+     *
+     * @return array{0: string, 1: list<string>}
+     */
+    private static function splitPath(string $path): array
+    {
+        $normalized = str_replace('\\', '/', $path);
+        $root = '';
+        if (str_starts_with($normalized, '//')) {
+            $segments = explode('/', ltrim($normalized, '/'));
+            if (count($segments) >= 2 && $segments[0] !== '' && $segments[1] !== '') {
+                $root = '//' . $segments[0] . '/' . $segments[1];
+                $rest = implode('/', array_slice($segments, 2));
+            } else {
+                $root = '/';
+                $rest = implode('/', $segments);
+            }
+        } elseif (preg_match('#^[A-Za-z]:/#', $normalized) === 1) {
+            $root = substr($normalized, 0, 2);
+            $rest = substr($normalized, 3);
+        } elseif (str_starts_with($normalized, '/')) {
+            $root = '/';
+            $rest = substr($normalized, 1);
+        } else {
+            $root = '';
+            $rest = $normalized;
+        }
+
+        $parts = [];
+        foreach (explode('/', $rest) as $part) {
+            if ($part === '' || $part === '.') {
+                continue;
+            }
+            if ($part === '..') {
+                if ($parts !== [] && end($parts) !== '..') {
+                    array_pop($parts);
+                } elseif ($root === '') {
+                    $parts[] = '..';
+                }
+
+                continue;
+            }
+
+            $parts[] = $part;
+        }
+
+        return [$root, $parts];
     }
 
     private static function relative(string $root, string $file): string

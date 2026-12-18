@@ -160,8 +160,8 @@ test('stride doctor reports the environment and artifact', function (): void {
 
 test('stride doctor reports the generated orm client', function (): void {
     $root = project('cli-orm-doctor', [
-        'app/Orm/Client.php' => "<?php\n\ndeclare(strict_types=1);\n",
         'app/User.php' => "<?php\n\ndeclare(strict_types=1);\n",
+        'app/Orm/Client.php' => "<?php\n\ndeclare(strict_types=1);\n",
     ], ['orm' => []]);
 
     $result = stride(['doctor', '--root', $root]);
@@ -176,6 +176,26 @@ test('stride doctor reports the generated orm client', function (): void {
     unlink($root . '/app/Orm/Client.php');
     $missing = stride(['doctor', '--root', $root]);
     assertContains('orm client: missing (app/Orm/Client.php)', $missing['stdout']);
+});
+
+test('stride help works with a broken config', function (): void {
+    $root = project('cli-help-broken', [], []);
+    file_put_contents($root . '/config/app.php', "<?php return 'broken';");
+
+    $result = stride(['help', '--root', $root]);
+    assertSame(0, $result['code'], $result['stderr']);
+    assertContains('stride ', $result['stdout']);
+});
+
+test('stride doctor recognizes the orm client when only the generator is configured', function (): void {
+    $root = project('cli-orm-doctor-gen-only', [
+        'app/User.php' => "<?php\n\ndeclare(strict_types=1);\n",
+        'app/Orm/Client.php' => "<?php\n\ndeclare(strict_types=1);\n",
+    ], ['generators' => ['Stride\\Orm\\Codegen\\ClientGenerator']]);
+
+    $result = stride(['doctor', '--root', $root]);
+    assertSame(0, $result['code'], $result['stderr']);
+    assertContains('orm client: present (app/Orm/Client.php)', $result['stdout']);
 });
 
 test('the engine flag is stored in the manifest', function (): void {

@@ -79,6 +79,9 @@ final class Compiler
     /** @var array<string, string> root-relative path => contents from generators */
     private array $generatedArtifacts = [];
 
+    /** @var list<string> root-relative paths written by generators on a previous build */
+    private array $previousGeneratedArtifacts = [];
+
     /** @param array<string, mixed> $config */
     public function __construct(private readonly string $root, array $config = [])
     {
@@ -98,6 +101,7 @@ final class Compiler
         $this->routeShapes = [];
         $this->thrownExceptions = [];
         $this->generatedArtifacts = [];
+        $this->previousGeneratedArtifacts = GeneratedArtifacts::load($this->root);
         $this->graph->root = rtrim($this->root, '/');
         $this->graph->config = $this->config;
         $this->graph->appNamespace = (string) ($this->config['namespace'] ?? 'App\\');
@@ -109,9 +113,24 @@ final class Compiler
         $this->autoloader = new ProjectAutoloader($this->graph->root, $this->config);
         $this->autoloader->register();
 
+        $previousGeneratedFiles = [];
+        foreach ($this->previousGeneratedArtifacts as $path) {
+            $real = realpath(rtrim($this->root, '/') . '/' . $path);
+            if (is_string($real)) {
+                $previousGeneratedFiles[$real] = true;
+            }
+        }
+
         $discovery = new Discovery();
         $discovered = $discovery->scan($this->autoloader->paths($this->config));
         foreach ($discovered as $class) {
+            $real = realpath($class->file);
+            if ($real !== false && isset($previousGeneratedFiles[$real])) {
+                // Output of a previous compile: it is regenerated, not an
+                // input. Excluding it here keeps PSR-4 validation, discovery
+                // and the graph stable across builds.
+                continue;
+            }
             $this->graph->discovered[$class->class] = $class;
             if ($class->kind === 'trait') {
                 continue;
@@ -2080,7 +2099,21 @@ final class Compiler
                 continue;
             }
             foreach ($files as $path => $contents) {
-                if (!is_string($contents) || !self::isSafeArtifactPath($path) || in_array($path, $coreArtifacts, true)) {
+                if (!is_string($path)) {
+                    $this->diagnostics->error(
+                        'generator ' . $generatorClass . ' produced an invalid artifact path: expected string, got ' . get_debug_type($path),
+                    );
+
+                    continue;
+                }
+                if (!is_string($contents)) {
+                    $this->diagnostics->error(
+                        'generator ' . $generatorClass . ' produced an invalid artifact for ' . $path . ': expected string, got ' . get_debug_type($contents),
+                    );
+
+                    continue;
+                }
+                if (!GeneratedArtifacts::isSafePath($path) || in_array($path, $coreArtifacts, true)) {
                     $this->diagnostics->error('generator ' . $generatorClass . ' produced an invalid artifact path: ' . $path);
 
                     continue;
@@ -2115,20 +2148,6 @@ final class Compiler
                 }
             }
         }
-    }
-
-    private static function isSafeArtifactPath(string $path): bool
-    {
-        if ($path === '' || str_starts_with($path, '/') || str_contains($path, '\\')) {
-            return false;
-        }
-        foreach (explode('/', $path) as $segment) {
-            if ($segment === '..' || $segment === '') {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private function result(): CompilationResult
