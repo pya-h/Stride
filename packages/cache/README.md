@@ -27,6 +27,12 @@ return [
 Drivers: `array`, `file` (with `cache.directory`), `apcu`, `redis`
 (with `cache.host` and `cache.port`).
 
+Keys are namespaced with the `stride:` prefix (configurable via
+`cache.prefix`) so entries from different Stride apps or other Redis/APCu
+consumers do not collide. Redis values are serialized and corrupt or
+unserializable payloads (objects, resources) are rejected, matching
+`FileCache`.
+
 ## Wire
 
 ```php
@@ -46,9 +52,11 @@ Alternatively, `CacheFactory` reads `cache.*` config and returns the matching ad
 ## Adapters
 
 - `ArrayCache`: in-memory, request/process lifetime.
-- `FileCache`: atomic file writes under a directory.
-- `ApcuCache`: requires `ext-apcu`.
-- `RedisCache`: requires `ext-redis` (phpredis).
+- `FileCache`: atomic file writes under a directory; corrupt cache files are
+  removed on read.
+- `ApcuCache`: requires `ext-apcu`. `clear()` clears the whole APCu store.
+- `RedisCache`: requires `ext-redis` (phpredis). `clear()` removes only the
+  prefixed keys.
 
 ## Worker note
 

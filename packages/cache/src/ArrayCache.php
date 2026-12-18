@@ -79,6 +79,12 @@ final class ArrayCache implements Cache
             return (new \DateTimeImmutable())->add($ttl)->getTimestamp();
         }
 
+        if ($ttl > PHP_INT_MAX - time()) {
+            // time() + $ttl would overflow to float; clamp to the largest
+            // possible timestamp (the entry then never expires).
+            return PHP_INT_MAX;
+        }
+
         return time() + $ttl;
     }
 }

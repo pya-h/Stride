@@ -28,8 +28,12 @@ final class FileCache implements Cache
             return $default;
         }
 
-        $entry = unserialize($data, ['allowed_classes' => false]);
+        $entry = @unserialize($data, ['allowed_classes' => false]);
         if (!is_array($entry) || !array_key_exists('value', $entry) || !array_key_exists('expires', $entry)) {
+            // Corrupt or legacy payload: drop the file so the warning does
+            // not repeat on every read.
+            @unlink($file);
+
             return $default;
         }
         if ($entry['expires'] !== null && $entry['expires'] <= time()) {
@@ -46,13 +50,6 @@ final class FileCache implements Cache
 
     public function set(string $key, mixed $value, null|int|\DateInterval $ttl = null): bool
     {
-        // Entries are read back with allowed_classes=false (a cache file must
-        // not become an object-injection vector), so objects/resources can
-        // never round-trip. Reject them instead of storing corrupt data.
-        if (!self::isStorable($value)) {
-            return false;
-        }
-
         $expires = self::expiration($ttl);
         if ($expires !== null && $expires <= time()) {
             // A zero/negative TTL means "already expired": store nothing and
@@ -62,6 +59,13 @@ final class FileCache implements Cache
             return true;
         }
 
+        // Entries are read back with allowed_classes=false (a cache file must
+        // not become an object-injection vector), so objects/resources can
+        // never round-trip. Reject them instead of storing corrupt data.
+        if (!self::isStorable($value)) {
+            return false;
+        }
+
         $data = serialize([
             'value' => $value,
             'expires' => $expires,
@@ -69,7 +73,9 @@ final class FileCache implements Cache
         $file = $this->file($key);
         $temp = $file . '.' . getmypid() . '.' . bin2hex(random_bytes(4)) . '.tmp';
 
-        if (file_put_contents($temp, $data) === false) {
+        if (file_put_contents($temp, $data) !== strlen($data)) {
+            @unlink($temp);
+
             return false;
         }
         if (!rename($temp, $file)) {
@@ -103,8 +109,10 @@ final class FileCache implements Cache
             return false;
         }
 
-        $entry = unserialize($data, ['allowed_classes' => false]);
+        $entry = @unserialize($data, ['allowed_classes' => false]);
         if (!is_array($entry) || !array_key_exists('value', $entry) || !array_key_exists('expires', $entry)) {
+            @unlink($file);
+
             return false;
         }
         if ($entry['expires'] !== null && $entry['expires'] <= time()) {
@@ -121,13 +129,16 @@ final class FileCache implements Cache
 
     public function clear(): bool
     {
+        $ok = true;
         foreach (new \DirectoryIterator($this->directory) as $item) {
-            if ($item->isFile() && str_ends_with($item->getFilename(), '.cache')) {
-                unlink($item->getPathname());
+            if ($item->isFile() && (str_ends_with($item->getFilename(), '.cache') || str_ends_with($item->getFilename(), '.tmp'))) {
+                if (!@unlink($item->getPathname())) {
+                    $ok = false;
+                }
             }
         }
 
-        return true;
+        return $ok;
     }
 
     private function file(string $key): string
@@ -174,6 +185,12 @@ final class FileCache implements Cache
 
         if ($ttl instanceof \DateInterval) {
             return (new \DateTimeImmutable())->add($ttl)->getTimestamp();
+        }
+
+        if ($ttl > PHP_INT_MAX - time()) {
+            // time() + $ttl would overflow to float; clamp to the largest
+            // possible timestamp (the entry then never expires).
+            return PHP_INT_MAX;
         }
 
         return time() + $ttl;

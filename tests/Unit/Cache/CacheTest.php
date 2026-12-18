@@ -156,3 +156,23 @@ test('cache: file adapter removes existing values on non-positive TTL', function
     assertFalse($cache->has('k'));
     assertNull($cache->get('k'));
 });
+
+test('file adapter self-heals corrupt cache files', function (): void {
+    $dir = tempDirectory('cache-file-corrupt');
+    $cache = new FileCache($dir);
+    $file = $dir . '/' . md5('k') . '.cache';
+    file_put_contents($file, 'not a serialized payload');
+    assertSame('fallback', $cache->get('k', 'fallback'));
+    assertFalse(is_file($file), 'the corrupt entry must be removed');
+    assertFalse($cache->has('k'));
+});
+
+test('file adapter removes existing values on non-positive TTL even for unstoreable values', function (): void {
+    $dir = tempDirectory('cache-file-negative-ttl-object');
+    $cache = new FileCache($dir);
+    assertTrue($cache->set('k', 'v'));
+    assertSame('v', $cache->get('k'));
+    assertTrue($cache->set('k', new stdClass(), -1));
+    assertFalse($cache->has('k'));
+    assertNull($cache->get('k'));
+});

@@ -6,50 +6,96 @@ namespace Stride\Cache;
 
 final class RedisCache implements Cache
 {
-    public function __construct(private readonly \Redis $client) {}
+    private readonly string $prefix;
+
+    public function __construct(private readonly \Redis $client, string $prefix = 'stride:')
+    {
+        $this->prefix = $prefix;
+    }
 
     public function get(string $key, mixed $default = null): mixed
     {
-        $value = $this->client->get($key);
-        if ($value === false && !$this->client->exists($key)) {
+        $name = $this->key($key);
+        $value = $this->client->get($name);
+        if ($value === false) {
             return $default;
         }
 
-        return $value;
+        $data = @unserialize((string) $value, ['allowed_classes' => false]);
+        if (!is_array($data) || !array_key_exists('v', $data)) {
+            return $default;
+        }
+
+        return $data['v'];
     }
 
     public function set(string $key, mixed $value, null|int|\DateInterval $ttl = null): bool
     {
+        if (!self::isStorable($value)) {
+            return false;
+        }
+
+        $name = $this->key($key);
         $expires = self::expiration($ttl);
-        if ($expires === null) {
-            return (bool) $this->client->set($key, $value);
+        if ($expires !== null) {
+            $now = time();
+            $seconds = $expires - $now;
+            if ($seconds <= 0) {
+                // SETEX rejects a 0 timeout; an expired TTL stores nothing.
+                $this->client->del($name);
+
+                return true;
+            }
+
+            return (bool) $this->client->setex($name, $seconds, serialize(['v' => $value]));
         }
 
-        $seconds = $expires - time();
-        if ($seconds <= 0) {
-            // SETEX rejects a 0 timeout; an expired TTL stores nothing.
-            $this->client->del($key);
-
-            return true;
-        }
-
-        return (bool) $this->client->setex($key, $seconds, $value);
+        return (bool) $this->client->set($name, serialize(['v' => $value]));
     }
 
     public function delete(string $key): bool
     {
-        return $this->client->del($key) > 0;
+        return $this->client->del($this->key($key)) > 0;
     }
 
     public function has(string $key): bool
     {
         // phpredis exists() returns the key count (int), not a bool.
-        return (bool) $this->client->exists($key);
+        return (bool) $this->client->exists($this->key($key));
     }
 
     public function clear(): bool
     {
-        return $this->client->flushDB();
+        // Only entries owned by this cache (prefixed) are removed.
+        $iterator = null;
+        do {
+            $keys = $this->client->scan($iterator, $this->prefix . '*', 100);
+            if (is_array($keys) && $keys !== []) {
+                $this->client->del($keys);
+            }
+        } while ($iterator > 0);
+
+        return true;
+    }
+
+    private function key(string $key): string
+    {
+        return $this->prefix . $key;
+    }
+
+    private static function isStorable(mixed $value): bool
+    {
+        if (is_array($value)) {
+            foreach ($value as $item) {
+                if (!self::isStorable($item)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return !is_object($value) && !is_resource($value);
     }
 
     private static function expiration(null|int|\DateInterval $ttl): ?int
@@ -57,9 +103,14 @@ final class RedisCache implements Cache
         if ($ttl === null) {
             return null;
         }
-
         if ($ttl instanceof \DateInterval) {
             return (new \DateTimeImmutable())->add($ttl)->getTimestamp();
+        }
+
+        if ($ttl > PHP_INT_MAX - time()) {
+            // time() + $ttl would overflow to float; clamp to the largest
+            // possible timestamp (the entry then never expires).
+            return PHP_INT_MAX;
         }
 
         return time() + $ttl;

@@ -24,13 +24,13 @@ final class CacheFactory
                     throw new \RuntimeException('The apcu extension is required for the apcu cache driver.');
                 }
 
-                return new ApcuCache();
+                return new ApcuCache($config->string('cache.prefix', 'stride:'));
             case 'redis':
                 if (!extension_loaded('redis') || !class_exists('\Redis')) {
                     throw new \RuntimeException('The redis extension is required for the redis cache driver.');
                 }
 
-                return new RedisCache(self::redisClient($config));
+                return new RedisCache(self::redisClient($config), $config->string('cache.prefix', 'stride:'));
             default:
                 throw new \InvalidArgumentException("Unknown cache driver: {$driver}");
         }
@@ -42,7 +42,9 @@ final class CacheFactory
         $port = $config->int('cache.port', 6379);
 
         $client = new \Redis();
-        $client->connect($host, $port);
+        if (!$client->connect($host, $port, 2.0)) {
+            throw new \RuntimeException("Cannot connect to Redis at {$host}:{$port}");
+        }
         $password = $config->get('cache.password');
         if (is_string($password) && $password !== '') {
             $client->auth($password);
