@@ -8,11 +8,13 @@ use function Stride\Tests\assertContains;
 use function Stride\Tests\assertFalse;
 use function Stride\Tests\assertSame;
 use function Stride\Tests\assertTrue;
+use function Stride\Tests\lintFile;
 use function Stride\Tests\project;
 use function Stride\Tests\repositoryRoot;
 use function Stride\Tests\runCommand;
 use function Stride\Tests\tempDirectory;
 use function Stride\Tests\test;
+use function Stride\Tests\writeFiles;
 
 function cliProject(string $name = 'cli-app'): string
 {
@@ -284,6 +286,87 @@ test('stride build --incremental skips unchanged sources by content hash', funct
     $third = stride(['build', '--incremental', '--root', $root]);
     assertSame(0, $third['code'], $third['stderr']);
     assertContains('built in', $third['stdout']);
+});
+
+test('stride env:gen writes typed config/env.php and prints the classmap hint', function (): void {
+    $root = cliProject('cli-env-gen');
+    writeFiles($root, [
+        '.env' => "APP_NAME=Demo\nINT_PORT=8080\nNESTED__FLAG=true\n",
+    ]);
+
+    $result = stride(['env:gen', '--root', $root]);
+    assertSame(0, $result['code'], $result['stderr']);
+    assertContains('wrote config/env.php (3 keys)', $result['stdout']);
+    assertContains('classmap', $result['stdout']);
+    assertContains('config/env.php', $result['stdout']);
+    assertContains('composer dump-autoload', $result['stdout']);
+
+    $file = $root . '/config/env.php';
+    assertTrue(is_file($file));
+    lintFile($file);
+    $contents = (string) file_get_contents($file);
+    assertContains('final class Env', $contents);
+    assertContains('public static function appName(): string', $contents);
+    assertContains('public static function port(): int', $contents);
+    assertContains('final class EnvNested', $contents);
+
+    $help = stride(['help', '--root', $root]);
+    assertSame(0, $help['code']);
+    assertContains('env:gen', $help['stdout']);
+    assertContains('--path', $help['stdout']);
+    assertContains('--out', $help['stdout']);
+    assertContains('--array', $help['stdout']);
+});
+
+test('stride env:gen --array honours --path and --out', function (): void {
+    $root = cliProject('cli-env-array');
+    writeFiles($root, [
+        'custom.env' => "FIELD_ONE=hello\nCOUNT=2\nNESTED__DEEP=1.5\n",
+    ]);
+
+    $result = stride([
+        'env:gen',
+        '--root', $root,
+        '--array',
+        '--path', 'custom.env',
+        '--out', 'config/generated/env-array.php',
+    ]);
+    assertSame(0, $result['code'], $result['stderr']);
+    assertContains('wrote config/generated/env-array.php (3 keys)', $result['stdout']);
+    assertFalse(str_contains($result['stdout'], 'classmap'));
+    assertFalse(str_contains($result['stdout'], 'composer dump-autoload'));
+    assertFalse(is_file($root . '/config/env.php'));
+
+    $file = $root . '/config/generated/env-array.php';
+    assertTrue(is_file($file));
+    lintFile($file);
+    assertSame([
+        'count' => 2,
+        'fieldOne' => 'hello',
+        'nested' => ['deep' => 1.5],
+    ], require $file);
+});
+
+test('stride env:gen rejects missing files and invalid env keys', function (): void {
+    $root = cliProject('cli-env-errors');
+    $missing = stride(['env:gen', '--root', $root]);
+    assertSame(1, $missing['code']);
+    assertContains('env file not found', $missing['stderr']);
+    assertFalse(is_file($root . '/config/env.php'));
+
+    writeFiles($root, ['.env' => "INT_BAD=abc\n"]);
+    $mismatch = stride(['env:gen', '--root', $root]);
+    assertSame(1, $mismatch['code']);
+    assertContains('INT_BAD', $mismatch['stderr']);
+    assertContains('forced to int', $mismatch['stderr']);
+    assertFalse(is_file($root . '/config/env.php'));
+
+    writeFiles($root, ['.env' => "INT_FOO=1\nFOO=2\n"]);
+    $conflict = stride(['env:gen', '--root', $root]);
+    assertSame(1, $conflict['code']);
+    assertContains('INT_FOO', $conflict['stderr']);
+    assertContains('FOO', $conflict['stderr']);
+    assertFalse(is_file($root . '/config/env.php'));
 });
 
 test('stride new scaffolds a buildable project', function (): void {
