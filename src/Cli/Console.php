@@ -796,6 +796,19 @@ final class Console
         $output = is_string($outOption) && $outOption !== ''
             ? self::resolvePath($root, $outOption)
             : $root . '/config/env.php';
+        $relativeOutput = self::relative($root, $output);
+        if (($options['check'] ?? false) === true) {
+            $current = is_file($output) ? file_get_contents($output) : false;
+            if ($current !== $content) {
+                fwrite(STDERR, 'artifact is stale: ' . $relativeOutput . "\n");
+
+                return 1;
+            }
+            echo "up to date\n";
+
+            return 0;
+        }
+
         $directory = dirname($output);
         if (!is_dir($directory) && !mkdir($directory, 0777, true) && !is_dir($directory)) {
             fwrite(STDERR, 'error: cannot create ' . self::relative($root, $directory) . "\n");
@@ -811,7 +824,6 @@ final class Console
         }
         @chmod($output, 0644);
 
-        $relativeOutput = self::relative($root, $output);
         echo 'wrote ' . $relativeOutput . ' (' . count($values) . " keys)\n";
         if (!$arrayMode) {
             $encoded = json_encode([$relativeOutput], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
@@ -1552,7 +1564,7 @@ final class Console
         Options:
           --root <dir>      Application root (default: current directory)
           --engine <name>   php, auto or native (default: auto)
-          --check           With build: fail if the artifact is stale
+          --check           With build/env:gen: fail if the artifact is stale
           --host <host>     With dev/serve: listen host (default: 127.0.0.1)
           --port <port>     With dev/serve: listen port (default: 8080)
           --workers <n>     With serve: worker processes (default: 1)

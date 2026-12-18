@@ -369,6 +369,35 @@ test('stride env:gen rejects missing files and invalid env keys', function (): v
     assertFalse(is_file($root . '/config/env.php'));
 });
 
+test('stride env:gen --check detects stale and missing outputs', function (): void {
+    $root = cliProject('cli-env-check');
+    writeFiles($root, ['.env' => "APP_NAME=Demo\nINT_PORT=8080\n"]);
+
+    $missing = stride(['env:gen', '--check', '--root', $root]);
+    assertSame(1, $missing['code']);
+    assertContains('artifact is stale: config/env.php', $missing['stderr']);
+    assertFalse(is_file($root . '/config/env.php'));
+
+    assertSame(0, stride(['env:gen', '--root', $root])['code']);
+    $file = $root . '/config/env.php';
+    $before = (string) file_get_contents($file);
+
+    $fresh = stride(['env:gen', '--check', '--root', $root]);
+    assertSame(0, $fresh['code'], $fresh['stderr']);
+    assertContains('up to date', $fresh['stdout']);
+
+    writeFiles($root, ['.env' => "APP_NAME=Demo\nINT_PORT=8080\nEXTRA_VALUE=new\n"]);
+    $stale = stride(['env:gen', '--check', '--root', $root]);
+    assertSame(1, $stale['code']);
+    assertContains('artifact is stale: config/env.php', $stale['stderr']);
+    assertSame($before, (string) file_get_contents($file), '--check must not rewrite the output');
+
+    assertSame(0, stride(['env:gen', '--array', '--out', 'config/env-array.php', '--root', $root])['code']);
+    $arrayFresh = stride(['env:gen', '--array', '--out', 'config/env-array.php', '--check', '--root', $root]);
+    assertSame(0, $arrayFresh['code'], $arrayFresh['stderr']);
+    assertContains('up to date', $arrayFresh['stdout']);
+});
+
 test('stride new scaffolds a buildable project', function (): void {
     $parent = tempDirectory('scaffold');
     $target = $parent . '/myapp';
