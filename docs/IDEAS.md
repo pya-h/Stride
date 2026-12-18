@@ -3,7 +3,7 @@
 This file collects **large, opinionated feature ideas** that fit Stride's
 premise: move work to build time, keep the runtime small, and make optional
 features pay-per-use. None of these are shipped or promised. Items that are
-small, concrete gaps in current packages belong in `.stuff/REMAININGS.md`; this file
+small, concrete gaps in current packages are tracked separately; this file
 is for ideas that would change the shape of the framework, a package or the
 deployment model.
 

@@ -1,6 +1,6 @@
 # Native core (Rust)
 
-The Rust side of Stride. Design: `.stuff/MODEL.md` §13.
+The Rust side of Stride.
 
 ```text
 Cargo.toml            workspace (edition 2024, toolchain pinned in rust-toolchain.toml)
@@ -71,7 +71,7 @@ worker additionally needs `ext-pcntl`.
 serves keep-alive HTTP/1.1 connections on the calling thread, and returns when
 SIGTERM/SIGINT arrives. The handler receives an assoc request array (`method`,
 `target`, `path`, `query_string`, `version`, `headers`, `body`, `remote_addr`)
-and returns `[status, [[name, value], ...], body]`; see `.stuff/MODEL.md` §13.4
+and returns `[status, [[name, value], ...], body]`; see the design notes
 for the full contract and limitations (chunked bodies rejected, buffered
 responses, no TLS).
 

@@ -800,7 +800,7 @@ $client-&gt;users-&gt;count(['active' =&gt; true]);</code></pre>
         <p>Criteria support operators (<code>&gt;=</code>, <code>like</code>, <code>in</code>, <code>between</code>, …), <code>null</code> for <code>IS NULL</code>, and relation objects for foreign keys. Relations eager-load one level deep via batched <code>IN</code> queries — no per-row N+1. Without a build step, <code>new \Stride\Orm\Orm($db, [User::class])</code> also works (metadata is read once per process).</p>
         <div class="callout callout--warn">
           <span class="callout__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><circle cx="12" cy="12" r="9"/></svg></span>
-          <p><strong>v1 scope.</strong> <code>ManyToOne</code> and <code>OneToMany</code> only. Many-to-many, cascade persist/delete and nested eager loading are listed in <code>.stuff/REMAININGS.md</code>. SQLite is live-verified; MySQL/PostgreSQL DDL is unit-tested per dialect. Auto-generated migrations cover new tables and columns; type changes and drops are reported as unsupported on purpose.</p>
+          <p><strong>v1 scope.</strong> <code>ManyToOne</code> and <code>OneToMany</code> only. Many-to-many, cascade persist/delete and nested eager loading are not implemented in v1. SQLite is live-verified; MySQL/PostgreSQL DDL is unit-tested per dialect. Auto-generated migrations cover new tables and columns; type changes and drops are reported as unsupported on purpose.</p>
         </div>
         <div class="code-block">
           <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">migration workflow</span></div>
@@ -997,7 +997,7 @@ final class AppModule {}</code></pre>
         <div class="section__kicker">After 1.0</div>
         <h2>Ideas beyond 1.0</h2>
         <p>Large, opinionated feature ideas from <code>docs/IDEAS.md</code> that fit Stride's premise: move work to build time, keep the runtime small, make optional features pay-per-use. <strong>None are shipped or promised</strong>; each lists the problem, the proposed shape, what it would change, and its rough size. Size means implementation effort (<em>S</em> ≈ days, <em>M</em> ≈ weeks, <em>L</em> ≈ months, <em>XL</em> ≈ a multi-quarter project), never value.</p>
-        <p>Ideas marked <span class="pill pill--accent">Partial</span> have a first slice in the framework today; the card says what exists and what is still missing. Smaller, concrete gaps in shipped packages live in <code>.stuff/REMAININGS.md</code> instead.</p>
+        <p>Ideas marked <span class="pill pill--accent">Partial</span> have a first slice in the framework today; the card says what exists and what is still missing. Smaller, concrete gaps in shipped packages are listed with the limitations instead.</p>
         <div class="ideas">
           <article class="idea">
             <div class="idea__head">
@@ -1308,7 +1308,7 @@ final class AppModule {}</code></pre>
       <section class="section" id="limits" data-title="Limitations and roadmap">
         <div class="section__kicker">Honest edges</div>
         <h2>Limitations &amp; roadmap</h2>
-        <p>Stride documents what it does not do. Deferred work is tracked in <code>.stuff/REMAININGS.md</code>.</p>
+        <p>Stride documents what it does not do. Deferred work is tracked in the limitations table below.</p>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Area</th><th>Current state</th></tr></thead>
@@ -1329,13 +1329,11 @@ final class AppModule {}</code></pre>
         </div>
         <h3>Further reading</h3>
         <ul>
-          <li><code>.stuff/MODEL.md</code> — the full design model, architecture and milestones.</li>
           <li><code>docs/EXAMPLES.md</code> — a guided tour from scaffold to compiled artifact.</li>
           <li><code>docs/bench/COMPARISON.md</code> — the measured-vs-modeled split and historical estimates.</li>
           <li><code>bench/results/2026-12-15-real-bench.md</code> — the full measured report, including per-run CVs and cross-sweep spread.</li>
           <li><code>docs/IDEAS.md</code> — large, unshipped framework ideas with problem, shape, hard parts and size.</li>
           <li><code>packages/*/README.md</code> — install and wiring for each optional package.</li>
-          <li><code>.stuff/REMAININGS.md</code> — deferred items and known gaps.</li>
         </ul>
       </section>
 

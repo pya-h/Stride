@@ -120,7 +120,7 @@ See each package README for install, config and wiring.
   split for framework comparisons, with caveats.
 
 Planning docs (design model, upgrade notes, remaining work, tasks, tiny idea
-plans) live in [`.stuff/`](.stuff/) and are not part of the repo.
+plans) are maintained privately and are not part of the repository.
 
 ## Testing
 
@@ -187,7 +187,7 @@ caveats.
 - Worker mode is experimental: chunked request bodies are rejected (501), streamed
   responses are drained buffered before writing, duplicate request headers are joined
   with `, `, there is no TLS (terminate at a proxy), and in-memory singletons are per
-  worker process because each worker is a fork. See `.stuff/MODEL.md` §13.4.
+  worker process because each worker is a fork.
 - Streaming (`Response::stream`/`streamFile`), SSE (`Response::sse`), conditional GET
   (`#[Cache(etag: true)]`), OpenAPI emission (`stride openapi`), auto-lazy providers,
   lazy interface proxies, CORS (`Stride\Packages\Cors`) and PSR-7/PSR-15 adapters

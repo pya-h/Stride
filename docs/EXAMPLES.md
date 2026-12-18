@@ -4,7 +4,7 @@
 are the contract for the first implementation; small details may change when code meets
 reality.
 
-The design rationale is in [`.stuff/MODEL.md`](../.stuff/MODEL.md). This file is the developer-facing
+The design rationale is maintained in the project's private design notes. This file is the developer-facing
 walkthrough. Examples show the concise inferred form; every explicit form still works.
 
 ---
