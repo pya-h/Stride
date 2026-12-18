@@ -554,6 +554,54 @@ return [
 $debug = $config-&gt;bool('debug');
 $limit = $config-&gt;int('http.max_body_bytes');</code></pre>
         </div>
+        <h3><code>.env</code> accessors: <code>stride env:gen</code></h3>
+        <p><code>stride env:gen [--path &lt;file&gt;] [--out &lt;file&gt;] [--array]</code> reads an env file (default <code>.env</code>) and writes a generated accessor (default <code>config/env.php</code>). A missing env file, an invalid key, a forced type that contradicts its value and conflicting paths are errors.</p>
+        <ul>
+          <li>Keys split on <code>__</code>: each pair adds a nesting level, and snake case becomes camelCase per segment (<code>FIELD_ONE</code> → <code>fieldOne</code>, <code>DATABASE__HOST</code> → <code>database()-&gt;host()</code>). <code>A__B</code> means object <code>a</code> contains property <code>b</code>.</li>
+          <li>A prefix on the first segment forces a type and is stripped from the name: <code>INT_</code>, <code>FLOAT_</code>, <code>BOOL_</code>, <code>DATE_</code>. Otherwise values are inferred: integer, float, boolean (<code>true</code>/<code>false</code>), date (anything <code>strtotime</code> accepts), or string.</li>
+          <li>Class mode (default) emits final class <code>Env</code> in the configured namespace (<code>App\</code> by default) plus one nested final class per container, all with static typed accessors. Dates return <code>\DateTimeImmutable</code>. <code>--array</code> emits a nested PHP array instead, with dates left as strings.</li>
+        </ul>
+        <div class="code-block">
+          <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">.env → App\Env</span></div>
+          <pre><code>APP_NAME=Acme
+INT_PORT=8080
+BOOL_DEBUG=true
+DATE_STARTED=2026-01-02
+DATABASE__HOST=localhost
+
+// stride env:gen generates:
+final class Env
+{
+    public static function appName(): string { return 'Acme'; }
+    public static function database(): EnvDatabase { return new EnvDatabase(); }
+    public static function debug(): bool { return true; }
+    public static function port(): int { return 8080; }
+    public static function started(): \DateTimeImmutable { return new \DateTimeImmutable('2026-01-02'); }
+}
+
+final class EnvDatabase
+{
+    public static function host(): string { return 'localhost'; }
+}
+
+// use it:
+$name = App\Env::appName();
+$host = App\Env::database()-&gt;host();</code></pre>
+        </div>
+        <p>The command prints the Composer snippet and does not edit <code>composer.json</code>. Register the generated file in the classmap, then refresh the autoloader:</p>
+        <div class="code-block">
+          <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">composer.json</span></div>
+          <pre><code>{
+    "autoload": {
+        "classmap": ["config/env.php"]
+    }
+}</code></pre>
+        </div>
+        <div class="code-block">
+          <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">terminal</span></div>
+          <pre><code>php bin/stride env:gen
+composer dump-autoload</code></pre>
+        </div>
         <h3>Entry points</h3>
         <div class="code-block">
           <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">public/index.php (FPM / built-in server)</span></div>
@@ -594,6 +642,7 @@ Application::create(AppModule::class, root: dirname(__DIR__))-&gt;run();</code><
               <tr><td><code>stride dev</code></td><td>Build, serve with <code>php -S</code>, rebuild on change.</td></tr>
               <tr><td><code>stride serve</code></td><td>Experimental native worker (needs the extension).</td></tr>
               <tr><td><code>stride openapi</code></td><td>Deterministic OpenAPI 3.1 document from the graph.</td></tr>
+              <tr><td><code>stride env:gen</code></td><td>Generate typed env accessors from <code>.env</code> (<code>--path</code>, <code>--out</code>, <code>--array</code>).</td></tr>
               <tr><td><code>stride doctor</code></td><td>PHP, opcache, artifact, cache permissions, PDO drivers and ORM client hints (report-only).</td></tr>
             </tbody>
           </table>
