@@ -216,7 +216,7 @@ final class HealthController
               <tr><td><code>app/</code></td><td>Modules, controllers, providers, DTOs, middleware and exception handlers.</td></tr>
               <tr><td><code>config/app.php</code></td><td>Compile-time config (paths, module, middleware, prefix, exception handler) plus runtime values.</td></tr>
               <tr><td><code>public/index.php</code></td><td>Bootstrap: require the autoloader, then <code>Application::create(...)-&gt;run()</code>.</td></tr>
-              <tr><td><code>var/cache/stride/</code></td><td>Generated <code>app.php</code>, <code>routes.json</code>, <code>manifest.php</code> and <code>preload.php</code>. Never edit by hand.</td></tr>
+              <tr><td><code>var/cache/stride/</code></td><td>Generated <code>app.php</code>, <code>routes.json</code>, <code>manifest.php</code> and <code>preload.php</code>. Also holds the internal <code>build-fingerprint.json</code> (for <code>stride build --incremental</code>) and <code>generated.json</code> (paths written by compile-time generators).</td></tr>
             </tbody>
           </table>
         </div>
@@ -829,9 +829,9 @@ final class AppModule {}</code></pre>
         </div>
         <ul>
           <li><strong>ArrayCache:</strong> in-memory, request/process lifetime.</li>
-          <li><strong>FileCache:</strong> atomic writes; rejects unserialisable objects instead of corrupting data.</li>
-          <li><strong>ApcuCache:</strong> requires <code>ext-apcu</code>.</li>
-          <li><strong>RedisCache:</strong> requires <code>ext-redis</code> (phpredis).</li>
+          <li><strong>FileCache:</strong> atomic writes; rejects unserialisable objects instead of corrupting data and removes corrupt cache files on read.</li>
+          <li><strong>ApcuCache:</strong> requires <code>ext-apcu</code>; keys are namespaced with <code>stride:</code> (configurable via <code>cache.prefix</code>); <code>clear()</code> clears the whole APCu store.</li>
+          <li><strong>RedisCache:</strong> requires <code>ext-redis</code> (phpredis); values are serialized and <code>clear()</code> removes only the namespaced keys.</li>
         </ul>
         <p>Non-positive TTLs expire immediately and remove any previous value, consistently across adapters. <code>ArrayCache</code> is per-worker; APCu and Redis are shared.</p>
       </section>
@@ -859,7 +859,7 @@ final class AppModule {}</code></pre>
     }
 }</code></pre>
         </div>
-        <p>Context is interpolated safely: throwing <code>Stringable</code> values, recursive arrays and invalid UTF-8 never crash the logger. JSON logs sanitise objects to class + properties.</p>
+        <p>Context is interpolated safely: throwing <code>Stringable</code> values, recursive arrays and invalid UTF-8 never crash the logger. JSON logs sanitise context recursively (nesting is capped; circular and self-referencing structures are truncated), record <code>JsonSerializable</code> objects, <code>DateTimeInterface</code> values and private object properties; text loggers escape line breaks. If a record cannot be JSON-encoded at all, the JSON logger emits a degraded record instead of an empty object.</p>
       </section>
 
       <section class="section" id="engine" data-title="PHP vs native engine">
