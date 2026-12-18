@@ -120,6 +120,9 @@ final class MetadataFactory
                 $nullable = true;
             }
 
+            if ($column instanceof Column && ($manyToOne instanceof ManyToOne || $oneToMany instanceof OneToMany)) {
+                throw new OrmException('Mapped property ' . $name . ' cannot carry both #[Column] and a relation attribute');
+            }
             if ($oneToMany instanceof OneToMany) {
                 $relations[$name] = [
                     'kind' => 'oneToMany',
@@ -210,6 +213,19 @@ final class MetadataFactory
 
         if ($idProperty === null) {
             throw new OrmException('Entity needs an #[Id] property: ' . $entityClass);
+        }
+
+        // Synthetic foreign-key columns must not collide with scalar
+        // column names or with each other.
+        $relationColumns = [];
+        foreach ($relations as $relation) {
+            if ($relation['kind'] === 'manyToOne' && is_string($relation['column'])) {
+                if (isset($columnNames[$relation['column']]) || isset($relationColumns[$relation['column']])) {
+                    throw new OrmException('Duplicate column ' . $relation['column'] . ' in entity ' . $entityClass);
+                }
+
+                $relationColumns[$relation['column']] = true;
+            }
         }
 
         return [

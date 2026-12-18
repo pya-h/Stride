@@ -163,9 +163,23 @@ final class ClientGenerator implements Generator
         }
         $paths = $config['paths'] ?? ['app'];
         $firstPath = is_array($paths) && isset($paths[0]) && is_string($paths[0]) ? $paths[0] : 'app';
+        $root = rtrim($context->root, '/');
+        $relativeDir = trim($firstPath, '/');
+        if (str_starts_with($firstPath, '/')) {
+            $absolute = rtrim($firstPath, '/');
+            if (!str_starts_with($absolute, $root . '/')) {
+                $context->diagnostics->error(
+                    'ORM client path ' . $clientClass . ' is outside the project root ' . $root . '; set paths to a directory under the project root',
+                );
+
+                return null;
+            }
+
+            $relativeDir = substr($absolute, strlen($root) + 1);
+        }
         $relative = substr($clientClass, strlen($appNamespace));
 
-        return trim($firstPath, '/') . '/' . str_replace('\\', '/', $relative) . '.php';
+        return trim($relativeDir, '/') . '/' . str_replace('\\', '/', $relative) . '.php';
     }
 
     /**

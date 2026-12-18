@@ -329,6 +329,12 @@ final class Repository
                 $params[] = $this->convertValue($operand, $columnDef);
                 continue;
             }
+            if (is_array($value)) {
+                throw new OrmException(
+                    'Invalid criteria for ' . $key . ': an array must be an operator list such as ["in", [1, 2]]',
+                );
+            }
+
             $parts[] = $quoted . ' = ?';
             $params[] = $this->convertValue($value, $columnDef);
         }

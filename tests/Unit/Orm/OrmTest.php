@@ -173,6 +173,9 @@ test('orm: criteria operators, ordering and pagination', function (): void {
         $users->findMany(['nope' => 1]);
     });
     assertThrows(OrmException::class, static function () use ($users): void {
+        $users->findMany(['name' => ['Ada']]);
+    });
+    assertThrows(OrmException::class, static function () use ($users): void {
         $users->findMany([], ['age' => 'sideways']);
     });
 });
