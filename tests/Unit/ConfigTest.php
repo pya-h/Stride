@@ -7,6 +7,7 @@ namespace Stride\Tests\Unit;
 use InvalidArgumentException;
 use Stride\Config\Config;
 use Stride\Config\Env;
+use Stride\Config\EnvFile;
 
 use function Stride\env;
 use function Stride\Tests\assertSame;
@@ -44,6 +45,35 @@ test('env load honours a second project root', function (): void {
     Env::load($second);
     assertSame('two', env('STRIDE_TEST_VALUE'));
     assertSame('bee', env('STRIDE_TEST_OTHER'));
+});
+
+test('env file parser follows the loader line rules', function (): void {
+    $root = tempDirectory('env-file');
+    writeFiles($root, [
+        '.env' => implode("\n", [
+            '# comment',
+            '',
+            '  PLAIN = value  ',
+            'WITH_EQUALS=a=b=c',
+            'DOUBLE="quoted value"',
+            "SINGLE='single value'",
+            'MISMATCHED="open',
+            'NO_EQUALS_LINE',
+            'DUPLICATE=first',
+            'DUPLICATE=second',
+            '',
+        ]),
+    ]);
+
+    assertSame([
+        'PLAIN' => 'value',
+        'WITH_EQUALS' => 'a=b=c',
+        'DOUBLE' => 'quoted value',
+        'SINGLE' => 'single value',
+        'MISMATCHED' => '"open',
+        'DUPLICATE' => 'second',
+    ], EnvFile::parse($root . '/.env'));
+    assertSame([], EnvFile::parse($root . '/missing.env'));
 });
 
 test('config typed getters reject missing and mistyped values', function (): void {

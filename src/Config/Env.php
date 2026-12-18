@@ -32,33 +32,7 @@ final class Env
         }
 
         self::$loadedRoot = $root;
-        self::$file = [];
-        $path = $root . '/.env';
-        if (!is_file($path) || !is_readable($path)) {
-            return;
-        }
-
-        $lines = file($path, FILE_IGNORE_NEW_LINES);
-        if ($lines === false) {
-            return;
-        }
-
-        foreach ($lines as $line) {
-            $line = trim($line);
-            if ($line === '' || str_starts_with($line, '#')) {
-                continue;
-            }
-            $equals = strpos($line, '=');
-            if ($equals === false) {
-                continue;
-            }
-            $name = trim(substr($line, 0, $equals));
-            $value = trim(substr($line, $equals + 1));
-            if (strlen($value) >= 2 && ($value[0] === '"' || $value[0] === "'") && $value[-1] === $value[0]) {
-                $value = substr($value, 1, -1);
-            }
-            self::$file[$name] = $value;
-        }
+        self::$file = EnvFile::parse($root . '/.env');
     }
 
     private static function read(string $key): ?string
