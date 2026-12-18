@@ -793,6 +793,17 @@ final class Console
         }
 
         $outOption = $options['output'] ?? null;
+        $stdout = $outOption === '-';
+        if ($stdout) {
+            if (($options['check'] ?? false) === true) {
+                fwrite(STDERR, "error: --check cannot be combined with --out -\n");
+
+                return 2;
+            }
+            echo $content;
+
+            return 0;
+        }
         $output = is_string($outOption) && $outOption !== ''
             ? self::resolvePath($root, $outOption)
             : $root . '/config/env.php';
@@ -1570,7 +1581,7 @@ final class Console
           --workers <n>     With serve: worker processes (default: 1)
           --output <file>   With openapi: write to file instead of stdout
           --path <file>     With env:gen: env file (default: .env)
-          --out <file>      With env:gen: output file (default: config/env.php)
+          --out <file>      With env:gen: output file (default: config/env.php; - for stdout)
           --array           With env:gen: emit a nested PHP array
           --force           With new: scaffold into a non-empty directory
           --incremental     With build: skip the compile when sources are unchanged

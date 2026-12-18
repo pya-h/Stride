@@ -588,7 +588,7 @@ final class EnvDatabase
 $name = App\Env::appName();
 $host = App\Env::database()-&gt;host();</code></pre>
         </div>
-        <p><code>--check</code> compares the expected output with disk without writing (a CI freshness gate, like <code>stride build --check</code>).</p>
+        <p><code>--check</code> compares the expected output with disk without writing (a CI freshness gate, like <code>stride build --check</code>). <code>--out -</code> prints the generated PHP to stdout instead of writing a file.</p>
         <p>The command prints the Composer snippet and does not edit <code>composer.json</code>. Register the generated file in the classmap, then refresh the autoloader:</p>
         <div class="code-block">
           <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">composer.json</span></div>

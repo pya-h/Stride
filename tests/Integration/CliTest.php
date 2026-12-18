@@ -398,6 +398,31 @@ test('stride env:gen --check detects stale and missing outputs', function (): vo
     assertContains('up to date', $arrayFresh['stdout']);
 });
 
+test('stride env:gen --out - prints generated source without writing', function (): void {
+    $root = cliProject('cli-env-stdout');
+    writeFiles($root, ['.env' => "FIELD_ONE=hello\nINT_COUNT=2\n"]);
+
+    $class = stride(['env:gen', '--root', $root, '--out', '-']);
+    assertSame(0, $class['code'], $class['stderr']);
+    assertTrue(str_starts_with($class['stdout'], "<?php\n"));
+    assertContains('final class Env', $class['stdout']);
+    assertContains('public static function fieldOne(): string', $class['stdout']);
+    assertFalse(str_contains($class['stdout'], 'wrote '));
+    assertFalse(str_contains($class['stdout'], 'composer dump-autoload'));
+    assertFalse(is_file($root . '/config/env.php'));
+
+    $array = stride(['env:gen', '--root', $root, '--array', '--out', '-']);
+    assertSame(0, $array['code'], $array['stderr']);
+    assertTrue(str_starts_with($array['stdout'], "<?php\n"));
+    assertContains("'fieldOne' => 'hello'", $array['stdout']);
+    assertContains("'count' => 2", $array['stdout']);
+    assertFalse(is_file($root . '/config/env.php'));
+
+    $invalid = stride(['env:gen', '--root', $root, '--out', '-', '--check']);
+    assertSame(2, $invalid['code']);
+    assertContains('--check cannot be combined with --out -', $invalid['stderr']);
+});
+
 test('stride new scaffolds a buildable project', function (): void {
     $parent = tempDirectory('scaffold');
     $target = $parent . '/myapp';
