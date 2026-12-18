@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Stride\Cli;
 
+use InvalidArgumentException;
 use Stride\Application;
 use Stride\Compiler\CompilationResult;
 use Stride\Compiler\Compiler;
+use Stride\Compiler\EnvGenerator;
 use Stride\Compiler\GeneratedArtifacts;
 use Stride\Compiler\Graph;
 use Stride\Compiler\OpenApiEmitter;
@@ -14,13 +16,14 @@ use Stride\Compiler\ProjectAutoloader;
 use Stride\Compiler\ServiceDefinition;
 use Stride\Compiler\TypeName;
 use Stride\Config\Env;
+use Stride\Config\EnvFile;
 use Stride\Engine\Engines;
 use Stride\Engine\NativeEngine;
 use Stride\Version\Version;
 use Throwable;
 
 /**
- * @phpstan-type CliOptions array{command: ?string, argument: ?string, root: ?string, check: bool, json: bool, boot: bool, force: bool, incremental: bool, engine: ?string, host: string, port: int, workers: int, output: ?string, error: ?string}
+ * @phpstan-type CliOptions array{command: ?string, argument: ?string, root: ?string, check: bool, json: bool, boot: bool, force: bool, incremental: bool, engine: ?string, host: string, port: int, workers: int, output: ?string, path: ?string, array: bool, error: ?string}
  */
 final class Console
 {
@@ -75,6 +78,7 @@ final class Console
             'dev' => fn (): int => self::dev($root, $config, $parsed),
             'serve' => fn (): int => self::serve($root, $config, $parsed),
             'openapi' => fn (): int => self::openapi($root, $config, $parsed),
+            'env:gen' => fn (): int => self::envGen($root, $config, $parsed),
             'why' => fn (): int => self::why($root, $config, $parsed),
             default => null,
         };
@@ -134,6 +138,8 @@ final class Console
             'port' => 8080,
             'workers' => 1,
             'output' => null,
+            'path' => null,
+            'array' => false,
             'error' => null,
         ];
 
@@ -160,11 +166,15 @@ final class Console
                 $result['incremental'] = true;
                 continue;
             }
+            if ($arg === '--array') {
+                $result['array'] = true;
+                continue;
+            }
             if (in_array($arg, ['-h', '--help'], true)) {
                 $result['command'] = 'help';
                 continue;
             }
-            if ($arg === '--root' || $arg === '--engine' || $arg === '--host' || $arg === '--port' || $arg === '--workers' || $arg === '--output') {
+            if ($arg === '--root' || $arg === '--engine' || $arg === '--host' || $arg === '--port' || $arg === '--workers' || $arg === '--output' || $arg === '--out' || $arg === '--path') {
                 if (!isset($args[$i + 1])) {
                     $result['error'] = $arg . ' needs a value';
 
@@ -231,6 +241,12 @@ final class Console
                 break;
             case 'output':
                 $result['output'] = $value;
+                break;
+            case 'out':
+                $result['output'] = $value;
+                break;
+            case 'path':
+                $result['path'] = $value;
                 break;
             default:
                 $result['error'] = 'unknown option --' . $name;
@@ -740,6 +756,84 @@ final class Console
         echo $json;
 
         return 0;
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $options
+     */
+    private static function envGen(string $root, array $config, array $options): int
+    {
+        $pathOption = $options['path'] ?? null;
+        $input = is_string($pathOption) && $pathOption !== ''
+            ? self::resolvePath($root, $pathOption)
+            : $root . '/.env';
+        if (!is_file($input) || !is_readable($input)) {
+            fwrite(STDERR, 'error: env file not found: ' . self::relative($root, $input) . "\n");
+
+            return 1;
+        }
+
+        $values = EnvFile::parse($input);
+        $source = self::relative($root, $input);
+        $namespace = $config['namespace'] ?? 'App\\';
+        if (!is_string($namespace) || trim($namespace, '\\') === '') {
+            $namespace = 'App\\';
+        }
+        $arrayMode = (bool) ($options['array'] ?? false);
+        try {
+            $generator = EnvGenerator::fromValues($values);
+            $content = $arrayMode
+                ? $generator->arrayCode($source)
+                : $generator->classCode($namespace, $source);
+        } catch (InvalidArgumentException $error) {
+            fwrite(STDERR, 'error: ' . $error->getMessage() . "\n");
+
+            return 1;
+        }
+
+        $outOption = $options['output'] ?? null;
+        $output = is_string($outOption) && $outOption !== ''
+            ? self::resolvePath($root, $outOption)
+            : $root . '/config/env.php';
+        $directory = dirname($output);
+        if (!is_dir($directory) && !mkdir($directory, 0777, true) && !is_dir($directory)) {
+            fwrite(STDERR, 'error: cannot create ' . self::relative($root, $directory) . "\n");
+
+            return 1;
+        }
+        $temporary = $output . '.tmp.' . getmypid();
+        if (@file_put_contents($temporary, $content) === false || !@rename($temporary, $output)) {
+            @unlink($temporary);
+            fwrite(STDERR, 'error: cannot write ' . self::relative($root, $output) . "\n");
+
+            return 1;
+        }
+        @chmod($output, 0644);
+
+        $relativeOutput = self::relative($root, $output);
+        echo 'wrote ' . $relativeOutput . ' (' . count($values) . " keys)\n";
+        if (!$arrayMode) {
+            $encoded = json_encode([$relativeOutput], JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+            $snippet = is_string($encoded) ? $encoded : '["config/env.php"]';
+            echo 'add to composer.json autoload:' . "\n";
+            echo '  "classmap": ' . $snippet . "\n";
+            echo 'then run: composer dump-autoload' . "\n";
+        }
+
+        return 0;
+    }
+
+    private static function resolvePath(string $root, string $path): string
+    {
+        if (str_starts_with($path, '/')
+            || (strlen($path) >= 2 && preg_match('/^[A-Za-z]:[\\\\\\/]/', $path) === 1)
+            || str_starts_with($path, '\\\\')
+        ) {
+            return $path;
+        }
+
+        return $root . '/' . $path;
     }
 
     /**
@@ -1431,6 +1525,7 @@ final class Console
           dev               Build and serve with php -S, rebuilding on change
           serve             Serve with the experimental native worker (needs the stride extension)
           openapi           Emit a deterministic OpenAPI 3.1 document from the graph
+          env:gen           Generate typed env accessors from .env
           doctor            Report PHP, opcache, artifact and permissions
         TEXT;
         echo "\n";
@@ -1462,6 +1557,9 @@ final class Console
           --port <port>     With dev/serve: listen port (default: 8080)
           --workers <n>     With serve: worker processes (default: 1)
           --output <file>   With openapi: write to file instead of stdout
+          --path <file>     With env:gen: env file (default: .env)
+          --out <file>      With env:gen: output file (default: config/env.php)
+          --array           With env:gen: emit a nested PHP array
           --force           With new: scaffold into a non-empty directory
           --incremental     With build: skip the compile when sources are unchanged
         TEXT;
