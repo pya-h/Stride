@@ -199,3 +199,29 @@ test('log: json logger survives circular context', function (): void {
     assertSame('info', $data['level'] ?? null);
     fclose($stream);
 });
+
+final class PrivatePropObject
+{
+    private string $secret = 'hidden';
+
+    public function secret(): string
+    {
+        return $this->secret;
+    }
+}
+
+test('log: json logger records private object properties', function (): void {
+    $dir = tempDirectory('log-json-private-props');
+    $stream = fopen($dir . '/log.json', 'w+');
+    if (!is_resource($stream)) {
+        fail('cannot open stream');
+    }
+
+    $logger = new JsonLogger($stream);
+    $object = new PrivatePropObject();
+    $logger->info('obj', ['value' => $object]);
+    rewind($stream);
+    $data = json_decode(trim((string) stream_get_contents($stream)), true);
+    assertSame('hidden', $data['context']['value']['properties']['secret'] ?? null);
+    fclose($stream);
+});

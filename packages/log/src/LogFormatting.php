@@ -166,16 +166,24 @@ trait LogFormatting
                 }
             }
 
+            // Read all properties (private/protected included) without
+            // runtime reflection, by binding a closure to the object's
+            // scope.
             $properties = [];
-            foreach ((new \ReflectionObject($value))->getProperties() as $property) {
-                if ($property->isStatic()) {
-                    continue;
+            try {
+                $extract = @\Closure::bind(
+                    function (): array {
+                        return get_object_vars($this);
+                    },
+                    $value,
+                    $value,
+                );
+                $objectVars = $extract instanceof \Closure ? $extract() : get_object_vars($value);
+                foreach ($objectVars as $propertyName => $propertyValue) {
+                    $properties[$propertyName] = self::sanitizeValue($propertyValue, $depth + 1);
                 }
-                try {
-                    $properties[$property->getName()] = self::sanitizeValue($property->getValue($value), $depth + 1);
-                } catch (\Throwable) {
-                    $properties[$property->getName()] = '__unreadable';
-                }
+            } catch (\Throwable) {
+                // Some objects cannot be bound; log what is visible.
             }
 
             return ['__class' => $value::class, 'properties' => $properties];
