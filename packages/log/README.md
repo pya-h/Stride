@@ -50,3 +50,14 @@ Alternatively, `LoggerFactory` reads `log.*` config and returns the matching log
 ## Worker note
 
 Streams are opened lazily on first use. Reopening on `SIGHUP` is not required in v1.
+
+## Notes
+
+- Text loggers (`ErrorLogLogger`, `StreamLogger`) escape line breaks in the
+  message, so context values cannot forge additional log records.
+- JSON logs sanitise context recursively (nesting is capped; circular and
+  self-referencing structures are truncated instead of crashing), record
+  `JsonSerializable` objects, `DateTimeInterface` values and private
+  properties of other objects.
+- If a log record cannot be JSON-encoded at all, the JSON logger emits a
+  degraded record instead of an empty object.

@@ -109,14 +109,20 @@ trait LogFormatting
     {
         $out = [];
         foreach ($context as $key => $value) {
-            $out[$key] = self::sanitizeValue($value);
+            $out[$key] = self::sanitizeValue($value, 0);
         }
 
         return $out;
     }
 
-    private static function sanitizeValue(mixed $value): mixed
+    /** Max nesting depth before a context value is truncated. */
+    private const SANITIZE_MAX_DEPTH = 64;
+
+    private static function sanitizeValue(mixed $value, int $depth = 0): mixed
     {
+        if ($depth > self::SANITIZE_MAX_DEPTH) {
+            return ['__truncated' => true];
+        }
         if ($value instanceof \Throwable) {
             return [
                 '__exception' => $value::class,
@@ -130,7 +136,7 @@ trait LogFormatting
         if (is_array($value)) {
             $out = [];
             foreach ($value as $key => $item) {
-                $out[$key] = self::sanitizeValue($item);
+                $out[$key] = self::sanitizeValue($item, $depth + 1);
             }
 
             return $out;
@@ -143,13 +149,49 @@ trait LogFormatting
                     return ['__class' => $value::class, '__error' => '__toString() failed'];
                 }
             }
+            if ($value instanceof \JsonSerializable) {
+                try {
+                    $data = $value->jsonSerialize();
 
-            return ['__class' => $value::class, 'properties' => self::sanitizeValue(get_object_vars($value))];
+                    return is_array($data) ? self::sanitizeValue($data, $depth + 1) : $data;
+                } catch (\Throwable) {
+                    return ['__class' => $value::class, '__jsonSerialize' => 'failed'];
+                }
+            }
+            if ($value instanceof \DateTimeInterface) {
+                try {
+                    return ['__class' => $value::class, 'date' => $value->format(DATE_ATOM)];
+                } catch (\Throwable) {
+                    return ['__class' => $value::class, '__date' => 'failed'];
+                }
+            }
+
+            $properties = [];
+            foreach ((new \ReflectionObject($value))->getProperties() as $property) {
+                if ($property->isStatic()) {
+                    continue;
+                }
+                try {
+                    $properties[$property->getName()] = self::sanitizeValue($property->getValue($value), $depth + 1);
+                } catch (\Throwable) {
+                    $properties[$property->getName()] = '__unreadable';
+                }
+            }
+
+            return ['__class' => $value::class, 'properties' => $properties];
         }
         if (is_float($value) && !is_finite($value)) {
             return (string) $value;
         }
 
         return $value;
+    }
+
+    /**
+     * Escape line breaks so user-controlled text cannot forge log records.
+     */
+    private static function escapeNewlines(string $text): string
+    {
+        return str_replace(["\r", "\n"], ['\r', '\n'], $text);
     }
 }

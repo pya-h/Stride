@@ -181,3 +181,21 @@ test('log: json logger records unstringable objects without throwing', function 
     assertSame('__toString() failed', $data['context']['value']['__error'] ?? null);
     fclose($stream);
 });
+
+test('log: json logger survives circular context', function (): void {
+    $dir = tempDirectory('log-json-circular');
+    $stream = fopen($dir . '/log.json', 'w+');
+    if (!is_resource($stream)) {
+        fail('cannot open stream');
+    }
+
+    $logger = new JsonLogger($stream);
+    $object = new stdClass();
+    $object->self = $object;
+    $logger->info('circular', ['value' => $object]);
+    rewind($stream);
+    $data = json_decode(trim((string) stream_get_contents($stream)), true);
+    assertSame('circular', $data['message'] ?? null);
+    assertSame('info', $data['level'] ?? null);
+    fclose($stream);
+});
