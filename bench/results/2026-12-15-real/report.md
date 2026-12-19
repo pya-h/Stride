@@ -1,5 +1,7 @@
 # Stride real-HTTP benchmark — 2026-12-15
 
+> **Superseded:** this archived output selected the highest of three sweep medians, which favors high values; its claim that background interference only lowers throughput was wrong. Use [`../2026-12-15-reanalysis.md`](../2026-12-15-reanalysis.md), which reports the median of sweep medians and corrects fixture interpretations. The body below is retained for provenance, not as current benchmark guidance.
+
 **Status:** measured on one machine with the harness in `bench/real.php`. Raw wrk output is in `bench/results/2026-12-15-real/raw/`; the machine-readable summary is `summary.json` next to this report. This file is generated from that JSON — numbers are not hand-copied.
 
 ## Methodology

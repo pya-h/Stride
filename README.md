@@ -169,16 +169,16 @@ routes Slim's dynamic match is ~40× slower (112.7 µs vs 2.73 µs). The per-siz
 worker handled 100,000 sequential keep-alive loopback requests at ~24k req/s with no RSS
 growth (`bench/results/worker-2026-12-14.md`; client-bound, see caveats there).
 
-Real-HTTP benchmarks (`bench/real.php`, nginx + php-fpm, wrk, 3 sweeps with a
-rotated app order, best sweep median of 5x2s runs per scenario) are in
-`bench/results/2026-12-15-real-bench.md`: on S0 (`GET /health`) Stride measures
-8,669 req/s vs plain PHP 11,157, Slim 4 5,538, Symfony 8.2 2,809 and Laravel 12
-1,672; on the DB single-query scenario (S4) 6,726 vs 8,641 / 4,217 / 2,310 /
-1,454. The write/transaction scenario (S6) converges at ~160-190 req/s for all
-apps because SQLite commits dominate. The report includes per-run CVs, latency
-percentiles and a cross-sweep spread table; `bench/README.md` explains how to
-rerun. See `docs/bench/COMPARISON.md` for the measured-vs-modeled split and
-caveats.
+Real-HTTP benchmarks (`bench/real.php`, nginx + php-fpm, wrk, 3 rotated sweeps,
+5 runs per scenario) were reanalyzed using the median of the three per-sweep
+medians. On S0 (`GET /health`) the corrected center is 8,220 req/s for Stride
+(sweep medians 7,436–8,669), vs plain PHP 11,132, Slim 4 5,249, Symfony 8.2
+2,507 and Laravel 12 1,630. On S4 (one DB query) Stride is 6,680 req/s (6,278–
+6,726), vs 7,289 / 4,199 / 2,225 / 1,406. These are exploratory single-machine
+results from a dirty source snapshot, not portable performance guarantees.
+`bench/results/2026-12-15-reanalysis.md` explains the corrected estimator and
+the limits of the capture. The old best-of-three report is marked superseded;
+its raw wrk output and original summary remain available for audit.
 
 ## Limitations (honest)
 

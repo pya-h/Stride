@@ -193,11 +193,11 @@
 
   /* Benchmark chart ------------------------------------------------------- */
   const chartData = {
-    stride:  { S0: 8669, S1: 8487, S2: 8058, S2i: 7863, S3: 8416, S4: 6726, S5: 4955, S6: 179 },
-    plain:   { S0: 11157, S1: 11168, S2: 10963, S2i: 10642, S3: 11032, S4: 8641, S5: 7617, S6: 190 },
-    slim:    { S0: 5538, S1: 5369, S2: 5222, S2i: 5223, S3: 5322, S4: 4217, S5: 3765, S6: 165 },
-    symfony: { S0: 2809, S1: 2666, S2: 2652, S2i: 2644, S3: 2703, S4: 2310, S5: 2205, S6: 164 },
-    laravel: { S0: 1672, S1: 1619, S2: 1570, S2i: 1578, S3: 1592, S4: 1454, S5: 1394, S6: 161 },
+    stride:  { S0: 8220, S1: 8100, S2: 7918, S2i: 7737, S3: 8354, S4: 6680, S5: 4852, S6: 179 },
+    plain:   { S0: 11132, S1: 11066, S2: 10706, S2i: 10635, S3: 10925, S4: 7289, S5: 7009, S6: 187 },
+    slim:    { S0: 5249, S1: 5101, S2: 5004, S2i: 5058, S3: 5266, S4: 4199, S5: 3732, S6: 153 },
+    symfony: { S0: 2507, S1: 2381, S2: 2366, S2i: 2358, S3: 2603, S4: 2225, S5: 2139, S6: 147 },
+    laravel: { S0: 1630, S1: 1598, S2: 1563, S2i: 1505, S3: 1531, S4: 1406, S5: 1334, S6: 157 },
   };
   const chartLabels = { stride: 'Stride', plain: 'Plain PHP', slim: 'Slim 4', symfony: 'Symfony 8', laravel: 'Laravel 12' };
   const chartButtons = $$('[data-scenario]');
@@ -217,7 +217,7 @@
       </div>`;
     }).join('');
     if (chartCaption) {
-      chartCaption.textContent = `Best sweep median requests/second of 5 × 2s wrk runs (3 sweeps, rotated app order), one i7-4720HQ machine, nginx + php-fpm (8 workers). Scenario ${scenario}.`;
+      chartCaption.textContent = `Median of three per-sweep medians (5 × 2s wrk runs each), one i7-4720HQ machine, nginx + php-fpm (8 workers). Scenario ${scenario}.`;
     }
   };
 

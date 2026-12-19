@@ -24,15 +24,16 @@ php bench/real.php --apps=stride --runtime=builtin --only-verify   # dev sanity 
 
 # Knobs: --connections=50 --threads=4 --fpm-workers=8 --warmup=2s
 #        --sweeps=3        # repeat the whole suite, rotated app order,
-#                          # report the best sweep median per scenario
+#                          # report median of sweep medians and their range
 #        --out=bench/results/<date>-real --skip-install
 ```
 
 A single sweep on a busy desktop machine is noisy. `--sweeps=N` repeats the
-whole suite N times, rotating the app order each sweep so transient background
-load is spread across frameworks instead of always hitting the first one. The
-report then shows the best sweep median per app/scenario plus a cross-sweep
-spread table, so disagreement between sweeps is visible instead of hidden.
+whole suite N times, rotating the app order each sweep. Reports use the median
+of per-sweep medians, with the observed low–high sweep range and coefficient of
+variation. This reduces sensitivity to one unusually high or low sweep; the
+range is descriptive, not a confidence interval. Interference may move samples
+in either direction.
 
 ```bash
 # Recommended for publishable numbers on a shared machine
@@ -45,8 +46,9 @@ Requirements: `wrk`, and for `--runtime=fpm` also `nginx` + `php-fpm8.4`
 
 ### Fixture apps (`bench/apps/`)
 
-All fixtures implement identical S0–S6 semantics (see `bench/real.php`
-header) against the same seeded SQLite file (`bench/seed-db.php`,
+Fixtures implement the same endpoint outcomes for S0–S6 (see `bench/real.php`
+header), though S3's middleware implementation differs by framework. DB
+scenarios use the same seeded SQLite file (`bench/seed-db.php`,
 1,000 deterministic rows):
 
 | App | What it is |

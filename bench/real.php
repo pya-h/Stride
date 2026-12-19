@@ -16,12 +16,12 @@ declare(strict_types=1);
 // <out>/summary.json, and a rendered report next to it. The existing
 // in-process microbenchmarks (bench/run.php) are untouched.
 //
-// Scenarios (identical semantics in every fixture):
+// Scenarios (matching endpoint outcomes; S3 fixture internals differ):
 //   S0  GET  /health          -> {"ok":true}
 //   S1  GET  /users/42        -> {"id":42,"label":"user-42"}
 //   S2  POST /users (valid)   -> 201 {"id":1001,...}
 //   S2i POST /users (invalid) -> 422
-//   S3  GET  /middleware      -> 3 global + 1 route middleware
+//   S3  GET  /middleware      -> four response markers
 //   S4  GET  /db/user/42      -> one prepared SELECT (SQLite)
 //   S5  GET  /db/users?n=10   -> 10 prepared SELECTs (SQLite)
 //   S6  POST /db/users        -> INSERT in a transaction (SQLite)
@@ -121,6 +121,21 @@ function benchParseArgs(array $argv): array
             throw new InvalidArgumentException("unknown scenario: {$scenario} (known: " . implode(',', BENCH_SCENARIOS) . ')');
         }
     }
+    if ($options['apps'] === []) {
+        throw new InvalidArgumentException('--apps must include at least one app');
+    }
+    if ($options['scenarios'] === []) {
+        throw new InvalidArgumentException('--scenarios must include at least one scenario');
+    }
+    if ($options['out'] === '') {
+        throw new InvalidArgumentException('--out must not be empty');
+    }
+    if (count(array_unique($options['apps'])) !== count($options['apps'])) {
+        throw new InvalidArgumentException('--apps must not repeat an app');
+    }
+    if (count(array_unique($options['scenarios'])) !== count($options['scenarios'])) {
+        throw new InvalidArgumentException('--scenarios must not repeat a scenario');
+    }
 
     return $options;
 }
@@ -128,17 +143,32 @@ function benchParseArgs(array $argv): array
 /** @return array{code:int, stdout:string, stderr:string} */
 function benchRunCommand(array $command, ?array $env = null, ?string $cwd = null): array
 {
-    $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+    $stdoutFile = tmpfile();
+    $stderrFile = tmpfile();
+    if ($stdoutFile === false || $stderrFile === false) {
+        if (is_resource($stdoutFile)) {
+            fclose($stdoutFile);
+        }
+        if (is_resource($stderrFile)) {
+            fclose($stderrFile);
+        }
+        throw new RuntimeException('cannot create temporary output files for command');
+    }
+    $descriptors = [0 => ['pipe', 'r'], 1 => $stdoutFile, 2 => $stderrFile];
     $process = proc_open($command, $descriptors, $pipes, $cwd, $env);
     if (!is_resource($process)) {
+        fclose($stdoutFile);
+        fclose($stderrFile);
         throw new RuntimeException('cannot start command: ' . implode(' ', $command));
     }
     fclose($pipes[0]);
-    $stdout = (string) stream_get_contents($pipes[1]);
-    $stderr = (string) stream_get_contents($pipes[2]);
-    fclose($pipes[1]);
-    fclose($pipes[2]);
     $code = proc_close($process);
+    rewind($stdoutFile);
+    rewind($stderrFile);
+    $stdout = (string) stream_get_contents($stdoutFile);
+    $stderr = (string) stream_get_contents($stderrFile);
+    fclose($stdoutFile);
+    fclose($stderrFile);
 
     return ['code' => $code, 'stdout' => $stdout, 'stderr' => $stderr];
 }
@@ -774,7 +804,8 @@ function benchLockVersions(string $appRoot, array $wanted): array
 function benchEnvironment(string $repo, array $apps): array
 {
     $commit = trim((string) shell_exec('git -C ' . escapeshellarg($repo) . ' rev-parse HEAD 2>/dev/null'));
-    $dirty = trim((string) shell_exec('git -C ' . escapeshellarg($repo) . ' status --porcelain --untracked-files=no 2>/dev/null')) !== '';
+    $status = trim((string) shell_exec('git -C ' . escapeshellarg($repo) . ' status --porcelain --untracked-files=all 2>/dev/null'));
+    $dirty = $status !== '';
     $cpu = php_uname('m');
     $cpuinfo = @file_get_contents('/proc/cpuinfo');
     if (is_string($cpuinfo) && preg_match('/^model name\s*:\s*(.+)$/m', $cpuinfo, $m) === 1) {
@@ -805,6 +836,7 @@ function benchEnvironment(string $repo, array $apps): array
     return [
         'date' => date('c'),
         'commit' => $commit === '' ? 'unknown' : $commit . ($dirty ? '+dirty' : ''),
+        'source_status' => $status === '' ? [] : explode("\n", $status),
         'uname' => php_uname(),
         'cpu' => $cpu,
         'cores' => $cores === '' ? 'unknown' : $cores,
@@ -861,9 +893,9 @@ function benchRenderReport(array $data): string
     $out[] = '';
     $out[] = "- Workload tool: `wrk` ({$env['wrk_version']}), {$options['threads']} threads, {$options['connections']} connections.";
     $sweeps = (int) ($options['sweeps'] ?? 1);
-    $out[] = "- Per app: endpoint verification over HTTP first (status + decoded JSON + S3 middleware headers), then a {$options['warmup']} warmup on S0, then {$options['runs']} measured runs of {$options['duration']} per scenario. Tables show the **median** across runs, with min–max and coefficient of variation (CV) for throughput.";
+    $out[] = "- Per app: endpoint verification over HTTP first (status + decoded JSON + S3 middleware headers), then a {$options['warmup']} warmup on S0, then {$options['runs']} measured runs of {$options['duration']} per scenario. Within each sweep, throughput and latency are medians across runs.";
     if ($sweeps > 1) {
-        $out[] = "- The whole suite was repeated in {$sweeps} sweeps with a rotated app order. The tables report, per app/scenario, the **best sweep median** (background interference only ever lowers throughput, so the best of several sweeps is the closest estimate of the machine's capability). The cross-sweep spread section below shows how far the sweeps disagreed; read ratios within a single sweep table row, not across different sweeps.";
+        $out[] = "- The whole suite was repeated in {$sweeps} sweeps with a rotated app order. Reported throughput and latency are the median of the per-sweep medians; ranges and CV are computed across sweep medians. These ranges describe observed spread and are not confidence intervals.";
     }
     $out[] = "- Runtime: {$runtimeLabel}. Server: {$env['nginx_version']}; {$env['php_fpm_version']}.";
     $out[] = '- Database: SQLite file (`var/bench.sqlite`, 1,000 seeded rows from `bench/seed-db.php`), reseeded before the DB scenarios and before every S6 run. This isolates framework + PDO/SQLite cost; it is not a network-database result. S6 writes serialize on SQLite\'s single writer under default journal/synchronous settings, so S6 throughput mostly measures the database, not the framework.';
@@ -876,6 +908,7 @@ function benchRenderReport(array $data): string
     $out[] = '|---|---|';
     $out[] = "| Date | {$env['date']} |";
     $out[] = "| Stride commit | `{$env['commit']}` |";
+    $out[] = '| Source status | `' . (count($env['source_status'] ?? []) === 0 ? 'clean' : count($env['source_status']) . ' changed path(s); see summary.json') . '` |';
     $out[] = "| OS / kernel | {$env['uname']} |";
     $out[] = "| CPU | {$env['cpu']} ({$env['cores']} logical cores) |";
     $out[] = "| Governor | {$env['governor']} (turbo disabled: {$env['turbo_disabled']}; not changed for this run) |";
@@ -890,7 +923,7 @@ function benchRenderReport(array $data): string
     }
     $out[] = '';
     $out[] = $sweeps > 1
-        ? '## Results (best sweep median req/s across runs)'
+        ? '## Results (median of per-sweep medians, req/s)'
         : '## Results (median req/s across runs)';
     $out[] = '';
     $out[] = 'Latency percentiles are wrk\'s (it emits p50/p75/p90/p99, no p95). `errors` counts socket errors plus non-2xx responses, except S2i where 422 is the expected response. RSS sums per-process VmRSS over the server tree (nginx + php-fpm master/workers, or the `php -S` process) after the scenario runs; shared opcache pages are counted in every worker, so read RSS as relative, not absolute footprint.';
@@ -901,7 +934,7 @@ function benchRenderReport(array $data): string
         'S1' => 'S1 JSON route',
         'S2' => 'S2 validation (valid POST)',
         'S2i' => 'S2i validation (invalid POST → 422)',
-        'S3' => 'S3 middleware stack',
+        'S3' => 'S3 response/middleware semantics (non-equivalent fixtures)',
         'S4' => 'S4 DB single query',
         'S5' => 'S5 DB multiple queries (n=10)',
         'S6' => 'S6 DB write/transaction',
@@ -909,7 +942,9 @@ function benchRenderReport(array $data): string
     foreach ($options['scenarios'] as $scenario) {
         $out[] = '### ' . ($scenarioLabels[$scenario] ?? $scenario);
         $out[] = '';
-        $out[] = '| App | median req/s | min–max req/s | CV % | median p50 ms | median p90 ms | median p99 ms | errors | RSS MiB |';
+        $out[] = $sweeps > 1
+            ? '| App | median req/s | sweep range req/s | CV across sweeps % | median p50 ms | median p90 ms | median p99 ms | errors | RSS MiB |'
+            : '| App | median req/s | run range req/s | CV across runs % | median p50 ms | median p90 ms | median p99 ms | errors | RSS MiB |';
         $out[] = '|---|---:|---:|---:|---:|---:|---:|---:|---:|';
         foreach ($options['apps'] as $app) {
             $entry = $data['apps'][$app]['scenarios'][$scenario] ?? null;
@@ -937,7 +972,7 @@ function benchRenderReport(array $data): string
     if ($sweeps > 1) {
         $out[] = '## Cross-sweep spread';
         $out[] = '';
-        $out[] = 'Each cell is the range of per-sweep medians (lowest–highest) for the same app/scenario. A wide range means the machine was busy during one of the sweeps, not that the framework changed.';
+        $out[] = 'Each cell is the range of per-sweep medians (lowest–highest) for the same app/scenario. It is descriptive spread from the sweep blocks, not a confidence interval or proof that background load only moved results downward.';
         $out[] = '';
         $out[] = '| App | ' . implode(' | ', array_map(static fn (string $scenario): string => $scenario, $options['scenarios'])) . ' |';
         $out[] = '|---|' . str_repeat('---:|', count($options['scenarios']));
@@ -950,7 +985,7 @@ function benchRenderReport(array $data): string
                     $cells[] = '—';
                     continue;
                 }
-                $medians = array_map(static fn (array $summary): float => (float) $summary['median_req_per_sec'], $summaries);
+                $medians = array_map(static fn (array $summary): float => (float) $summary['aggregate']['median_req_per_sec'], $summaries);
                 $cells[] = benchFmt(min($medians)) . '–' . benchFmt(max($medians));
             }
             $out[] = '| ' . $app . ' | ' . implode(' | ', $cells) . ' |';
@@ -962,10 +997,10 @@ function benchRenderReport(array $data): string
     $out[] = '';
     $out[] = '- One laptop-class machine (see Environment); numbers are not portable and include nginx/FPM and loopback costs.';
     if ($sweeps > 1) {
-        $out[] = '- The machine was shared with desktop workloads during some sweeps; see the cross-sweep spread. Absolute req/s from different runs on this machine have varied by up to ~40%, while within-sweep comparisons stayed consistent.';
+        $out[] = '- The machine was shared with desktop workloads during some sweeps; interference can raise or lower an observed sample. Use the sweep ranges to judge stability, and do not treat sweep blocks as a confidence interval.';
     }
     $out[] = '- Governor/turbo were recorded, not pinned; expect run-to-run variance (CV columns) and thermal effects on long runs.';
-    $out[] = '- Fixtures are minimal by design: no auth, no ORM, no extra middleware beyond S3, no TLS. Real apps spend more time in business logic and I/O.';
+    $out[] = '- Fixtures are minimal by design: no auth, no ORM, no additional middleware beyond the S3 scenario, no TLS. S3 does not have equivalent middleware implementations across fixtures. Real apps spend more time in business logic and I/O.';
     $out[] = '- Symfony and Laravel DB access uses raw PDO (no Doctrine/Eloquent) to isolate framework overhead. Laravel runs with `php artisan optimize` (config/route/event/view caches), matching a production deployment.';
     $out[] = '- Stride worker mode is reported separately from FPM (see `bench/results/worker-*.md`); numbers here are per-request FPM/`php -S` only.';
     $out[] = '';
@@ -986,10 +1021,51 @@ function benchSweepSummary(int $sweep, array $aggregate): array
 {
     return [
         'sweep' => $sweep,
-        'median_req_per_sec' => (float) $aggregate['median_req_per_sec'],
-        'min_req_per_sec' => (float) $aggregate['min_req_per_sec'],
-        'max_req_per_sec' => (float) $aggregate['max_req_per_sec'],
-        'cv_percent' => (float) $aggregate['cv_percent'],
+        'aggregate' => $aggregate,
+    ];
+}
+
+/**
+ * @param list<array<string, mixed>> $sweeps
+ * @return array<string, mixed>
+ */
+function benchAggregateSweeps(array $sweeps): array
+{
+    $median = static function (array $values): float {
+        sort($values);
+        $count = count($values);
+        if ($count === 0) {
+            return 0.0;
+        }
+
+        return $count % 2 === 1
+            ? (float) $values[intdiv($count, 2)]
+            : ((float) $values[intdiv($count, 2) - 1] + (float) $values[intdiv($count, 2)]) / 2;
+    };
+    $rates = array_map(static fn (array $sweep): float => (float) $sweep['aggregate']['median_req_per_sec'], $sweeps);
+    $mean = $rates === [] ? 0.0 : array_sum($rates) / count($rates);
+    $variance = 0.0;
+    foreach ($rates as $rate) {
+        $variance += ($rate - $mean) ** 2;
+    }
+    $stdev = $rates === [] ? 0.0 : sqrt($variance / count($rates));
+    $fieldMedian = static function (string $field) use ($sweeps, $median): float {
+        return $median(array_map(static fn (array $sweep): float => (float) ($sweep['aggregate'][$field] ?? 0), $sweeps));
+    };
+
+    return [
+        'sweeps' => count($sweeps),
+        'runs' => array_sum(array_map(static fn (array $sweep): int => (int) ($sweep['aggregate']['runs'] ?? 0), $sweeps)),
+        'median_req_per_sec' => $median($rates),
+        'min_req_per_sec' => $rates === [] ? 0.0 : min($rates),
+        'max_req_per_sec' => $rates === [] ? 0.0 : max($rates),
+        'mean_req_per_sec' => $mean,
+        'cv_percent' => $mean > 0 ? ($stdev / $mean) * 100 : 0.0,
+        'median_p50_ms' => $fieldMedian('median_p50_ms'),
+        'median_p90_ms' => $fieldMedian('median_p90_ms'),
+        'median_p99_ms' => $fieldMedian('median_p99_ms'),
+        'socket_errors' => array_sum(array_map(static fn (array $sweep): int => (int) ($sweep['aggregate']['socket_errors'] ?? 0), $sweeps)),
+        'non_2xx' => array_sum(array_map(static fn (array $sweep): int => (int) ($sweep['aggregate']['non_2xx'] ?? 0), $sweeps)),
     ];
 }
 
@@ -1128,11 +1204,11 @@ function benchMain(array $argv): int
     $repo = dirname(__DIR__);
     $date = date('Y-m-d');
     $outDir = $options['out'] ?? $repo . '/bench/results/' . $date . '-real';
-    if (!str_starts_with($outDir, '/')) {
+    if (!$options['onlyVerify'] && !str_starts_with($outDir, '/')) {
         $outDir = getcwd() . '/' . $outDir;
     }
     $rawDir = $outDir . '/raw';
-    if (!is_dir($rawDir) && !mkdir($rawDir, 0777, true) && !is_dir($rawDir)) {
+    if (!$options['onlyVerify'] && !is_dir($rawDir) && !mkdir($rawDir, 0777, true) && !is_dir($rawDir)) {
         throw new RuntimeException("cannot create output directory {$rawDir}");
     }
 
@@ -1143,7 +1219,7 @@ function benchMain(array $argv): int
 
     // POST scripts for wrk.
     $scriptDir = sys_get_temp_dir() . '/stride-real-scripts-' . getmypid();
-    if (!is_dir($scriptDir)) {
+    if (!$options['onlyVerify'] && !is_dir($scriptDir)) {
         mkdir($scriptDir, 0777, true);
     }
     $luaFor = static function (string $body) use ($scriptDir): string {
@@ -1199,19 +1275,31 @@ function benchMain(array $argv): int
             $merged[$app] ??= ['scenarios' => []];
             foreach ($appData['scenarios'] as $scenario => $entry) {
                 $summary = benchSweepSummary($sweep, $entry['aggregate']);
-                if (!isset($merged[$app]['scenarios'][$scenario])) {
-                    $merged[$app]['scenarios'][$scenario] = $entry + ['sweeps' => [$summary]];
-                    continue;
-                }
-                $previous = $merged[$app]['scenarios'][$scenario]['aggregate'];
-                $merged[$app]['scenarios'][$scenario]['sweeps'][] = $summary;
-                if ((float) $entry['aggregate']['median_req_per_sec'] > (float) $previous['median_req_per_sec']) {
-                    $summaries = $merged[$app]['scenarios'][$scenario]['sweeps'];
-                    $merged[$app]['scenarios'][$scenario] = $entry;
-                    $merged[$app]['scenarios'][$scenario]['sweeps'] = $summaries;
-                }
+                $merged[$app]['scenarios'][$scenario]['sweeps'][] = $summary + [
+                    'rss_kib' => $entry['rss_kib'],
+                    'cpu_seconds' => $entry['cpu_seconds'],
+                    'runs' => $entry['runs'],
+                ];
+                $sweepEntries = $merged[$app]['scenarios'][$scenario]['sweeps'];
+                $merged[$app]['scenarios'][$scenario]['aggregate'] = benchAggregateSweeps($sweepEntries);
+                $rssValues = array_map(static fn (array $sweep): int => (int) $sweep['rss_kib'], $sweepEntries);
+                sort($rssValues);
+                $middle = intdiv(count($rssValues), 2);
+                $merged[$app]['scenarios'][$scenario]['rss_kib'] = count($rssValues) % 2 === 1
+                    ? $rssValues[$middle]
+                    : (int) round(($rssValues[$middle - 1] + $rssValues[$middle]) / 2);
+                $cpuValues = array_map(static fn (array $sweep): float => (float) $sweep['cpu_seconds'], $sweepEntries);
+                sort($cpuValues);
+                $middle = intdiv(count($cpuValues), 2);
+                $merged[$app]['scenarios'][$scenario]['cpu_seconds'] = count($cpuValues) % 2 === 1
+                    ? $cpuValues[$middle]
+                    : ($cpuValues[$middle - 1] + $cpuValues[$middle]) / 2;
             }
         }
+    }
+    if ($options['onlyVerify']) {
+        echo "\nall selected endpoints verified; no benchmark report written\n";
+        return 0;
     }
     $data['apps'] = $merged;
 

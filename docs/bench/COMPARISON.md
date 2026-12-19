@@ -1,6 +1,6 @@
 # Stride — framework comparison (measured + modeled)
 
-**Status:** measured real-HTTP section (2026-12-15) first; the modeled tables below are the original 2026-12-12 design estimate, kept as historical context.
+**Status:** corrected reanalysis of the 2026-12-15 real-HTTP capture first; the modeled tables below are the original 2026-12-12 design estimate, kept as historical context.
 
 **Update:** Stride's M1 PHP MVP, M2 native core and M3 worker are now implemented, and the
 benchmark harness has produced measured results under `bench/results/` (see
@@ -10,42 +10,55 @@ that describe Stride as unimplemented or projected are the original design estim
 ### Measured real-HTTP results (2026-12-15)
 
 The modeled tables further down are the original design estimate. The M5 harness
-(`php bench/real.php`) has since measured real HTTP traffic — nginx + php-fpm
+(`php bench/real.php`) captured real HTTP traffic — nginx + php-fpm
 (8 static workers, opcache on, JIT off), `wrk` (4 threads, 50 connections,
 2s warmup + 5 runs x 2s per scenario), the same scenarios and a seeded SQLite
-fixture for every app. The suite ran three sweeps with a rotated app order; the
-numbers below are the **best sweep median** per app/scenario, because background
-load only ever lowers throughput. Per-run CVs were <= 13.6%; the cross-sweep
-spread is in the report. Full report with environment, p50/p90/p99 latencies and
-caveats: [`bench/results/2026-12-15-real-bench.md`](../../bench/results/2026-12-15-real-bench.md)
-(raw wrk output in `bench/results/2026-12-15-real/raw/`, data in `summary.json`).
+fixture for every app. The suite ran three sweeps with a rotated app order. The
+original report selected the best sweep median, which biases estimates upward;
+this table instead uses the **median of the three per-sweep medians**. Ranges
+are the lowest–highest sweep medians, not confidence intervals. The source
+snapshot was dirty and is not reproducible from the current checkout. Full
+reanalysis and caveats: [`bench/results/2026-12-15-reanalysis.md`](../../bench/results/2026-12-15-reanalysis.md)
+(raw wrk output and original summary remain under `bench/results/2026-12-15-real/`).
 
 Median req/s (one machine, i7-4720HQ, PHP 8.4.28 — not portable):
 
 | Scenario | Stride | Plain PHP | Slim 4 | Symfony 8.2 | Laravel 12 |
 |---|---:|---:|---:|---:|---:|
-| S0 health | 8,669 | 11,157 | 5,538 | 2,809 | 1,672 |
-| S1 JSON route | 8,487 | 11,168 | 5,369 | 2,666 | 1,619 |
-| S2 validation (valid POST) | 8,058 | 10,963 | 5,222 | 2,652 | 1,570 |
-| S2i validation (invalid POST) | 7,863 | 10,642 | 5,223 | 2,644 | 1,578 |
-| S3 middleware stack | 8,416 | 11,032 | 5,322 | 2,703 | 1,592 |
-| S4 DB single query | 6,726 | 8,641 | 4,217 | 2,310 | 1,454 |
-| S5 DB multiple queries (n=10) | 4,955 | 7,617 | 3,765 | 2,205 | 1,394 |
-| S6 DB write/transaction | 179 | 190 | 165 | 164 | 161 |
+| S0 health | 8,220 | 11,132 | 5,249 | 2,507 | 1,630 |
+| S1 JSON route | 8,100 | 11,066 | 5,101 | 2,381 | 1,598 |
+| S2 validation (valid POST) | 7,918 | 10,706 | 5,004 | 2,366 | 1,563 |
+| S2i validation (invalid POST) | 7,737 | 10,635 | 5,058 | 2,358 | 1,505 |
+| S3 response/middleware semantics* | 8,354 | 10,925 | 5,266 | 2,603 | 1,531 |
+| S4 DB single query | 6,680 | 7,289 | 4,199 | 2,225 | 1,406 |
+| S5 DB multiple queries (n=10) | 4,852 | 7,009 | 3,732 | 2,139 | 1,334 |
+| S6 DB write/transaction | 179 | 187 | 153 | 147 | 157 |
 
-On this machine Stride's S0 median is ~1.6x Slim 4, ~3.1x Symfony 8.2 and ~5.2x
-Laravel 12, at ~78% of plain PHP on CPU scenarios and ~65-78% on DB reads. S5 is
-the widest gap: Stride's `Database` prepares/binds per call while the other
-fixtures reuse one prepared statement in the 10-query loop, so statement reuse is
-a real cost of the abstraction (tracked as a known gap). S6 converges across
-frameworks because SQLite's single-writer commits dominate. Stride worker mode is
-separate from these FPM numbers: a fresh single-connection keep-alive run measured
-20,413 req/s with stable RSS (`bench/results/worker-fresh-2026-12-14.txt`;
-client-bound, see `worker-2026-12-14.md`).
+On this machine Stride's S0 median is ~1.57x Slim 4, ~3.28x Symfony 8.2 and
+~5.04x Laravel 12, at ~74% of plain PHP. Stride is ~92% of plain PHP on S4 and
+~69% on S5. Those ratios describe only these minimal fixtures. S3 does not have
+equal middleware work: the plain fixture adds four headers inline, Symfony uses
+three response listeners and adds its fourth header in the controller, while
+the other framework fixtures run middleware stacks. Read it as a response
+semantics check, not a clean middleware-overhead ranking.
 
-The previous measured report (`bench/results/2026-12-14-real-bench.md`) had no
-Laravel row and was hit harder by desktop load (Stride S0 6,828 vs 8,669 here);
-treat it as historical and use the 2026-12-15 report for current claims.
+S5 is the largest relative drop vs plain PHP. The earlier explanation that
+Stride prepares on every call was incorrect: `PdoDatabase` caches prepared
+statements by SQL (bounded at 64 statements) and closes cursors after execution.
+Stride's fixture still pays repeated `Database` calls, parameter binding and
+cursor/fetch handling; the other fixtures retain a statement and use direct
+`execute(array)` calls in the loop. This is a useful profiling target, but the
+fixture difference does not isolate a single abstraction cost. S6 sits around
+147–187 req/s, where SQLite's single-writer commits dominate. Stride worker mode
+is separate from these FPM numbers: recorded single-connection keep-alive runs
+are client-bound observations, not worker-scaling or server-capacity
+measurements (`bench/results/worker-2026-12-14.md`).
+
+*S3 has non-equivalent fixture implementations as described above.*
+
+The original best-of-three report is superseded by this reanalysis. The
+2026-12-14 report had no Laravel row and is older exploratory data; neither
+capture should be treated as a reproducible release gate.
 
 **Read this first (for the modeled tables below):** no framework was installed and no
 HTTP benchmark was run when this page was written. The tables below are

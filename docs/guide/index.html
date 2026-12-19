@@ -956,7 +956,7 @@ final class AppModule {}</code></pre>
       <section class="section" id="benchmarks" data-title="Benchmarks">
         <div class="section__kicker">Under the hood</div>
         <h2>Benchmarks</h2>
-        <p>Every number below is measured on one machine with the harness in <code>bench/real.php</code>: nginx + php-fpm (8 static workers, opcache on, JIT off), <code>wrk</code> with 4 threads and 50 connections, 2s warmup then 5 × 2s runs per scenario. The whole suite ran three times with a rotated app order; tables show the <strong>best sweep median</strong>, because background load on a shared desktop only ever lowers throughput. Raw wrk output and <code>summary.json</code> live next to the report in <code>bench/results/2026-12-15-real/</code>.</p>
+        <p>These are exploratory measurements from one machine: nginx + php-fpm (8 static workers, opcache on, JIT off), <code>wrk</code> with 4 threads and 50 connections, 2s warmup then 5 × 2s runs per scenario. Three rotated sweeps were captured. Values below are the median of each app's three sweep medians; the range is the low–high sweep median. Interference may raise or lower a sample, and three sweep blocks are not a confidence interval. The captured source was dirty and is not reproducible from this checkout. See the corrected <a href="../../bench/results/2026-12-15-reanalysis.md">reanalysis</a>; raw wrk output and the original summary remain under <code>bench/results/2026-12-15-real/</code>.</p>
 
         <div class="chart">
           <div class="chart__head">
@@ -966,49 +966,49 @@ final class AppModule {}</code></pre>
               <button type="button" data-scenario="S1" aria-pressed="false">S1 JSON</button>
               <button type="button" data-scenario="S2" aria-pressed="false">S2 POST</button>
               <button type="button" data-scenario="S2i" aria-pressed="false">S2 invalid</button>
-              <button type="button" data-scenario="S3" aria-pressed="false">S3 middleware</button>
+              <button type="button" data-scenario="S3" aria-pressed="false">S3 semantics</button>
               <button type="button" data-scenario="S4" aria-pressed="false">S4 DB ×1</button>
               <button type="button" data-scenario="S5" aria-pressed="false">S5 DB ×10</button>
               <button type="button" data-scenario="S6" aria-pressed="false">S6 write</button>
             </div>
           </div>
           <div class="chart__rows" id="chart-rows"></div>
-          <div class="chart__foot" id="chart-caption">Best sweep median requests/second of 5 × 2s wrk runs (3 sweeps), one i7-4720HQ machine, nginx + php-fpm (8 workers). Scenario S0.</div>
+          <div class="chart__foot" id="chart-caption">Median of three per-sweep medians, one i7-4720HQ machine, nginx + php-fpm (8 workers). Scenario S0.</div>
         </div>
 
         <div class="table-wrap">
           <table>
             <thead><tr><th>Scenario</th><th class="num">Stride</th><th class="num">Plain PHP</th><th class="num">Slim 4</th><th class="num">Symfony 8.2</th><th class="num">Laravel 12</th><th class="num">vs Slim</th><th class="num">vs Symfony</th><th class="num">vs Laravel</th></tr></thead>
             <tbody>
-              <tr><td>S0 health</td><td class="num"><strong>8,669</strong></td><td class="num">11,157</td><td class="num">5,538</td><td class="num">2,809</td><td class="num">1,672</td><td class="num">1.6×</td><td class="num">3.1×</td><td class="num">5.2×</td></tr>
-              <tr><td>S1 JSON route</td><td class="num"><strong>8,487</strong></td><td class="num">11,168</td><td class="num">5,369</td><td class="num">2,666</td><td class="num">1,619</td><td class="num">1.6×</td><td class="num">3.2×</td><td class="num">5.2×</td></tr>
-              <tr><td>S2 validation (valid POST)</td><td class="num"><strong>8,058</strong></td><td class="num">10,963</td><td class="num">5,222</td><td class="num">2,652</td><td class="num">1,570</td><td class="num">1.5×</td><td class="num">3.0×</td><td class="num">5.1×</td></tr>
-              <tr><td>S2i validation (invalid → 422)</td><td class="num"><strong>7,863</strong></td><td class="num">10,642</td><td class="num">5,223</td><td class="num">2,644</td><td class="num">1,578</td><td class="num">1.5×</td><td class="num">3.0×</td><td class="num">5.0×</td></tr>
-              <tr><td>S3 middleware stack</td><td class="num"><strong>8,416</strong></td><td class="num">11,032</td><td class="num">5,322</td><td class="num">2,703</td><td class="num">1,592</td><td class="num">1.6×</td><td class="num">3.1×</td><td class="num">5.3×</td></tr>
-              <tr><td>S4 DB single query</td><td class="num"><strong>6,726</strong></td><td class="num">8,641</td><td class="num">4,217</td><td class="num">2,310</td><td class="num">1,454</td><td class="num">1.6×</td><td class="num">2.9×</td><td class="num">4.6×</td></tr>
-              <tr><td>S5 DB 10 queries</td><td class="num"><strong>4,955</strong></td><td class="num">7,617</td><td class="num">3,765</td><td class="num">2,205</td><td class="num">1,394</td><td class="num">1.3×</td><td class="num">2.2×</td><td class="num">3.6×</td></tr>
-              <tr><td>S6 DB write / transaction</td><td class="num"><strong>179</strong></td><td class="num">190</td><td class="num">165</td><td class="num">164</td><td class="num">161</td><td class="num">1.1×</td><td class="num">1.1×</td><td class="num">1.1×</td></tr>
+              <tr><td>S0 health</td><td class="num"><strong>8,220</strong></td><td class="num">11,132</td><td class="num">5,249</td><td class="num">2,507</td><td class="num">1,630</td><td class="num">1.57×</td><td class="num">3.28×</td><td class="num">5.04×</td></tr>
+              <tr><td>S1 JSON route</td><td class="num"><strong>8,100</strong></td><td class="num">11,066</td><td class="num">5,101</td><td class="num">2,381</td><td class="num">1,598</td><td class="num">1.59×</td><td class="num">3.40×</td><td class="num">5.07×</td></tr>
+              <tr><td>S2 validation (valid POST)</td><td class="num"><strong>7,918</strong></td><td class="num">10,706</td><td class="num">5,004</td><td class="num">2,366</td><td class="num">1,563</td><td class="num">1.58×</td><td class="num">3.35×</td><td class="num">5.07×</td></tr>
+              <tr><td>S2i validation (invalid → 422)</td><td class="num"><strong>7,737</strong></td><td class="num">10,635</td><td class="num">5,058</td><td class="num">2,358</td><td class="num">1,505</td><td class="num">1.53×</td><td class="num">3.28×</td><td class="num">5.14×</td></tr>
+              <tr><td>S3 response/middleware semantics*</td><td class="num"><strong>8,354</strong></td><td class="num">10,925</td><td class="num">5,266</td><td class="num">2,603</td><td class="num">1,531</td><td class="num">1.59×</td><td class="num">3.21×</td><td class="num">5.46×</td></tr>
+              <tr><td>S4 DB single query</td><td class="num"><strong>6,680</strong></td><td class="num">7,289</td><td class="num">4,199</td><td class="num">2,225</td><td class="num">1,406</td><td class="num">1.59×</td><td class="num">3.00×</td><td class="num">4.75×</td></tr>
+              <tr><td>S5 DB 10 queries</td><td class="num"><strong>4,852</strong></td><td class="num">7,009</td><td class="num">3,732</td><td class="num">2,139</td><td class="num">1,334</td><td class="num">1.30×</td><td class="num">2.27×</td><td class="num">3.64×</td></tr>
+              <tr><td>S6 DB write / transaction</td><td class="num"><strong>179</strong></td><td class="num">187</td><td class="num">153</td><td class="num">147</td><td class="num">157</td><td class="num">1.17×</td><td class="num">1.22×</td><td class="num">1.14×</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="chart__foot" style="margin-top:-8px">Best sweep median of 5 × 2s wrk runs per scenario, 3 sweeps, rotated app order, one i7-4720HQ machine. Every reported run had zero socket errors and zero unexpected non-2xx responses; per-run CVs were ≤ 13.6%.</p>
+        <p class="chart__foot" style="margin-top:-8px">Median of three per-sweep medians; ranges vary widely (see the reanalysis table). Every reported run had zero socket errors and zero unexpected non-2xx responses. *S3 fixture work is not equivalent enough for a middleware overhead ranking.</p>
 
         <h3>How to read this honestly</h3>
         <ul>
-          <li><strong>Plain PHP is faster than every framework here.</strong> Stride lands at roughly 75–80% of bare PHP on CPU-bound scenarios and 65–78% on DB reads. That gap is the price of routing, dependency wiring, typed dispatch and a thin PDO layer; it cannot remove the interpreter or FPM.</li>
-          <li><strong>Stride vs Slim:</strong> 1.3–1.6× on these fixtures. The gap widens with middleware depth and route count, and narrows when a real app spends time in business logic and I/O.</li>
-          <li><strong>Stride vs Symfony and Laravel:</strong> 2.2–3.2× and 3.5–5.3× respectively, with production-style caches enabled in both (Symfony prod cache, Laravel <code>artisan optimize</code>).</li>
-          <li><strong>S5 is Stride's widest gap (1.3× Slim, 0.65× plain).</strong> Every fixture uses raw PDO, but Stride's <code>Database</code> prepares and binds per call while the other fixtures reuse one prepared statement in the 10-query loop. That is a real cost of the abstraction, and statement reuse is on the roadmap.</li>
-          <li><strong>S6 converges.</strong> SQLite's single writer and commit cost dominate, so all five frameworks land around 160–190 req/s. That scenario measures the database, not the framework.</li>
-          <li><strong>The machine is shared.</strong> Three sweeps disagreed by up to ~25% per app/scenario (see the cross-sweep spread in the report). Compare rows within one table; do not mix numbers from different runs or machines.</li>
+          <li><strong>Plain PHP is faster than every framework here.</strong> Stride is about 72–77% of plain PHP on S0–S3, 92% on S4, and 69% on S5. These are fixture-level ratios; routing, dispatch and database wrapper costs are mixed with SAPI and loopback costs.</li>
+          <li><strong>Stride vs Slim:</strong> about 1.2–1.6× across the scenarios. S3 has non-equivalent middleware work, and real applications add business logic and I/O that change these ratios.</li>
+          <li><strong>Stride vs Symfony and Laravel:</strong> about 1.2–3.4× and 1.1–5.5× across scenarios, with production-style caches enabled in both (Symfony prod cache, Laravel <code>artisan optimize</code>). These ranges include the SQLite-bound write case and are not broad rankings.</li>
+          <li><strong>S5 is Stride's widest gap vs plain PHP (1.30× Slim, 0.69× plain).</strong> Stride caches prepared statements by SQL (bounded at 64); its fixture still uses repeated database abstraction calls, binding and cursor handling, while the other fixtures retain a statement and call <code>execute(array)</code>. That fixture difference does not isolate a single abstraction cost.</li>
+          <li><strong>S6 narrows.</strong> SQLite's single writer and commit cost dominate, so the corrected centers range from about 147–187 req/s. That scenario mostly measures this database configuration.</li>
+          <li><strong>The capture is noisy and historical.</strong> Sweep medians differ substantially for some cases. The source was dirty and is not reproducible from this checkout; treat these as exploratory evidence, not release gates.</li>
           <li><strong>These are minimal fixtures:</strong> no auth, no ORM, no TLS, no real I/O. Do not treat them as full-application rankings.</li>
         </ul>
 
         <h3>Worker mode, separately</h3>
-        <p>The experimental native worker boots once per process and served 100,000 sequential keep-alive loopback requests at ~24k req/s with no RSS growth. A fresh single-connection run measured 20,413 req/s. These numbers are client-bound and live in <code>bench/results/worker-2026-12-14.md</code>; they are not FPM numbers and are not mixed into the tables above.</p>
+        <p>The experimental native worker boots once per process and served 100,000 sequential keep-alive loopback requests at ~24k req/s with no RSS growth in the recorded run. A separate single-connection run measured 20,413 req/s. These are client-bound loopback observations, not two-worker scaling or server-capacity measurements. They live in <code>bench/results/worker-2026-12-14.md</code> and are not mixed into the FPM table.</p>
         <div class="callout callout--ok">
           <span class="callout__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg></span>
-          <p><strong>Reproduce it:</strong> <code>php bench/real.php --sweeps=3</code>. The report is generated from <code>summary.json</code>, not hand-copied; it shows the best sweep median per scenario and the spread between sweeps, and the suite fails on socket errors or unexpected non-2xx responses.</p>
+          <p><strong>Re-run it:</strong> <code>php bench/real.php --sweeps=3</code>. The current harness reports medians of sweep medians and their ranges. A fresh run is needed before using a number as a release gate; the checked-in capture used an earlier best-of-three estimator.</p>
         </div>
       </section>
 
