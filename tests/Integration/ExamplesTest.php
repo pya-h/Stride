@@ -67,6 +67,35 @@ test('the hello example compiles and serves its routes', function (): void {
     assertSame(['message' => 'Hello, PHP! Hello, PHP! '], json_decode($client->get('/greet?name=PHP&times=2')->body, true));
 });
 
+test('the env example compiles and serves generated typed env accessors', function (): void {
+    [$root, $result] = buildExample('env');
+    assertSame(2, count($result->graph->routes));
+    assertTrue(is_file($root . '/config/env.php'), 'the generated env accessors are part of the example');
+
+    $client = new TestClient(Application::create(\Example\Env\AppModule::class, root: $root));
+
+    assertSame([
+        'app' => ['name' => 'Stride Env Example', 'debug' => true],
+        'http' => ['port' => 8080, 'maxBodyBytes' => 65536],
+        'rate' => 0.15,
+        'launched' => '2026-01-02',
+        'featurePreview' => true,
+        'database' => ['host' => 'localhost', 'port' => 5432, 'name' => 'stride'],
+        'config' => ['name' => 'Stride Env Example', 'debug' => true, 'maxBodyBytes' => 65536],
+    ], json_decode($client->get('/env')->body, true));
+
+    assertSame([
+        'name' => 'string',
+        'debug' => 'bool',
+        'httpPort' => 'int',
+        'maxBodyBytes' => 'int',
+        'rate' => 'float',
+        'launched' => 'DateTimeImmutable',
+        'featurePreview' => 'bool',
+        'port' => 'int',
+    ], json_decode($client->get('/env/types')->body, true));
+});
+
 test('the tasks example compiles and exercises DI, shapes, enums and errors', function (): void {
     [$root, $result] = buildExample('tasks');
     assertSame(6, count($result->graph->routes));

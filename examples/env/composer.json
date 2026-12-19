@@ -1,0 +1,33 @@
+{
+    "name": "stride/example-env",
+    "description": "Generated typed environment accessors from .env with stride env:gen",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "stride/framework": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Example\\Env\\": "app/"
+        },
+        "classmap": [
+            "config/env.php"
+        ]
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../..",
+            "options": {
+                "symlink": true,
+                "versions": {
+                    "stride/framework": "1.0.0"
+                }
+            }
+        }
+    ]
+}

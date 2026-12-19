@@ -29,6 +29,7 @@
             "Stride\\PhpUnit\\": "phpunit/",
             "App\\": "skeleton/app/",
             "Example\\Hello\\": "examples/hello/app/",
+            "Example\\Env\\": "examples/env/app/",
             "Example\\Tasks\\": "examples/tasks/app/",
             "Example\\Testing\\": "examples/testing/app/",
             "Example\\Streaming\\": "examples/streaming/app/",
