@@ -11,7 +11,6 @@ use Example\Lazy\Reports\StatusController;
 use Stride\Attributes\Module;
 
 #[Module(
-    providers: [SlowReportGenerator::class],
     bindings: [ReportGenerator::class => SlowReportGenerator::class],
     controllers: [ReportController::class, StatusController::class],
 )]

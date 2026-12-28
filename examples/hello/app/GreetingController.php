@@ -10,7 +10,7 @@ use Stride\Attributes\Get;
 #[Controller('/')]
 final class GreetingController
 {
-    #[Get('')]
+    #[Get]
     public function index(): array
     {
         return ['message' => 'Hello, Stride!'];

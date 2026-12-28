@@ -27,6 +27,7 @@ use Stride\Attributes\Provider;
 use Stride\Attributes\Put;
 use Stride\Attributes\Query;
 use Stride\Attributes\Response;
+use Stride\Attributes\Returns;
 use Stride\Attributes\RouteVerb;
 use Stride\Attributes\Throws;
 use Stride\Attributes\Version;
@@ -172,9 +173,10 @@ final class Compiler
         $this->discoverRoutes();
         $this->checkControllerRegistration();
         $this->inferBindings();
+        $this->bindHandlers();
+        $this->materializeProviders();
         $this->applyAutoLazy();
         $this->resolveAllServices();
-        $this->bindHandlers();
         $this->buildUrls();
         $this->checkUrlCalls();
         $this->sortRoutes();
@@ -200,6 +202,8 @@ final class Compiler
             'inference' => [
                 'parameters' => true,
                 'bindings' => true,
+                // retained for backwards compatibility; provider closure
+                // inference is always enabled and does not scan unused classes
                 'auto_register' => false,
                 'convention_routing' => false,
             ],
@@ -313,8 +317,8 @@ final class Compiler
                 }
             }
             foreach ($attribute->exports as $export) {
-                if (!in_array($export, $attribute->providers, true)) {
-                    $this->diagnostics->error('exported class is not listed in providers: ' . $export, $reflection->getFileName() ?: null, $reflection->getStartLine() ?: null);
+                if (!$this->classExists($export)) {
+                    $this->diagnostics->error('exported class does not exist: ' . $export, $reflection->getFileName() ?: null, $reflection->getStartLine() ?: null);
                 }
             }
 
@@ -339,6 +343,13 @@ final class Compiler
         foreach ($this->graph->modules as $moduleClass => $module) {
             foreach ($module->providers as $provider) {
                 $this->addService($provider, $moduleClass, 'provider');
+            }
+            // exports are explicit metadata too: an exported class is a
+            // provider owned by the module that exports it
+            foreach ($module->exports as $export) {
+                if ($this->classExists($export) && !isset($this->graph->services[$export])) {
+                    $this->addService($export, $moduleClass, 'provider');
+                }
             }
             foreach ($module->controllers as $controller) {
                 $this->addService($controller, $moduleClass, 'controller');
@@ -548,25 +559,62 @@ final class Compiler
                     }
                 }
 
-                $name = $this->attribute($method, Name::class);
-                if ($name instanceof Name) {
-                    if (isset($this->routeNames[$name->name])) {
-                        $this->diagnostics->error('duplicate route name: ' . $name->name, $method->getFileName() ?: null, $method->getStartLine() ?: null, 'names must be unique');
-                    } else {
-                        $this->routeNames[$name->name] = ($method->getFileName() ?: '') . ':' . ($method->getStartLine() ?: 0);
-                        $route->name = $name->name;
-                    }
+                $explicitName = $this->attribute($method, Name::class);
+                $routeName = $explicitName instanceof Name
+                    ? $explicitName->name
+                    : $this->defaultRouteName($reflection->getName(), $controller, $method->getName());
+                if (isset($this->routeNames[$routeName])) {
+                    $this->diagnostics->error(
+                        'duplicate route name: ' . $routeName,
+                        $method->getFileName() ?: null,
+                        $method->getStartLine() ?: null,
+                        'names must be unique; #[Name] overrides the automatic prefix.handler name',
+                    );
+                } else {
+                    $this->routeNames[$routeName] = ($method->getFileName() ?: '') . ':' . ($method->getStartLine() ?: 0);
+                    $route->name = $routeName;
                 }
 
-                $response = $this->attribute($method, Response::class);
-                if ($response instanceof Response) {
-                    if ($response->status < 100 || $response->status > 599) {
+                $declared = $route->returnType === null ? null : ltrim($route->returnType, '?');
+                $returns = $this->attribute($method, Returns::class);
+                $legacyResponse = $this->attribute($method, Response::class);
+                $responseAttribute = null;
+                if ($returns instanceof Returns && $legacyResponse instanceof Response) {
+                    $this->diagnostics->error(
+                        'route handler declares both #[Returns] and #[Response]',
+                        $method->getFileName() ?: null,
+                        $method->getStartLine() ?: null,
+                        'use #[Returns] only; #[Response] is a deprecated alias',
+                    );
+                    $responseAttribute = $returns;
+                } elseif ($returns instanceof Returns) {
+                    $responseAttribute = $returns;
+                } elseif ($legacyResponse instanceof Response) {
+                    $responseAttribute = $legacyResponse;
+                }
+
+                if ($responseAttribute !== null) {
+                    if ($responseAttribute->status < 100 || $responseAttribute->status > 599) {
                         $this->diagnostics->error('response status must be between 100 and 599', $method->getFileName() ?: null, $method->getStartLine() ?: null);
                     }
-                    $route->response = new ResponseContract($response->status, $response->shape, $response->contentType);
-                    if ($response->shape !== null) {
-                        $this->registerDto($response->shape, $method->getFileName() ?: null, $method->getStartLine() ?: null);
+                    $shape = $responseAttribute->shape;
+                    $inferred = false;
+                    if ($shape === null
+                        && !in_array($responseAttribute->status, [204, 205, 304], true)
+                        && $declared !== null
+                        && $this->isResponseDtoType($declared)) {
+                        $shape = $declared;
+                        $inferred = true;
                     }
+                    $route->response = new ResponseContract($responseAttribute->status, $shape, $responseAttribute->contentType, $inferred);
+                    if ($shape !== null) {
+                        $this->registerDto($shape, $method->getFileName() ?: null, $method->getStartLine() ?: null);
+                    }
+                    $this->checkResponseContract($route, $method);
+                } elseif ($declared !== null && $this->isResponseDtoType($declared)) {
+                    // A handler returning a DTO has an implicit 200 JSON contract.
+                    $route->response = new ResponseContract(200, $declared, null, true);
+                    $this->registerDto($declared, $method->getFileName() ?: null, $method->getStartLine() ?: null);
                     $this->checkResponseContract($route, $method);
                 }
 
@@ -679,6 +727,32 @@ final class Compiler
         }
 
         return '/' . trim($attribute->version, '/');
+    }
+
+    private function defaultRouteName(string $controllerClass, Controller $controller, string $handler): string
+    {
+        $segments = [];
+        foreach (explode('/', trim($controller->prefix, '/')) as $segment) {
+            $segment = trim($segment);
+            if ($segment === '' || str_contains($segment, '{') || str_contains($segment, '}')) {
+                continue;
+            }
+            $segments[] = strtolower($segment);
+        }
+        if ($segments === []) {
+            $short = TypeName::short($controllerClass);
+            if (str_ends_with($short, 'Controller') && $short !== 'Controller') {
+                $short = substr($short, 0, -strlen('Controller'));
+            }
+            $segments[] = strtolower($short);
+        }
+
+        return implode('.', $segments) . '.' . $handler;
+    }
+
+    private function isResponseDtoType(string $class): bool
+    {
+        return $this->isDtoClass(ltrim($class, '\\'));
     }
 
     private function returnType(ReflectionMethod $method): ?string
@@ -974,7 +1048,7 @@ final class Compiler
                     "unknown route name '" . $name . "' in Urls::to()",
                     $file,
                     $callLine,
-                    'declare it with #[Name] on the route',
+                    'routes are auto-named from controller prefix + handler; override with #[Name]',
                 );
                 continue;
             }
@@ -1098,6 +1172,7 @@ final class Compiler
                     continue;
                 }
                 $this->graph->bindings[$interface] = $implementation;
+                $this->autoRegisterProvider($implementation, $module->class, allowUndiscovered: true);
             }
         }
 
@@ -1107,9 +1182,6 @@ final class Compiler
             }
             if (!is_a($implementation, $interface, true)) {
                 $this->diagnostics->error($implementation . ' does not implement ' . $interface);
-            }
-            if (!isset($this->graph->services[$implementation])) {
-                $this->diagnostics->error('binding implementation must be listed in providers: ' . $implementation);
             }
         }
 
@@ -1308,12 +1380,6 @@ final class Compiler
             }
 
             if (!isset($this->graph->services[$target])) {
-                if (($this->config['inference']['auto_register'] ?? false) && isset($this->graph->discovered[$target]) && !$this->isDtoClass($target)) {
-                    $this->addService($target, $service->module, 'provider');
-                }
-            }
-
-            if (!isset($this->graph->services[$target])) {
                 if ($parameter->isDefaultValueAvailable()) {
                     return;
                 }
@@ -1327,11 +1393,17 @@ final class Compiler
 
                     return;
                 }
+                // fallback in case a provider was not reachable in the
+                // materialization pass above
+                $this->autoRegisterProvider($target, $service->module);
+            }
+
+            if (!isset($this->graph->services[$target])) {
                 $this->diagnostics->error(
                     'cannot resolve ' . $class . ' for ' . $service->class,
                     $service->file,
                     $service->line,
-                    'add ' . TypeName::short($class) . ' to a module\'s providers, or bind an interface in bindings',
+                    'add ' . TypeName::short($class) . ' to a module\'s providers, bind an interface in bindings, or make the dependency optional',
                 );
 
                 return;
@@ -1398,6 +1470,97 @@ final class Compiler
             line: $service->line,
             proxy: $proxy,
         );
+    }
+
+    /**
+     * Materialize the provider closure reachable from controllers, middleware,
+     * binding implementations, exports and exception handlers. Only classes
+     * actually needed by a resolved service are registered; unused discovered
+     * classes are never scanned into services.
+     */
+    private function materializeProviders(): void
+    {
+        $queue = array_keys($this->graph->services);
+        sort($queue);
+        $seen = [];
+        while ($queue !== []) {
+            $class = (string) array_shift($queue);
+            if (isset($seen[$class])) {
+                continue;
+            }
+            $seen[$class] = true;
+            $service = $this->graph->services[$class] ?? null;
+            if ($service === null || !$this->classExists($class)) {
+                continue;
+            }
+            foreach ($this->constructorParameters($service) as $parameter) {
+                $type = $parameter->getType();
+                if (!$type instanceof ReflectionNamedType || $type->isBuiltin()) {
+                    continue;
+                }
+                $name = $type->getName();
+                if (in_array($name, [\Stride\Config\Config::class, \Stride\Http\Urls::class, \Stride\Http\Request::class], true)) {
+                    continue;
+                }
+                $target = $this->graph->bindings[$name] ?? $name;
+                if (!isset($this->graph->services[$target])) {
+                    if ($parameter->isDefaultValueAvailable()
+                        || $type->allowsNull()
+                        || $this->attribute($parameter, Optional::class) !== null) {
+                        continue;
+                    }
+                    $this->autoRegisterProvider($target, $service->module);
+                }
+                if (isset($this->graph->services[$target])) {
+                    $queue[] = $target;
+                }
+            }
+        }
+    }
+
+    private function isRequestScopedProviderClass(string $class): bool
+    {
+        if (isset($this->graph->dtos[$class]) || !class_exists($class)) {
+            return false;
+        }
+        $reflection = new ReflectionClass($class);
+        if (!$reflection->isInstantiable()) {
+            return false;
+        }
+        $attribute = $this->attribute($reflection, Provider::class);
+
+        return $attribute instanceof Provider && $attribute->scope === 'request';
+    }
+
+    private function canAutoRegisterProvider(string $class, bool $allowUndiscovered): bool
+    {
+        if (isset($this->graph->services[$class]) || isset($this->graph->dtos[$class])) {
+            return false;
+        }
+        if (!class_exists($class)) {
+            return false;
+        }
+        $reflection = new ReflectionClass($class);
+        if (!$reflection->isInstantiable()) {
+            return false;
+        }
+        if (!$allowUndiscovered && !isset($this->graph->discovered[$class])) {
+            return false;
+        }
+
+        return true;
+    }
+
+    private function autoRegisterProvider(string $class, string $module, bool $allowUndiscovered = false): ?ServiceDefinition
+    {
+        if (isset($this->graph->services[$class])) {
+            return $this->graph->services[$class];
+        }
+        if (!$this->canAutoRegisterProvider($class, $allowUndiscovered)) {
+            return null;
+        }
+
+        return $this->addService($class, $module, 'provider');
     }
 
     /**
@@ -1616,6 +1779,8 @@ final class Compiler
     {
         foreach ($this->graph->routes as $route) {
             $reflection = new ReflectionMethod($route->controller, $route->handler);
+            $controllerService = $this->graph->services[$route->controller] ?? null;
+            $controllerModule = $controllerService !== null ? $controllerService->module : $this->graph->appModule;
             $routeParams = [];
             foreach ($route->params as $param) {
                 $routeParams[$param->name] = $param;
@@ -1689,9 +1854,21 @@ final class Compiler
                 }
 
                 $service = $this->graph->services[$typeName] ?? null;
+                if ($service === null && !$type->isBuiltin() && $this->isRequestScopedProviderClass($typeName)) {
+                    $service = $this->autoRegisterProvider($typeName, $controllerModule);
+                }
                 if ($service !== null) {
                     if ($service->scope !== 'request') {
                         $this->diagnostics->error('route handlers may only inject request-scoped providers directly: ' . $typeName, $route->file, $route->line, 'inject worker providers into the controller constructor');
+                        continue;
+                    }
+                    if (!$this->canSee($controllerModule, $typeName)) {
+                        $this->diagnostics->error(
+                            $route->controller . ' cannot inject ' . $typeName . ' from module ' . $service->module,
+                            $route->file,
+                            $route->line,
+                            'export the provider and import the module',
+                        );
                         continue;
                     }
                     $bindings[] = new HandlerBinding('provider', $parameter->getName(), $typeName, provider: $typeName);

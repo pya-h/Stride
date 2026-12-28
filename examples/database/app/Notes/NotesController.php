@@ -4,11 +4,10 @@ declare(strict_types=1);
 
 namespace Example\Database\Notes;
 
-use Stride\Attributes\Body;
 use Stride\Attributes\Controller;
 use Stride\Attributes\Get;
 use Stride\Attributes\Post;
-use Stride\Attributes\Response;
+use Stride\Attributes\Returns;
 
 #[Controller('/notes')]
 final class NotesController
@@ -18,16 +17,16 @@ final class NotesController
     }
 
     /** @return list<array{id:int, body:string}> */
-    #[Get('/')]
+    #[Get]
     public function index(): array
     {
         return $this->notes->all();
     }
 
     /** @return array{id:int, body:string} */
-    #[Post('/')]
-    #[Response(201)]
-    public function store(#[Body] CreateNoteDto $body): array
+    #[Post]
+    #[Returns(201)]
+    public function store(CreateNoteDto $body): array
     {
         return $this->notes->add($body->body);
     }

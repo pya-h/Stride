@@ -87,14 +87,14 @@ use Stride\Attributes\Module;
 
 #[Module(
     controllers: [UserController::class],
-    providers: [UserService::class, InMemoryUserRepository::class],
     bindings: [UserRepository::class => InMemoryUserRepository::class],
-    exports: [UserService::class],
 )]
 final class UsersModule {}
 ```
 
-- `providers` are singletons for the worker process.
+- `providers` are singletons for the worker process. Provider classes reachable from
+  controllers, middleware, binding implementations, exports and exception handlers are
+  registered automatically; unused discovered classes are never registered.
 - `bindings` map an interface to its implementation.
 - `exports` are the providers other modules may inject. Without an export, a provider is
   private to its module. The compiler enforces this.
@@ -270,36 +270,32 @@ declare(strict_types=1);
 namespace App\Users;
 
 use App\Http\Middleware\RequireApiKey;
-use Stride\Attributes\{Body, Controller, Get, Header, Middleware, Name, Post, Response, Throws};
-use Stride\Http\Response as HttpResponse;
+use Stride\Attributes\{Controller, Get, Header, Middleware, Post, Returns, Throws};
 
 #[Controller('/users')]
 final class UserController
 {
     public function __construct(private readonly UserService $users) {}
 
-    #[Get('')]
-    #[Name('users.index')]
+    #[Get]
     public function index(string $q = '', int $page = 1): array
     {
         return $this->users->search($q, $page);
     }
 
     #[Get('/{id:int}')]
-    #[Name('users.show')]
-    #[Response(200, UserDto::class)]
+    #[Returns(200, UserDto::class)]
     public function show(int $id): array
     {
         return $this->users->findOrFail($id);
     }
 
-    #[Post('')]
-    #[Name('users.create')]
-    #[Response(201, UserDto::class)]
+    #[Post]
+    #[Returns(201, UserDto::class)]
     #[Throws(EmailAlreadyUsed::class, 409)]
-    public function create(CreateUserDto $dto): HttpResponse
+    public function create(CreateUserDto $dto): array
     {
-        return HttpResponse::json($this->users->create($dto), 201);
+        return $this->users->create($dto);
     }
 
     #[Get('/me')]
@@ -313,8 +309,8 @@ final class UserController
 
 Notes:
 
-- `#[Controller('/users')]` is the prefix. `#[Get]`, `#[Get('')]` and `#[Get('/')]` all mean
-  `GET /users`.
+- `#[Controller('/users')]` is the prefix. `#[Get]` with no argument is shorthand for
+  `#[Get]`; `#[Get('/')]` is also equivalent.
 - Route parameters bind by name. The route declares the type inline (`{id:int}`), and the
   compiler checks it against the method signature.
 - `string $q` and `int $page` are inferred as query parameters because they are not route
@@ -325,11 +321,11 @@ Notes:
 - `#[Header('Name')]` is never inferred; a request header name rarely matches a PHP variable
   name. The parameter is required unless nullable.
 - Returning an `array` becomes JSON 200. Return an HTTP `Response` when status or headers
-  matter. When a controller both declares `#[Response]` and returns the HTTP `Response`, the
-  two classes share a short name; alias one import, as this file aliases
-  `Stride\Http\Response as HttpResponse`. The attribute keeps its name `#[Response]`.
-- `#[Response(200, UserDto::class)]` adds a checked response contract and OpenAPI schema.
+  matter. When a controller returns an HTTP `Response`, the returned response wins;
+  do not duplicate its status with `#[Returns]`.
+- `#[Returns(200, UserDto::class)]` adds a checked response contract and OpenAPI schema.
   It is optional; without it the normal return rules apply.
+- `#[Response]` is a deprecated alias for `#[Returns]`.
 - `#[Throws(EmailAlreadyUsed::class, 409)]` compiles a `catch` block for that exception.
   Unmapped exceptions still reach the configured `ExceptionHandler`.
 - `GET /users/me` is static, so it wins over `GET /users/{id:int}`; the compiler allows
@@ -541,8 +537,9 @@ Rules the compiler enforces:
 
 ### 7.3 URL generation
 
-`#[Name('users.show')]` registers a name. The built-in `Urls` provider (available like
-`Config`) generates paths and validates parameters:
+Route names default to `<controller prefix segments>.<handler>`, and `#[Name]` overrides
+them. The built-in `Urls` provider (available like `Config`) generates paths and validates
+parameters:
 
 ```php
 final class UserController
@@ -552,14 +549,12 @@ final class UserController
         private readonly Urls $urls,
     ) {}
 
-    #[Post('')]
-    #[Name('users.create')]
-    public function create(CreateUserDto $dto): Response
+    #[Post]
+    public function create(CreateUserDto $dto): array
     {
         $user = $this->users->create($dto);
 
-        return Response::json($user, 201)
-            ->withHeader('Location', $this->urls->to('users.show', ['id' => $user['id']]));
+        return $user;
     }
 }
 ```
@@ -661,14 +656,14 @@ public function charge(CreateChargeDto $dto): Response
 
 ```php
 #[Get('/{id:int}')]
-#[Response(200, UserDto::class)]
+#[Returns(200, UserDto::class)]
 public function show(int $id): array
 {
     return $this->users->findOrFail($id);
 }
 
 #[Delete('/{id:int}')]
-#[Response(204)]
+#[Returns(204)]
 public function remove(int $id): null
 {
     $this->users->remove($id);
@@ -1024,8 +1019,8 @@ of the native milestone.
 | `@Module({...})` | `#[Module(...)]` |
 | `@Controller('users')` | `#[Controller('/users')]` |
 | `@Get(':id')` | `#[Get('/{id:int}')]` |
-| `@Post()` | `#[Post('')]` |
-| `@Injectable()` | not needed; `providers: [Service::class]` is the declaration |
+| `@Post()` | `#[Post]` |
+| `@Injectable()` | not needed; reachable classes are registered automatically |
 | `@Inject(TOKEN)` | interface type + explicit `bindings:` or one-implementation inference |
 | `@Body()` | `#[Body]`; inferred on POST/PUT/PATCH for DTO parameters |
 | `@Query('page')` | `#[Query] int $page = 1`; inferred for scalars with defaults |

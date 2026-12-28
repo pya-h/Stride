@@ -15,7 +15,7 @@ final class EnvController
     {
     }
 
-    #[Get('')]
+    #[Get]
     public function show(): array
     {
         return [

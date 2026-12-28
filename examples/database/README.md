@@ -19,7 +19,6 @@ the package pay for it.
 
 ```php
 #[Module(
-    providers: [PdoDatabase::class, NoteStore::class],
     bindings: [Database::class => PdoDatabase::class],
     controllers: [NotesController::class],
 )]

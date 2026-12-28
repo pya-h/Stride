@@ -70,13 +70,15 @@ Run `stride --help` for the full option list, including `--engine php|auto|nativ
   Reflection is used only in `src/Compiler`, never at runtime.
 - **NestJS-style model**: `Module`, `Controller`, `Provider`, `Middleware`,
   `ExceptionHandler`, DTOs and attributes: `Get`, `Post`, `Put`, `Patch`, `Delete`,
-  `Body`, `Query`, `Header`, `Provider`, `Optional`, `Response`, `Throws`, `Name`,
-  `Version`, `Cache`, `Deprecated`.
+  `Body`, `Query`, `Header`, `Provider`, `Optional`, `Returns`, `Throws`, `Name`,
+  `Version`, `Cache`, `Deprecated`. `Response` is a deprecated alias for `Returns`.
 - **DI inference**: constructor graph, single-implementation binding inference,
   explicit `bindings:` winning, request-scoped providers (injectable as handler
   parameters, memoized per request), lazy providers, module imports/exports, and
   module-visibility checks (an unexported provider cannot be injected from another
-  module).
+  module). Provider classes reachable from controllers, middleware, binding
+  implementations, exports and exception handlers are registered automatically;
+  unused discovered classes are never registered.
 - **Routes**: the route grammar subset (`{id:int}`, `{id?}`, `{id:int=1}`), static
   paths beat dynamic ones, optional parameters fall back to defaults, and conflicting
   shapes (same method and same parameter shape) are rejected. The router is a static
@@ -85,15 +87,19 @@ Run `stride --help` for the full option list, including `--engine php|auto|nativ
 - **Validation**: DTOs with native types, defaults, nullability, enums, and the
   `Email`, `Regex`, `In`, `Nullable`, `Min`, `Max`, `MinLength`, `MaxLength` rule
   attributes. Rules must match the property type (compiler-checked).
-- **Responses and errors**: `#[Response(status, Dto::class)]` contract checks against
-  the declared return type; bodyless statuses (204/205/304) must not declare a shape
-  or return a body; `#[Throws(Class::class, status)]` maps exceptions to status and
-  error code; unknown exceptions become a generic 500 (with details in debug).
+- **Responses and errors**: `#[Returns(status, Shape::class, contentType: ...)]` contract
+  checks against the declared return type; a handler that returns a DTO gets an
+  inferred 200 JSON contract with that DTO's shape; `#[Returns(201)]` with a DTO
+  return keeps the inferred shape; bodyless statuses (204/205/304) must not declare a
+  shape or return a body; `#[Throws(Class::class, status)]` maps exceptions to status
+  and error code; unknown exceptions become a generic 500 (with details in debug).
+  `#[Response]` is a deprecated alias.
 - **Middleware**: global and route middleware pipelines (cached per route); each layer
   must implement `MiddlewareInterface`. Pipeless `Filter` middleware was measured and
   rejected for 1.0.
 - **URLs, config**: `Urls::to()` with named routes (required and known parameters are
-  compiler-checked against literal calls), typed `Config` with an `env()` loader.
+  compiler-checked against literal calls), typed `Config` with an `env()` loader. Route
+  names default to `<controller prefix segments>.<handler>`; `#[Name]` overrides.
 - **HTTP behavior**: 404, 405 with `Allow`, `HEAD` falls back to `GET`, `OPTIONS`
   returns 204 + `Allow`, and trailing slashes are strict (`/users/` is a 404, no
   redirect). The `http.max_body_bytes` limit is enforced in `handle()`, so the in-process

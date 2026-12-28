@@ -8,7 +8,6 @@ use Stride\Attributes\Module;
 
 #[Module(
     controllers: [QuoteController::class],
-    providers: [QuoteService::class],
 )]
 final class AppModule
 {

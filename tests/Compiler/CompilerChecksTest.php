@@ -66,7 +66,7 @@ PHP;
 
 function simpleController(string $method = ''): string
 {
-    $method = $method === '' ? "#[Get('')]\n    public function index(): array\n    {\n        return [];\n    }" : $method;
+    $method = $method === '' ? "#[Get]\n    public function index(): array\n    {\n        return [];\n    }" : $method;
 
     return controllerSource('/', $method);
 }
@@ -112,21 +112,22 @@ test('a controller with #[Controller] must be registered in a module', function 
     assertDiagnostic($result, 'controller is not registered in any module');
 });
 
-test('a missing provider dependency is reported with a hint', function (): void {
+test('a reachable provider dependency is auto-registered into the consumer module', function (): void {
     $result = compileFixture('missing-provider', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "public function __construct(private Missing \$missing) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "public function __construct(private Missing \$missing) {}\n\n    #[Get]\n    public function index(): array\n    {\n        return [];\n    }"),
         'app/Missing.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class Missing\n{\n}\n",
     ]);
 
-    assertDiagnostic($result, 'cannot resolve');
-    assertDiagnostic($result, 'Missing');
+    assertNoDiagnostics($result);
+    assertKey($result->graph->appNamespace . 'Missing', $result->graph->services);
+    assertSame($result->graph->appModule, $result->graph->services[$result->graph->appNamespace . 'Missing']->module);
 });
 
 test('a scalar dependency without a default is rejected', function (): void {
     $result = compileFixture('scalar-dependency', [
         'app/AppModule.php' => moduleSource('providers: [P::class], controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "public function __construct(private P \$provider) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "public function __construct(private P \$provider) {}\n\n    #[Get]\n    public function index(): array\n    {\n        return [];\n    }"),
         'app/P.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class P\n{\n    public function __construct(private int \$limit) {}\n}\n",
     ]);
 
@@ -136,7 +137,7 @@ test('a scalar dependency without a default is rejected', function (): void {
 test('a dependency cycle reports the cycle path', function (): void {
     $result = compileFixture('dependency-cycle', [
         'app/AppModule.php' => moduleSource('providers: [A::class, B::class], controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "public function __construct(private A \$a) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "public function __construct(private A \$a) {}\n\n    #[Get]\n    public function index(): array\n    {\n        return [];\n    }"),
         'app/A.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class A\n{\n    public function __construct(public B \$b) {}\n}\n",
         'app/B.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class B\n{\n    public function __construct(public A \$a) {}\n}\n",
     ]);
@@ -162,7 +163,7 @@ test('an ambiguous single-implementation binding names both candidates', functio
         'app/I.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\ninterface I\n{\n}\n",
         'app/A.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class A implements I\n{\n}\n",
         'app/B.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class B implements I\n{\n}\n",
-        'app/C.php' => controllerSource('/', "public function __construct(private I \$service) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "public function __construct(private I \$service) {}\n\n    #[Get]\n    public function index(): array\n    {\n        return [];\n    }"),
     ]);
 
     assertDiagnostic($result, 'ambiguous inferred binding');
@@ -174,7 +175,7 @@ test('a request-scoped provider cannot be injected into a worker singleton', fun
         'app/AppModule.php' => moduleSource('providers: [Current::class, Worker::class], controllers: [C::class]'),
         'app/Current.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\n\n#[Provider(scope: 'request')]\nfinal class Current\n{\n}\n",
         'app/Worker.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class Worker\n{\n    public function __construct(public Current \$current) {}\n}\n",
-        'app/C.php' => controllerSource('/', "public function __construct(private Worker \$worker) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "public function __construct(private Worker \$worker) {}\n\n    #[Get]\n    public function index(): array\n    {\n        return [];\n    }"),
     ]);
 
     assertDiagnostic($result, 'cannot inject request-scoped');
@@ -185,7 +186,7 @@ test('a lazy provider cannot be injected into an eager provider', function (): v
         'app/AppModule.php' => moduleSource('providers: [Lazy::class, Eager::class], controllers: [C::class]'),
         'app/Lazy.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\n\n#[Provider(lazy: true)]\nfinal class Lazy\n{\n}\n",
         'app/Eager.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class Eager\n{\n    public function __construct(public Lazy \$lazy) {}\n}\n",
-        'app/C.php' => controllerSource('/', "public function __construct(private Eager \$eager) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "public function __construct(private Eager \$eager) {}\n\n    #[Get]\n    public function index(): array\n    {\n        return [];\n    }"),
     ]);
 
     assertDiagnostic($result, 'lazy provider');
@@ -198,7 +199,7 @@ test('auto_lazy marks handler-only providers lazy and keeps core providers eager
         'app/Counter.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\n\n#[Provider]\nfinal class Counter\n{\n    public function __construct(private CoreSvc \$core) {}\n\n    public function value(): string\n    {\n        return \$this->core->name();\n    }\n}\n",
         'app/CoreSvc.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\n\n#[Provider]\nfinal class CoreSvc\n{\n    public function name(): string\n    {\n        return 'core';\n    }\n}\n",
         'app/Mw.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Http\\MiddlewareInterface;\nuse Stride\\Http\\Request;\nuse Stride\\Http\\Response;\nuse Closure;\n\nfinal class Mw implements MiddlewareInterface\n{\n    public function __construct(private CoreSvc \$core) {}\n\n    public function handle(Request \$request, Closure \$next): Response\n    {\n        return \$next(\$request);\n    }\n}\n",
-        'app/C.php' => controllerSource('', "public function __construct(private Counter \$counter) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return ['v' => \$this->counter->value()];\n    }"),
+        'app/C.php' => controllerSource('', "public function __construct(private Counter \$counter) {}\n\n    #[Get]\n    public function index(): array\n    {\n        return ['v' => \$this->counter->value()];\n    }"),
     ];
 
     $off = compileFixture('auto-lazy-off', $files);
@@ -245,7 +246,7 @@ test('lazy_proxy allows an interface lazy provider in an eager provider only whe
         'app/Greeter.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\ninterface Greeter\n{\n    public function greet(string \$name = 'world'): string;\n}\n",
         'app/LazyGreeter.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\n\n#[Provider(lazy: true)]\nfinal class LazyGreeter implements Greeter\n{\n    public function greet(string \$name = 'world'): string\n    {\n        return 'hello ' . \$name;\n    }\n}\n",
         'app/Eager.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class Eager\n{\n    public function __construct(public Greeter \$greeter) {}\n}\n",
-        'app/C.php' => controllerSource('/', "public function __construct(private Eager \$eager) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return ['v' => \$this->eager->greeter->greet()];\n    }"),
+        'app/C.php' => controllerSource('/', "public function __construct(private Eager \$eager) {}\n\n    #[Get]\n    public function index(): array\n    {\n        return ['v' => \$this->eager->greeter->greet()];\n    }"),
     ];
 
     $off = compileFixture('lazy-proxy-off', $files);
@@ -265,7 +266,7 @@ test('lazy_proxy does not help concrete types or static interface methods', func
         'app/AppModule.php' => moduleSource('providers: [Lazy::class, Eager::class], controllers: [C::class]'),
         'app/Lazy.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\n\n#[Provider(lazy: true)]\nfinal class Lazy\n{\n}\n",
         'app/Eager.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class Eager\n{\n    public function __construct(public Lazy \$lazy) {}\n}\n",
-        'app/C.php' => controllerSource('/', "public function __construct(private Eager \$eager) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "public function __construct(private Eager \$eager) {}\n\n    #[Get]\n    public function index(): array\n    {\n        return [];\n    }"),
     ], ['providers' => ['lazy_proxy' => true]]);
     assertDiagnostic($concrete, 'cannot be injected into eager provider');
 
@@ -274,7 +275,7 @@ test('lazy_proxy does not help concrete types or static interface methods', func
         'app/Greeter.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\ninterface Greeter\n{\n    public static function make(): Greeter;\n\n    public function greet(): string;\n}\n",
         'app/LazyGreeter.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\n\n#[Provider(lazy: true)]\nfinal class LazyGreeter implements Greeter\n{\n    public static function make(): Greeter\n    {\n        return new self();\n    }\n\n    public function greet(): string\n    {\n        return 'hi';\n    }\n}\n",
         'app/Eager.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class Eager\n{\n    public function __construct(public Greeter \$greeter) {}\n}\n",
-        'app/C.php' => controllerSource('/', "public function __construct(private Eager \$eager) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "public function __construct(private Eager \$eager) {}\n\n    #[Get]\n    public function index(): array\n    {\n        return [];\n    }"),
     ], ['providers' => ['lazy_proxy' => true]]);
     assertDiagnostic($static, 'lazy proxy cannot forward static method');
 });
@@ -294,7 +295,7 @@ test('request-scoped providers may feed route middleware but not global middlewa
         'app/AppModule.php' => moduleSource('providers: [Who::class, Mw::class], controllers: [C::class]'),
         'app/Who.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Provider;\n\n#[Provider(scope: 'request')]\nfinal class Who\n{\n    public function id(): int\n    {\n        return 1;\n    }\n}\n",
         'app/Mw.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Http\\MiddlewareInterface;\nuse Stride\\Http\\Request;\nuse Stride\\Http\\Response;\nuse Closure;\n\nfinal class Mw implements MiddlewareInterface\n{\n    public function __construct(private Who \$who) {}\n\n    public function handle(Request \$request, Closure \$next): Response\n    {\n        return \$next(\$request);\n    }\n}\n",
-        'app/C.php' => controllerSource('/', "#[Get('')]\n    #[Middleware(Mw::class)]\n    public function index(Who \$who): array\n    {\n        return ['id' => \$who->id()];\n    }", "use Stride\\Attributes\\Middleware;\n"),
+        'app/C.php' => controllerSource('/', "#[Get]\n    #[Middleware(Mw::class)]\n    public function index(Who \$who): array\n    {\n        return ['id' => \$who->id()];\n    }", "use Stride\\Attributes\\Middleware;\n"),
     ];
 
     $routeScoped = compileFixture('route-mw-request-scope', $files);
@@ -346,7 +347,7 @@ test('duplicate route names are rejected', function (): void {
 test('two body parameters are rejected', function (): void {
     $result = compileFixture('two-bodies', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "#[Post('')]\n    public function create(#[Body] Dto \$a, #[Body] Dto \$b): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "#[Post]\n    public function create(#[Body] Dto \$a, #[Body] Dto \$b): array\n    {\n        return [];\n    }"),
         'app/Dto.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal readonly class Dto\n{\n    public function __construct(public string \$name) {}\n}\n",
     ]);
 
@@ -356,7 +357,7 @@ test('two body parameters are rejected', function (): void {
 test('a header binding must be a string', function (): void {
     $result = compileFixture('bad-header', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "#[Get('')]\n    public function index(#[Header('x-id')] int \$id): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "#[Get]\n    public function index(#[Header('x-id')] int \$id): array\n    {\n        return [];\n    }"),
     ]);
 
     assertDiagnostic($result, '#[Header] parameter $id must be string');
@@ -365,7 +366,7 @@ test('a header binding must be a string', function (): void {
 test('a validation rule must match the property type', function (): void {
     $result = compileFixture('bad-rule', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "#[Post('')]\n    public function create(#[Body] Dto \$dto): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "#[Post]\n    public function create(#[Body] Dto \$dto): array\n    {\n        return [];\n    }"),
         'app/Dto.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Validation\\Attributes\\Min;\n\nfinal readonly class Dto\n{\n    public function __construct(#[Min(1)] public string \$name) {}\n}\n",
     ]);
 
@@ -375,7 +376,7 @@ test('a validation rule must match the property type', function (): void {
 test('#[Throws] mappings are ordered most-specific first', function (): void {
     $result = compileFixture('throws-order', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "#[Get('')]\n    #[Throws(HttpException::class, 500)]\n    #[Throws(SpecificError::class, 400)]\n    public function index(): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "#[Get]\n    #[Throws(HttpException::class, 500)]\n    #[Throws(SpecificError::class, 400)]\n    public function index(): array\n    {\n        return [];\n    }"),
         'app/SpecificError.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Http\\HttpException;\n\nfinal class SpecificError extends HttpException\n{\n}\n",
     ]);
 
@@ -385,7 +386,7 @@ test('#[Throws] mappings are ordered most-specific first', function (): void {
 test('an invalid response status is rejected', function (): void {
     $result = compileFixture('bad-response-status', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "#[Get('')]\n    #[Response(999)]\n    public function index(): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "#[Get]\n    #[Response(999)]\n    public function index(): array\n    {\n        return [];\n    }"),
     ]);
 
     assertDiagnostic($result, 'response status must be between 100 and 599');
@@ -433,7 +434,7 @@ test('more than one route verb on a method is rejected', function (): void {
 test('a response shape must match the declared return type', function (): void {
     $result = compileFixture('response-scalar', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "#[Get('')]\n    #[Response(200, Dto::class)]\n    public function index(): string\n    {\n        return '';\n    }"),
+        'app/C.php' => controllerSource('/', "#[Get]\n    #[Response(200, Dto::class)]\n    public function index(): string\n    {\n        return '';\n    }"),
         'app/Dto.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal readonly class Dto\n{\n    public function __construct(public int \$id) {}\n}\n",
     ]);
 
@@ -500,7 +501,7 @@ test('an unexported provider cannot be injected across modules', function (): vo
         'app/Left.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Module;\n\n#[Module(providers: [P::class])]\nfinal class Left\n{\n}\n",
         'app/Right.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Module;\n\n#[Module(imports: [Left::class], controllers: [C::class])]\nfinal class Right\n{\n}\n",
         'app/P.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class P\n{\n}\n",
-        'app/C.php' => controllerSource('/', "public function __construct(private P \$provider) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "public function __construct(private P \$provider) {}\n\n    #[Get]\n    public function index(): array\n    {\n        return [];\n    }"),
     ]);
 
     assertDiagnostic($result, 'cannot inject');
@@ -513,7 +514,7 @@ test('an exported provider can be injected across modules', function (): void {
         'app/Left.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Module;\n\n#[Module(providers: [P::class], exports: [P::class])]\nfinal class Left\n{\n}\n",
         'app/Right.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Module;\n\n#[Module(imports: [Left::class], controllers: [C::class])]\nfinal class Right\n{\n}\n",
         'app/P.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class P\n{\n}\n",
-        'app/C.php' => controllerSource('/', "public function __construct(private P \$provider) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "public function __construct(private P \$provider) {}\n\n    #[Get]\n    public function index(): array\n    {\n        return [];\n    }"),
     ]);
 
     assertNoDiagnostics($result);
@@ -530,12 +531,12 @@ test('convention routing is opt-in per controller', function (): void {
     assertSame('/things/{id:int}', $result->graph->routes[1]->path);
 });
 
-test('auto-registration is opt-in and records the owning module', function (): void {
+test('a reachable provider dependency is auto-registered without opt-in', function (): void {
     $result = compileFixture('auto-register', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "public function __construct(private Service \$service) {}\n\n    #[Get('')]\n    public function index(): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "public function __construct(private Service \$service) {}\n\n    #[Get]\n    public function index(): array\n    {\n        return [];\n    }"),
         'app/Service.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal class Service\n{\n}\n",
-    ], ['inference' => ['auto_register' => true]]);
+    ]);
 
     assertNoDiagnostics($result);
     assertKey($result->graph->appNamespace . 'Service', $result->graph->services);
@@ -544,7 +545,7 @@ test('auto-registration is opt-in and records the owning module', function (): v
 test('in values must match the property type', function (): void {
     $result = compileFixture('bad-in', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "#[Post('')]\n    public function create(#[Body] Dto \$dto): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "#[Post]\n    public function create(#[Body] Dto \$dto): array\n    {\n        return [];\n    }"),
         'app/Dto.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Validation\\Attributes\\In;\n\nfinal readonly class Dto\n{\n    public function __construct(#[In(['a', 'b'])] public int \$id) {}\n}\n",
     ]);
 
@@ -554,7 +555,7 @@ test('in values must match the property type', function (): void {
 test('#[Nullable] requires a nullable type and defaults must match', function (): void {
     $result = compileFixture('bad-nullable', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "#[Post('')]\n    public function create(#[Body] Dto \$dto): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "#[Post]\n    public function create(#[Body] Dto \$dto): array\n    {\n        return [];\n    }"),
         'app/Dto.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Validation\\Attributes\\Nullable;\n\nfinal readonly class Dto\n{\n    public function __construct(#[Nullable] public string \$name) {}\n}\n",
     ]);
 
@@ -577,7 +578,7 @@ test('a static route declared after its dynamic sibling is not a conflict', func
 test('#[Throws] suggestions flag unmapped thrown exceptions', function (): void {
     $result = compileFixture('throw-suggestion', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "#[Get('')]\n    public function index(): array\n    {\n        throw new \\RuntimeException('boom');\n    }"),
+        'app/C.php' => controllerSource('/', "#[Get]\n    public function index(): array\n    {\n        throw new \\RuntimeException('boom');\n    }"),
     ]);
 
     assertDiagnostic($result, 'unmapped exception thrown: RuntimeException');
@@ -623,7 +624,7 @@ test('an optional route parameter needs a nullable or defaulted handler paramete
 test('a negative cache max-age is rejected', function (): void {
     $result = compileFixture('negative-cache', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "#[Get('')]\n    #[Cache(maxAge: -5)]\n    public function index(): array\n    {\n        return [];\n    }", "use Stride\\Attributes\\Cache;\n"),
+        'app/C.php' => controllerSource('/', "#[Get]\n    #[Cache(maxAge: -5)]\n    public function index(): array\n    {\n        return [];\n    }", "use Stride\\Attributes\\Cache;\n"),
     ]);
 
     assertDiagnostic($result, '#[Cache] maxAge must not be negative');
@@ -632,7 +633,7 @@ test('a negative cache max-age is rejected', function (): void {
 test('combining body query and header attributes is rejected', function (): void {
     $result = compileFixture('combined-binding-attrs', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "#[Post('')]\n    public function create(#[Body] #[Query] Dto \$dto): array\n    {\n        return [];\n    }", "use Stride\\Attributes\\Query;\n"),
+        'app/C.php' => controllerSource('/', "#[Post]\n    public function create(#[Body] #[Query] Dto \$dto): array\n    {\n        return [];\n    }", "use Stride\\Attributes\\Query;\n"),
         'app/Dto.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal readonly class Dto\n{\n    public function __construct(public string \$name) {}\n}\n",
     ]);
 
@@ -642,7 +643,7 @@ test('combining body query and header attributes is rejected', function (): void
 test('a 204 handler may declare a Response return type', function (): void {
     $result = compileFixture('204-response-return', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "#[Post('')]\n    #[Response(204)]\n    public function create(): \\Stride\\Http\\Response\n    {\n        return \\Stride\\Http\\Response::empty(204);\n    }"),
+        'app/C.php' => controllerSource('/', "#[Post]\n    #[Response(204)]\n    public function create(): \\Stride\\Http\\Response\n    {\n        return \\Stride\\Http\\Response::empty(204);\n    }"),
     ]);
 
     assertNoDiagnostics($result);

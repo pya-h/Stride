@@ -10,5 +10,6 @@ final readonly class ResponseContract
         public int $status,
         public ?string $shape = null,
         public ?string $contentType = null,
+        public bool $inferred = false,
     ) {}
 }

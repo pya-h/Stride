@@ -5,13 +5,11 @@ declare(strict_types=1);
 namespace Example\Orm\Users;
 
 use Example\Orm\Orm\Client;
-use Stride\Attributes\Body;
 use Stride\Attributes\Controller;
 use Stride\Attributes\Get;
 use Stride\Attributes\Post as RoutePost;
-use Stride\Attributes\Response;
+use Stride\Attributes\Returns;
 use Stride\Http\HttpException;
-use Stride\Http\Response as HttpResponse;
 
 #[Controller('/users')]
 final class UserController
@@ -21,7 +19,7 @@ final class UserController
     /**
      * @return list<array{id:int, name:string, email:string, age:int, posts:list<array{id:int, title:string}>}>
      */
-    #[Get('/')]
+    #[Get]
     public function index(): array
     {
         return array_map(
@@ -43,8 +41,8 @@ final class UserController
     }
 
     #[RoutePost('/')]
-    #[Response(201)]
-    public function create(#[Body] CreateUserDto $dto): HttpResponse
+    #[Returns(201)]
+    public function create(CreateUserDto $dto): array
     {
         $user = $this->orm->users->create([
             'name' => $dto->name,
@@ -52,7 +50,7 @@ final class UserController
             'age' => $dto->age,
         ]);
 
-        return HttpResponse::json(self::userArray($user), 201);
+        return self::userArray($user);
     }
 
     /** @return list<array{id:int, title:string, author_id:int}> */
@@ -75,8 +73,8 @@ final class UserController
     }
 
     #[RoutePost('/{id:int}/posts')]
-    #[Response(201)]
-    public function createPost(int $id, #[Body] CreatePostDto $dto): HttpResponse
+    #[Returns(201)]
+    public function createPost(int $id, CreatePostDto $dto): array
     {
         $author = $this->orm->users->find($id);
         if ($author === null) {
@@ -88,11 +86,11 @@ final class UserController
         $post->author = $author;
         $this->orm->posts->save($post);
 
-        return HttpResponse::json([
+        return [
             'id' => (int) $post->id,
             'title' => $post->title,
             'author_id' => $id,
-        ], 201);
+        ];
     }
 
     /** @return array{id:int, name:string, email:string, age:int, posts:list<array{id:int, title:string}>} */

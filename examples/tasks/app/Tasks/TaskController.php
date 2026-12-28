@@ -5,16 +5,14 @@ declare(strict_types=1);
 namespace Example\Tasks\Tasks;
 
 use Example\Tasks\Http\RequireToken;
-use Stride\Attributes\Body;
 use Stride\Attributes\Cache;
 use Stride\Attributes\Controller;
 use Stride\Attributes\Delete;
 use Stride\Attributes\Get;
 use Stride\Attributes\Middleware;
-use Stride\Attributes\Name;
 use Stride\Attributes\Patch;
 use Stride\Attributes\Post;
-use Stride\Attributes\Response;
+use Stride\Attributes\Returns;
 use Stride\Attributes\Throws;
 use Stride\Http\Urls;
 
@@ -27,8 +25,7 @@ final class TaskController
         private readonly Urls $urls,
     ) {}
 
-    #[Get('')]
-    #[Name('tasks.index')]
+    #[Get]
     #[Cache(maxAge: 30)]
     public function index(?bool $done = null): array
     {
@@ -36,8 +33,7 @@ final class TaskController
     }
 
     #[Get('/{id:int}')]
-    #[Name('tasks.show')]
-    #[Response(200, TaskDto::class)]
+    #[Returns(200, TaskDto::class)]
     #[Throws(TaskNotFound::class, 404)]
     public function show(int $id): array
     {
@@ -45,7 +41,6 @@ final class TaskController
     }
 
     #[Get('/{id:int}/link')]
-    #[Name('tasks.link')]
     #[Throws(TaskNotFound::class, 404)]
     public function link(int $id, RequestContext $context): array
     {
@@ -57,26 +52,23 @@ final class TaskController
         ];
     }
 
-    #[Post('')]
-    #[Name('tasks.create')]
-    #[Response(201, TaskDto::class)]
-    public function create(#[Body] CreateTaskDto $dto): array
+    #[Post]
+    #[Returns(201, TaskDto::class)]
+    public function create(CreateTaskDto $dto): array
     {
         return $this->tasks->create($dto);
     }
 
     #[Patch('/{id:int}')]
-    #[Name('tasks.update')]
-    #[Response(200, TaskDto::class)]
+    #[Returns(200, TaskDto::class)]
     #[Throws(TaskNotFound::class, 404)]
-    public function update(int $id, #[Body] UpdateTaskDto $dto): array
+    public function update(int $id, UpdateTaskDto $dto): array
     {
         return $this->tasks->update($id, $dto);
     }
 
     #[Delete('/{id:int}')]
-    #[Name('tasks.destroy')]
-    #[Response(204)]
+    #[Returns(204)]
     #[Throws(TaskNotFound::class, 404)]
     public function destroy(int $id): null
     {

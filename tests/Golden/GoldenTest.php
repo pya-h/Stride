@@ -77,7 +77,7 @@ final class C
         return ['id' => $this->service->value()];
     }
 
-    #[Post('')]
+    #[Post]
     #[Name('things.create')]
     #[Response(201, ThingDto::class)]
     public function create(#[Body] ThingDto $dto): array

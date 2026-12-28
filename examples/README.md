@@ -8,7 +8,7 @@ required: without `vendor/autoload.php` the framework falls back to its own auto
 |---|---|
 | [`hello/`](hello/) | The smallest complete app: one module, one controller, static and typed dynamic routes, query parameters with defaults. |
 | [`env/`](env/) | `stride env:gen`: generated typed accessors from `.env`, wired into config and a controller. |
-| [`tasks/`](tasks/) | A multi-module REST API: interface binding, DTO validation with enums, `#[Throws]`, `#[Response]` shapes, middleware, named routes + `Urls::to()`, a request-scoped provider, `#[Cache]`. |
+| [`tasks/`](tasks/) | A multi-module REST API: interface binding, DTO validation with enums, `#[Throws]`, `#[Returns]` shapes, middleware, named routes (derived or `#[Name]`) + `Urls::to()`, a request-scoped provider, `#[Cache]`. |
 | [`testing/`](testing/) | A small app with a plain-PHP `TestClient` suite: status codes, JSON shapes, validation errors, `HEAD`, `OPTIONS`. |
 | [`streaming/`](streaming/) | Streaming responses, SSE, streamed files and conditional GET/`ETag`. |
 | [`lifecycle/`](lifecycle/) | Request-scoped providers, `RequestLifecycle`, scoped route middleware, global CORS, `#[Version]` and `#[Deprecated]`. |

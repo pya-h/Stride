@@ -6,6 +6,9 @@ namespace Stride\Attributes;
 
 use Attribute;
 
+/**
+ * @deprecated Use Stride\Attributes\Returns instead; this attribute is kept for compatibility.
+ */
 #[Attribute(Attribute::TARGET_METHOD)]
 final readonly class Response
 {

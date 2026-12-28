@@ -227,7 +227,7 @@ test('bad cli options fail with exit code 2', function (): void {
 test('a failed build writes no artifact and exits 1', function (): void {
     $root = project('cli-bad', [
         'app/AppModule.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Module;\n\n#[Module]\nfinal class AppModule\n{\n}\n",
-        'app/C.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Controller;\nuse Stride\\Attributes\\Get;\n\n#[Controller('/')]\nfinal class C\n{\n    #[Get('')]\n    public function index(): array\n    {\n        return [];\n    }\n}\n",
+        'app/C.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nuse Stride\\Attributes\\Controller;\nuse Stride\\Attributes\\Get;\n\n#[Controller('/')]\nfinal class C\n{\n    #[Get]\n    public function index(): array\n    {\n        return [];\n    }\n}\n",
     ]);
 
     $result = stride(['build', '--root', $root]);

@@ -12,7 +12,6 @@ use Stride\Db\Database;
 use Stride\Db\PdoDatabase;
 
 #[Module(
-    providers: [PdoDatabase::class, UserStore::class],
     bindings: [Database::class => PdoDatabase::class],
     controllers: [BenchController::class, DbController::class],
 )]

@@ -8,15 +8,18 @@ requires a bearer token.
 - **Modules and DI**: `AppModule` imports `TasksModule`; `TaskService` depends on the
   `TaskRepository` interface, which is bound to `InMemoryTaskRepository` in
   `bindings:`.
-- **DTO validation**: `CreateTaskDto` and `UpdateTaskDto` are `#[Body]` parameters;
+- **DTO validation**: `CreateTaskDto` and `UpdateTaskDto` are DTO parameters (inferred as JSON body
+  parameters on `POST`/`PATCH`);
   `Priority` is a backed enum and `MinLength` rules are checked by the generated
   validator (422 on failure).
 - **Error mapping**: `TaskNotFound` extends `HttpException`; `#[Throws(TaskNotFound::class, 404)]`
   generates the per-route catch.
-- **Response contracts**: `#[Response(200, TaskDto::class)]` filters the JSON to the DTO
-  shape; `#[Response(204)]` on the delete route.
+- **Response contracts**: `#[Returns(200, TaskDto::class)]` filters the JSON to the
+  DTO shape; `#[Returns(204)]` on the delete route. Route names default to
+  `<controller prefix>.<handler>` (`tasks.show`, etc.); `#[Name]` overrides them.
 - **Middleware**: `RequireToken` is declared on the controller and runs for every route.
-- **Named routes and URLs**: `#[Name('tasks.show')]` plus `Urls::to('tasks.show', ['id' => ...])`.
+- **Named routes and URLs**: route names are derived automatically (`tasks.show`,
+  `tasks.index`, ...); `Urls::to('tasks.show', ['id' => ...])` uses them.
 - **Request scope**: `RequestContext` is `#[Provider(scope: 'request')]` and injected as a
   handler parameter; it is built once per request.
 - **Cache headers**: `#[Cache(maxAge: 30)]` on the list route.

@@ -4,13 +4,11 @@ declare(strict_types=1);
 
 namespace Bench\Stride;
 
-use Stride\Attributes\Body;
 use Stride\Attributes\Controller;
 use Stride\Attributes\Get;
 use Stride\Attributes\Post;
-use Stride\Attributes\Response;
+use Stride\Attributes\Returns;
 use Stride\Http\HttpException;
-use Stride\Http\Response as HttpResponse;
 
 #[Controller('/db')]
 final class DbController
@@ -38,9 +36,9 @@ final class DbController
     }
 
     #[Post('/users')]
-    #[Response(201)]
-    public function create(#[Body] CreateUserDto $dto): HttpResponse
+    #[Returns(201)]
+    public function create(CreateUserDto $dto): array
     {
-        return HttpResponse::json($this->users->create($dto->name, $dto->email, $dto->age), 201);
+        return $this->users->create($dto->name, $dto->email, $dto->age);
     }
 }

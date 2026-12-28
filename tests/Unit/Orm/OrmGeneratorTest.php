@@ -46,7 +46,7 @@ use Stride\Attributes\Get;
 #[Controller('/hello')]
 final class HelloController
 {
-    #[Get('')]
+    #[Get]
     public function hello(): array
     {
         return ['ok' => true];
@@ -228,7 +228,7 @@ use Stride\Attributes\Get;
 #[Controller('/hello')]
 final class HelloController
 {
-    #[Get('')]
+    #[Get]
     public function hello(): array
     {
         return ['ok' => true];

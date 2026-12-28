@@ -5,12 +5,11 @@ declare(strict_types=1);
 namespace Bench\Stride;
 
 use Bench\Stride\Http\RouteMiddleware;
-use Stride\Attributes\Body;
 use Stride\Attributes\Controller;
 use Stride\Attributes\Get;
 use Stride\Attributes\Middleware;
 use Stride\Attributes\Post;
-use Stride\Http\Response as HttpResponse;
+use Stride\Attributes\Returns;
 
 #[Controller('')]
 final class BenchController
@@ -28,14 +27,15 @@ final class BenchController
     }
 
     #[Post('/users')]
-    public function create(#[Body] CreateUserDto $dto): HttpResponse
+    #[Returns(201)]
+    public function create(CreateUserDto $dto): array
     {
-        return HttpResponse::json([
+        return [
             'id' => 1001,
             'name' => $dto->name,
             'email' => $dto->email,
             'age' => $dto->age,
-        ], 201);
+        ];
     }
 
     #[Get('/middleware')]
