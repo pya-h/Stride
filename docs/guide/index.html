@@ -1079,8 +1079,9 @@ final class AppModule {}</code></pre>
             <div class="idea__head">
               <h3><span class="idea__num">03</span> Contract-first API mode</h3>
               <span class="pill">Size L</span>
-              <span class="pill">Planned</span>
+              <span class="pill">Implemented — first slice</span>
             </div>
+            <p><strong>Status.</strong> The optional <code>stride/contract-first</code> package provides <code>contract:generate</code> and <code>contract:verify</code>. The first slice loads OpenAPI JSON and practical YAML, generates DTO/controller scaffolds, and checks normalized route operations. Request/response-schema verification and round-tripping remain future work.</p>
             <p><strong>Problem.</strong> Today attributes are the source of truth and OpenAPI is an output. Teams that already have an API contract cannot start from it.</p>
             <p><strong>Idea.</strong> An optional <code>contract</code> provider treats an OpenAPI document as the source of truth: <strong>generate</strong> scaffolds typed DTOs/controllers from the contract, or <strong>verify</strong> keeps hand-written code and makes <code>stride check</code> fail when the implementation drifts.</p>
             <p><strong>Effect.</strong> Contract-first is how many platform teams work; meeting them where they are broadens adoption.</p>

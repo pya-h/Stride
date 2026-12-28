@@ -27,12 +27,14 @@
         "psr-4": {
             "Stride\\Tests\\": "tests/",
             "Stride\\HttpClient\\": "packages/http-client/src/",
+            "Stride\\ContractFirst\\": "packages/contract-first/src/",
             "Stride\\PhpUnit\\": "phpunit/",
             "App\\": "skeleton/app/",
             "Example\\Hello\\": "examples/hello/app/",
             "Example\\Env\\": "examples/env/app/",
             "Example\\Tasks\\": "examples/tasks/app/",
             "Example\\Testing\\": "examples/testing/app/",
+            "Example\\ContractFirst\\": "examples/contract-first/app/",
             "Example\\Streaming\\": "examples/streaming/app/",
             "Example\\Lifecycle\\": "examples/lifecycle/app/",
             "Example\\Lazy\\": "examples/lazy/app/",
@@ -64,6 +66,7 @@
         "stride/cache": "Cache support (optional package: packages/cache)",
         "stride/log": "PSR-3 logging support (optional package: packages/log)",
         "stride/orm": "Small ORM with entities, typed repositories and a generated client (optional package: packages/orm)",
-        "stride/http-client": "Typed PHP clients generated from OpenAPI documents (optional package: packages/http-client)"
+        "stride/http-client": "Typed PHP clients generated from OpenAPI documents (optional package: packages/http-client)",
+        "stride/contract-first": "Generate and verify Stride applications from OpenAPI contracts (optional package: packages/contract-first)"
     }
 }

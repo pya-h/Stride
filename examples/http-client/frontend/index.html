@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stride HTTP client example</title>
+  <style>
+    body { max-width: 720px; margin: 3rem auto; padding: 0 1rem; font: 16px/1.5 system-ui, sans-serif; }
+    button { padding: .65rem 1rem; }
+    #users { display: grid; gap: .5rem; list-style: none; padding: 0; }
+    #users li { border: 1px solid #ccc; border-radius: .5rem; padding: .75rem; }
+    #status { color: #555; }
+  </style>
+</head>
+<body>
+  <h1>Browser frontend</h1>
+  <p>This page calls the Stride backend directly with <code>fetch()</code>. The PHP HTTP client in this example is for PHP-to-PHP service calls; see <code>php-service-client/</code> for that boundary. A browser needs its own generated or hand-written JavaScript boundary.</p>
+  <button id="load" type="button">Load users</button>
+  <p id="status" role="status"></p>
+  <ul id="users"></ul>
+  <script src="./app.js" type="module"></script>
+</body>
+</html>

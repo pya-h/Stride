@@ -1,15 +1,73 @@
 # HTTP client example
 
-This example demonstrates generating a typed PHP client from Stride's OpenAPI
-output.
+This example demonstrates the three boundaries involved in API consumption:
+
+1. **Stride backend:** `app/ExampleController.php` exposes `/api/users`.
+2. **PHP service client:** generate a typed PHP client from the OpenAPI document for another PHP service.
+3. **Browser frontend:** `frontend/index.html` and `frontend/app.js` call the backend with `fetch()`.
+
+The package is optional. Generated PHP client code has no required PSR-18
+runtime dependency; the application supplies transport/authentication behavior.
+See [php-service-client/consumer.php](php-service-client/consumer.php) for a
+complete PHP-to-PHP service call example.
+
+## Backend
+
+The example controller is compiled normally:
 
 ```bash
 php ../../bin/stride build --root .
-php ../../bin/stride openapi --root . --output openapi.json
+php -S 127.0.0.1:8080 -t . public/router.php
+```
+
+Open `http://127.0.0.1:8080/frontend/index.html`. The browser loads
+`/api/users` and renders the JSON response. Stride's PHP HTTP client generator
+is for PHP-to-PHP calls and is not used by browser JavaScript.
+
+## Generate and use a PHP HTTP client
+
+```bash
 php ../../bin/stride http-client:generate --root . --openapi openapi.json \
   --namespace Example\\HttpClient\\Remote --out generated/http-client
 ```
 
-The package is optional and generated code has no required PSR-18 runtime
-dependency. Pass a closure to the generated client constructor to provide
-transport/authentication behavior.
+The application can then pass a transport closure and call the generated API:
+
+```php
+use Example\HttpClient\Remote\ApiClient;
+
+$remote = new ApiClient(
+    static fn (string $method, string $uri, array $headers, ?string $body): array =>
+        remoteTransport($method, $uri, $headers, $body),
+);
+
+$response = $remote->listUsers();
+```
+
+The exact generated method names and transport result shape depend on the
+OpenAPI operations and the installed generator version. Inspect
+`generated/http-client/ApiClient.php` after generation rather than assuming a
+method name in application code.
+
+In a real PHP backend, the transport closure should apply service discovery,
+authentication, timeout, retry policy and observability. Keep those concerns
+outside generated DTO/client code.
+
+The runnable [PHP-to-PHP consumer](php-service-client/README.md) loads the
+generated `ApiClient`, injects a service bearer header in its transport
+closure, calls `listUsers()`, and prints the result.
+
+## Browser frontend
+
+The browser example intentionally uses a separate JavaScript HTTP boundary:
+
+```js
+const response = await fetch('/api/users');
+if (!response.ok) {
+  throw new Error(`Backend returned ${response.status}`);
+}
+const payload = await response.json();
+```
+
+OpenAPI/DTO generation can document this boundary, but browser type generation
+is a separate toolchain and is not implied by the PHP HTTP-client package.
