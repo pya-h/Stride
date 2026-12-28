@@ -949,6 +949,7 @@ final class AppModule {}</code></pre>
       <section class="section" id="benchmarks" data-title="Benchmarks">
         <div class="section__kicker">Under the hood</div>
         <h2>Benchmarks</h2>
+        <p><strong>Build-time note.</strong> Request/runtime benchmarks are not changed by the persistent discovery-cache and typed HTTP-client additions. A small, local skeleton timing check on PHP 8.4.28 measured ordinary rebuilds around 45–60 ms and unchanged <code>--incremental</code> builds around 34–38 ms wall time. This is directional build-command evidence, not a portable compiler benchmark; no build benchmark is currently automated by <code>bench/run.php</code>.</p>
         <p>These are exploratory measurements from one machine: nginx + php-fpm (8 static workers, opcache on, JIT off), <code>wrk</code> with 4 threads and 50 connections, 2s warmup then 5 × 2s runs per scenario. Three rotated sweeps were captured. Values below are the median of each app's three sweep medians; the range is the low–high sweep median. Interference may raise or lower a sample, and three sweep blocks are not a confidence interval. The captured source was dirty and is not reproducible from this checkout. See the corrected <a href="../../bench/results/2026-12-15-reanalysis.md">reanalysis</a>; raw wrk output and the original summary remain under <code>bench/results/2026-12-15-real/</code>.</p>
 
         <div class="chart">
@@ -1048,21 +1049,24 @@ final class AppModule {}</code></pre>
             <div class="idea__head">
               <h3><span class="idea__num">01</span> Incremental compiler with a persistent build graph</h3>
               <span class="pill">Size M</span>
-              <span class="pill pill--accent">Partial</span>
+              <span class="pill pill--accent">Implemented first slice</span>
             </div>
             <p><strong>Problem.</strong> <code>stride build</code> re-discovers and re-parses the whole project. That is fine at 50 classes, annoying at 5,000, and it blocks editor-grade feedback.</p>
             <p><strong>Idea.</strong> Cache a content-addressed graph of files, tokens, class metadata, route contributions and generated artifacts, then rebuild only the transitive closure of changed files. <code>stride watch --incremental</code> would emit diagnostics as files change and reuse unchanged route tables.</p>
-            <p><strong>Shipped today.</strong> <code>stride build --incremental</code> skips a rebuild when the source fingerprint is unchanged, and <code>stride dev</code> watches files with inotify and rebuilds on change.</p>
+            <p><strong>Shipped today.</strong> <code>stride build --incremental</code> skips a rebuild when the source fingerprint is unchanged. Builds that do run also read/write a versioned, content-addressed <code>.stride/graph.json</code> discovery cache for unchanged PHP source fragments; changed, renamed and removed files invalidate their entries. <code>stride dev</code> watches files with inotify and rebuilds on change.</p>
+            <p><strong>Remaining.</strong> The full transitive graph/route-contribution closure and editor watch diagnostics described by the idea are not yet implemented.</p>
             <p><strong>Effect.</strong> Makes large Stride apps feel instant and makes CI incremental without a separate build server.</p>
           </article>
           <article class="idea">
             <div class="idea__head">
               <h3><span class="idea__num">02</span> Compile-time typed HTTP client for other services</h3>
               <span class="pill">Size L</span>
-              <span class="pill">Planned</span>
+              <span class="pill pill--accent">Implemented first slice</span>
             </div>
             <p><strong>Problem.</strong> Stride makes the server side typed, then PHP teams hand-write Guzzle/PSR-18 clients with array shapes and runtime validation at the boundary.</p>
             <p><strong>Idea.</strong> Generate a typed client from an OpenAPI 3.1 document (including the one Stride emits) or a shared DTO package. The generated client exposes methods with native parameter/return types, DTO hydration and compiler-checked error mappings.</p>
+            <p><strong>Shipped today.</strong> The optional <code>stride/http-client</code> package adds <code>stride http-client:generate --openapi ...</code>. It emits typed PHP operation methods, DTO classes and an application-supplied transport boundary from OpenAPI 3.1 documents. The package has no required PSR-18 runtime dependency.</p>
+            <p><strong>Boundaries.</strong> Advanced composition schemas, discriminators, authentication policy and mirrored DTO compatibility are not yet implemented; the generated client covers the initial schemas and operation shapes.</p>
             <p><strong>Effect.</strong> Closes the "typed inside, untyped outside" gap and makes Stride a good citizen in a service mesh.</p>
             <div class="code-block">
               <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">generated client</span></div>

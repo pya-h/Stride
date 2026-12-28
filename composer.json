@@ -26,6 +26,7 @@
     "autoload-dev": {
         "psr-4": {
             "Stride\\Tests\\": "tests/",
+            "Stride\\HttpClient\\": "packages/http-client/src/",
             "Stride\\PhpUnit\\": "phpunit/",
             "App\\": "skeleton/app/",
             "Example\\Hello\\": "examples/hello/app/",
@@ -62,6 +63,7 @@
         "stride/db": "PDO database support (optional package: packages/db)",
         "stride/cache": "Cache support (optional package: packages/cache)",
         "stride/log": "PSR-3 logging support (optional package: packages/log)",
-        "stride/orm": "Small ORM with entities, typed repositories and a generated client (optional package: packages/orm)"
+        "stride/orm": "Small ORM with entities, typed repositories and a generated client (optional package: packages/orm)",
+        "stride/http-client": "Typed PHP clients generated from OpenAPI documents (optional package: packages/http-client)"
     }
 }

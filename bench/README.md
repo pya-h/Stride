@@ -68,3 +68,14 @@ Outputs per run: `bench/results/<date>-real/summary.json`,
 Single machine; governor/turbo recorded in the report, not pinned.
 SQLite is a local file (framework + PDO cost), not a network database.
 Stride worker mode is measured separately (`bench/results/worker-*.md`).
+
+### Incremental build timing
+
+The microbenchmarks above measure request/runtime cost and are not a build
+compiler benchmark. Repeated local skeleton builds on the implementation
+machine (PHP 8.4.28, 2026-12-29) measured an ordinary rebuild at roughly
+45–60 ms wall time and an unchanged `--incremental` build at roughly 34–38 ms.
+This is directional evidence for build-command overhead only, not a portable
+compiler or large-project result. The persistent discovery cache affects
+metadata scanning on builds that do not skip; there is no automated build
+benchmark in `bench/run.php` yet.

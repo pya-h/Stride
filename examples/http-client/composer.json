@@ -1,0 +1,24 @@
+{
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../../"
+        },
+        {
+            "type": "path",
+            "url": "../../packages/http-client"
+        }
+    ],
+    "require": {
+        "stride/framework": "*",
+        "stride/http-client": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "Example\\HttpClient\\": "app/"
+        }
+    },
+    "config": {
+        "allow-plugins": {}
+    }
+}

@@ -26,6 +26,12 @@ Guiding constraints for everything below:
 
 ## 1. Incremental compiler with a persistent build graph
 
+**Status: Implemented (first slice).** `stride build --incremental` now uses a
+versioned content-addressed `.stride/graph.json` discovery cache. Unchanged PHP
+source fragments are reused; changed, renamed and removed files invalidate
+their entries. The remaining route-contribution/closure and `stride watch`
+parts of the original proposal are not yet implemented.
+
 **Problem.** `stride build` re-discovers and re-parses the whole project. That
 is fine at 50 classes, annoying at 5,000, and it blocks editor-grade feedback.
 
@@ -54,6 +60,12 @@ CI incremental without a separate build server.
 ---
 
 ## 2. Compile-time typed HTTP client for other services
+
+**Status: Implemented (first slice).** The optional `stride/http-client` package
+provides `http-client:generate` for OpenAPI 3.1 documents. It emits typed PHP
+methods, DTOs and a generated transport boundary; authentication and custom
+transports are supplied by the application. Advanced schemas and
+compiler-checked mirrored DTO compatibility remain future work.
 
 **Problem.** Stride makes the server side typed, then PHP teams hand-write
 Guzzle/PSR-18 clients with array shapes and runtime validation at the boundary.

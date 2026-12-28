@@ -10,9 +10,14 @@ final class Discovery
      * @param list<string> $paths absolute directories
      * @return list<DiscoveredClass>
      */
-    public function scan(array $paths): array
+    public function scan(array $paths, ?string $cacheFile = null, ?string $compilerVersion = null): array
     {
         $found = [];
+        $cache = $this->loadCache($cacheFile);
+        $cacheValid = ($cache['schema'] ?? null) === 1
+            && ($cache['compiler'] ?? null) === $compilerVersion;
+        $cachedFiles = $cacheValid && is_array($cache['files'] ?? null) ? $cache['files'] : [];
+        $nextFiles = [];
         foreach ($paths as $path) {
             if (!is_dir($path)) {
                 continue;
@@ -24,15 +29,85 @@ final class Discovery
                 if (!$file->isFile() || $file->getExtension() !== 'php') {
                     continue;
                 }
-                foreach ($this->classesInFile($file->getPathname()) as $class) {
+                $filePath = $file->getPathname();
+                $hash = sha1_file($filePath) ?: '';
+                $entry = $cachedFiles[$filePath] ?? null;
+                if (is_array($entry)
+                    && ($entry['hash'] ?? null) === $hash
+                    && is_array($entry['classes'] ?? null)) {
+                    $classes = [];
+                    foreach ($entry['classes'] as $class) {
+                        if (!is_array($class)
+                            || !is_string($class['class'] ?? null)
+                            || !is_string($class['kind'] ?? null)
+                            || !is_int($class['line'] ?? null)) {
+                            $classes = [];
+                            break;
+                        }
+                        $classes[] = new DiscoveredClass(
+                            $class['class'],
+                            $filePath,
+                            $class['line'],
+                            $class['kind'],
+                        );
+                    }
+                } else {
+                    $classes = $this->classesInFile($filePath);
+                }
+                $nextFiles[$filePath] = [
+                    'hash' => $hash,
+                    'classes' => array_map(
+                        static fn (DiscoveredClass $class): array => [
+                            'class' => $class->class,
+                            'line' => $class->line,
+                            'kind' => $class->kind,
+                        ],
+                        $classes,
+                    ),
+                ];
+                foreach ($classes as $class) {
                     $found[$class->class] = $class;
                 }
             }
         }
 
         ksort($found);
+        $this->saveCache($cacheFile, $compilerVersion, $nextFiles);
 
         return array_values($found);
+    }
+
+    /** @return array<string, mixed> */
+    private function loadCache(?string $cacheFile): array
+    {
+        if ($cacheFile === null || !is_file($cacheFile)) {
+            return [];
+        }
+
+        $decoded = json_decode((string) file_get_contents($cacheFile), true);
+
+        return is_array($decoded) ? $decoded : [];
+    }
+
+    /** @param array<string, mixed> $files */
+    private function saveCache(?string $cacheFile, ?string $compilerVersion, array $files): void
+    {
+        if ($cacheFile === null) {
+            return;
+        }
+
+        $directory = dirname($cacheFile);
+        if (!is_dir($directory) && !mkdir($directory, 0777, true) && !is_dir($directory)) {
+            return;
+        }
+
+        ksort($files);
+        $json = json_encode([
+            'schema' => 1,
+            'compiler' => $compilerVersion,
+            'files' => $files,
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        @file_put_contents($cacheFile, $json . "\n");
     }
 
     /** @return list<DiscoveredClass> */

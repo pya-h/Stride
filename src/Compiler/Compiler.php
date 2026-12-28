@@ -42,6 +42,7 @@ use Stride\Validation\Attributes\Min;
 use Stride\Validation\Attributes\MinLength;
 use Stride\Validation\Attributes\Nullable;
 use Stride\Validation\Attributes\Regex;
+use Stride\Version\Version as FrameworkVersion;
 use Throwable;
 
 final class Compiler
@@ -123,7 +124,11 @@ final class Compiler
         }
 
         $discovery = new Discovery();
-        $discovered = $discovery->scan($this->autoloader->paths($this->config));
+        $discovered = $discovery->scan(
+            $this->autoloader->paths($this->config),
+            rtrim($this->root, '/') . '/.stride/graph.json',
+            FrameworkVersion::VERSION,
+        );
         foreach ($discovered as $class) {
             $real = realpath($class->file);
             if ($real !== false && isset($previousGeneratedFiles[$real])) {

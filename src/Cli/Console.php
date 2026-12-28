@@ -23,7 +23,7 @@ use Stride\Version\Version;
 use Throwable;
 
 /**
- * @phpstan-type CliOptions array{command: ?string, argument: ?string, root: ?string, check: bool, json: bool, boot: bool, force: bool, incremental: bool, engine: ?string, host: string, port: int, workers: int, output: ?string, path: ?string, array: bool, error: ?string}
+ * @phpstan-type CliOptions array{command: ?string, argument: ?string, root: ?string, check: bool, json: bool, boot: bool, force: bool, incremental: bool, engine: ?string, host: string, port: int, workers: int, output: ?string, path: ?string, array: bool, openapi: ?string, namespace: ?string, error: ?string}
  */
 final class Console
 {
@@ -141,6 +141,8 @@ final class Console
             'output' => null,
             'path' => null,
             'array' => false,
+            'openapi' => null,
+            'namespace' => null,
             'error' => null,
         ];
 
@@ -175,7 +177,7 @@ final class Console
                 $result['command'] = 'help';
                 continue;
             }
-            if ($arg === '--root' || $arg === '--engine' || $arg === '--host' || $arg === '--port' || $arg === '--workers' || $arg === '--output' || $arg === '--out' || $arg === '--path') {
+            if ($arg === '--root' || $arg === '--engine' || $arg === '--host' || $arg === '--port' || $arg === '--workers' || $arg === '--output' || $arg === '--out' || $arg === '--path' || $arg === '--openapi' || $arg === '--namespace') {
                 if (!isset($args[$i + 1])) {
                     $result['error'] = $arg . ' needs a value';
 
@@ -248,6 +250,12 @@ final class Console
                 break;
             case 'path':
                 $result['path'] = $value;
+                break;
+            case 'openapi':
+                $result['openapi'] = $value;
+                break;
+            case 'namespace':
+                $result['namespace'] = $value;
                 break;
             default:
                 $result['error'] = 'unknown option --' . $name;
@@ -1813,6 +1821,8 @@ final class Console
           --output <file>   With openapi: write to file instead of stdout
           --path <file>     With env:gen: env file (default: .env)
           --out <file>      With env:gen: output file (default: config/env.php; - for stdout)
+          --openapi <file>  With http-client:generate: input OpenAPI document
+          --namespace <ns>  With http-client:generate: generated PHP namespace
           --array           With env:gen: emit a nested PHP array
           --force           With new: scaffold into a non-empty directory
           --incremental     With build: skip the compile when sources are unchanged
