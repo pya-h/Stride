@@ -1095,18 +1095,25 @@ final class AppModule {}</code></pre>
             <div class="idea__head">
               <h3><span class="idea__num">04</span> First-class event bus and CQRS primitives</h3>
               <span class="pill">Size L</span>
-              <span class="pill">Planned</span>
+              <span class="pill">Implemented</span>
             </div>
-            <p><strong>Problem.</strong> Stride has no events. Real apps either call services directly or bolt on a third-party dispatcher, losing compile-time wiring.</p>
-            <p><strong>Idea.</strong> A small, typed event bus with an in-process transport (generated listeners, no runtime reflection), a database outbox (events written in the same transaction as state changes, drained by a worker) and an optional broker adapter (Redis Streams, AMQP, SQS).</p>
-            <p><strong>Effect.</strong> Adds the missing architectural layer between "controller calls service" and a full message-broker stack.</p>
+            <p><strong>Problem.</strong> Real apps otherwise call services directly or bolt on a third-party dispatcher, losing compile-time wiring.</p>
+            <p><strong>Implemented.</strong> Compile-time discovered listeners and typed command/query handlers are generated into exact-class maps. In-process dispatch uses direct calls with no runtime reflection; priority order and stoppable events are supported, and middleware is opt-in.</p>
+            <p><strong>Outbox.</strong> <code>stride/db</code> provides transactional outbox storage, retry backoff and poison-message handling. <code>stride events:work</code> drains one batch into the generated in-process bus. Redis Streams publication is available through the optional broker adapter.</p>
+            <p><strong>Effect.</strong> Adds the missing architectural layer between "controller calls service" and a full message-broker stack without imposing broker or reflection cost on applications that do not use events.</p>
             <div class="code-block">
               <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">events</span></div>
               <pre><code>#[Event]
   final readonly class UserCreated { public function __construct(public int $id) {} }
 
-  #[Listener(UserCreated::class)]
-  final class SendWelcomeEmail { public function __invoke(UserCreated $event): void {} }</code></pre>
+  #[Listener(UserCreated::class, priority: 10)]
+  final class SendWelcomeEmail { public function __invoke(UserCreated $event): void {} }
+
+  #[Command]
+  final readonly class CreateUser { public function __construct(public string $email) {} }
+
+  #[CommandHandler(CreateUser::class)]
+  final class CreateUserHandler { public function __invoke(CreateUser $command): int {} }</code></pre>
             </div>
           </article>
           <article class="idea">

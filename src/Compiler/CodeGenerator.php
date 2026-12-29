@@ -340,6 +340,28 @@ PHP;
         $lines[] = '    }';
         $lines[] = '';
 
+        if (isset($this->graph->services[\Stride\Events\EventBus::class])) {
+            $lines[] = '    public function eventBus(): \\Stride\\Events\\EventBus';
+            $lines[] = '    {';
+            $lines[] = '        return $this->eventBus;';
+            $lines[] = '    }';
+            $lines[] = '';
+        }
+        if (isset($this->graph->services[\Stride\Events\CommandBus::class])) {
+            $lines[] = '    public function commandBus(): \\Stride\\Events\\CommandBus';
+            $lines[] = '    {';
+            $lines[] = '        return $this->commandBus;';
+            $lines[] = '    }';
+            $lines[] = '';
+        }
+        if (isset($this->graph->services[\Stride\Events\QueryBus::class])) {
+            $lines[] = '    public function queryBus(): \\Stride\\Events\\QueryBus';
+            $lines[] = '    {';
+            $lines[] = '        return $this->queryBus;';
+            $lines[] = '    }';
+            $lines[] = '';
+        }
+
         $lines[] = '    public function dispatch(int $route, Request $request, array $params): Response';
         $lines[] = '    {';
         $lines[] = '        return match ($route) {';
@@ -440,6 +462,48 @@ PHP;
 
     private function constructorExpression(ServiceDefinition $service, string $context): string
     {
+        if ($service->class === \Stride\Events\EventBus::class) {
+            $listeners = [];
+            foreach ($this->graph->eventListeners as $event => $entries) {
+                $items = [];
+                foreach ($entries as $entry) {
+                    $property = $this->serviceProperties[$entry['listener']] ?? null;
+                    if ($property !== null) {
+                        $items[] = "['listener' => $" . $property . ", 'priority' => " . (int) $entry['priority'] . ']';
+                    }
+                }
+                if ($items !== []) {
+                    $listeners[] = var_export($event, true) . ' => [' . implode(', ', $items) . ']';
+                }
+            }
+
+            return 'new \\' . $service->class . '([' . implode(', ', $listeners) . '])';
+        }
+
+        if ($service->class === \Stride\Events\CommandBus::class) {
+            $handlers = [];
+            foreach ($this->graph->commandHandlers as $command => $handler) {
+                $property = $this->serviceProperties[$handler] ?? null;
+                if ($property !== null) {
+                    $handlers[] = var_export($command, true) . ' => $' . $property;
+                }
+            }
+
+            return 'new \\' . $service->class . '([' . implode(', ', $handlers) . '])';
+        }
+
+        if ($service->class === \Stride\Events\QueryBus::class) {
+            $handlers = [];
+            foreach ($this->graph->queryHandlers as $query => $handler) {
+                $property = $this->serviceProperties[$handler] ?? null;
+                if ($property !== null) {
+                    $handlers[] = var_export($query, true) . ' => $' . $property;
+                }
+            }
+
+            return 'new \\' . $service->class . '([' . implode(', ', $handlers) . '])';
+        }
+
         $arguments = [];
         foreach ($service->dependencies as $dependency) {
             $arguments[] = $dependency->parameter . ': ' . $this->dependencyExpression($dependency, $context);

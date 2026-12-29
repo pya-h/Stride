@@ -36,6 +36,15 @@ final class Graph
     /** @var array<string, DiscoveredClass> */
     public array $discovered = [];
 
+    /** @var array<class-string, list<array{listener: class-string, priority: int}>> */
+    public array $eventListeners = [];
+
+    /** @var array<class-string, class-string> */
+    public array $commandHandlers = [];
+
+    /** @var array<class-string, class-string> */
+    public array $queryHandlers = [];
+
     /** @var array<string, mixed> */
     public array $config = [];
 

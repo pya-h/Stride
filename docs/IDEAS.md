@@ -140,6 +140,13 @@ work; meeting them where they are broadens adoption.
 
 ## 4. First-class event bus and CQRS primitives
 
+**Status: Implemented.** Core provides compile-time discovered event listeners,
+typed command/query handlers, exact-class generated wiring, priority ordering,
+middleware, stoppable events, transactional database outbox storage, retries,
+poison-message handling and an optional Redis Streams broker adapter. The
+in-process path has no runtime reflection or discovery scan; only configured
+middleware introduces per-dispatch pipeline allocations.
+
 **Problem.** Stride has no events. Real apps either call services directly or
 bolt on a third-party dispatcher, losing compile-time wiring.
 

@@ -184,6 +184,21 @@ final class Application
         return $this->config;
     }
 
+    public function eventBus(): ?\Stride\Events\EventBus
+    {
+        return $this->app->eventBus();
+    }
+
+    public function commandBus(): ?\Stride\Events\CommandBus
+    {
+        return $this->app->commandBus();
+    }
+
+    public function queryBus(): ?\Stride\Events\QueryBus
+    {
+        return $this->app->queryBus();
+    }
+
     public function handle(Request $request): Response
     {
         $limit = (int) $this->config->get('http.max_body_bytes', 1_048_576);

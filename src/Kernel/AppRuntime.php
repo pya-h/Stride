@@ -14,6 +14,21 @@ use Throwable;
 
 abstract class AppRuntime
 {
+    public function eventBus(): ?\Stride\Events\EventBus
+    {
+        return null;
+    }
+
+    public function commandBus(): ?\Stride\Events\CommandBus
+    {
+        return null;
+    }
+
+    public function queryBus(): ?\Stride\Events\QueryBus
+    {
+        return null;
+    }
+
     /** @param array<string, string|null> $params */
     abstract public function dispatch(int $route, Request $request, array $params): Response;
 

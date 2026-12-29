@@ -12,11 +12,15 @@ use ReflectionParameter;
 use ReflectionUnionType;
 use Stride\Attributes\Body;
 use Stride\Attributes\Cache;
+use Stride\Attributes\Command;
+use Stride\Attributes\CommandHandler;
 use Stride\Attributes\Controller;
 use Stride\Attributes\Delete;
 use Stride\Attributes\Deprecated;
+use Stride\Attributes\Event;
 use Stride\Attributes\Get;
 use Stride\Attributes\Header;
+use Stride\Attributes\Listener;
 use Stride\Attributes\Middleware;
 use Stride\Attributes\Module;
 use Stride\Attributes\Name;
@@ -26,6 +30,7 @@ use Stride\Attributes\Post;
 use Stride\Attributes\Provider;
 use Stride\Attributes\Put;
 use Stride\Attributes\Query;
+use Stride\Attributes\QueryHandler;
 use Stride\Attributes\Response;
 use Stride\Attributes\Returns;
 use Stride\Attributes\RouteVerb;
@@ -176,6 +181,7 @@ final class Compiler
 
         $this->loadModule($appModule);
         $this->buildServices();
+        $this->discoverEventHandlers();
         $this->discoverRoutes();
         $this->checkControllerRegistration();
         $this->inferBindings();
@@ -357,6 +363,7 @@ final class Compiler
                     $this->addService($export, $moduleClass, 'provider');
                 }
             }
+
             foreach ($module->controllers as $controller) {
                 $this->addService($controller, $moduleClass, 'controller');
             }
@@ -375,6 +382,245 @@ final class Compiler
         if (is_string($exceptionHandler) && $exceptionHandler !== '') {
             $this->addService($exceptionHandler, $this->graph->appModule, 'exception_handler');
             $this->graph->exceptionHandler = $exceptionHandler;
+        }
+    }
+
+    private function discoverEventHandlers(): void
+    {
+        foreach (array_keys($this->graph->discovered) as $class) {
+            if (!$this->classExists($class)) {
+                continue;
+            }
+
+            $reflection = new ReflectionClass($class);
+            $listener = $this->attribute($reflection, Listener::class);
+            if ($listener instanceof Listener) {
+                $this->registerListener($reflection, $listener);
+            }
+
+            $commandHandler = $this->attribute($reflection, CommandHandler::class);
+            if ($commandHandler instanceof CommandHandler) {
+                $this->registerCommandHandler($reflection, $commandHandler);
+            }
+
+            $queryHandler = $this->attribute($reflection, QueryHandler::class);
+            if ($queryHandler instanceof QueryHandler) {
+                $this->registerQueryHandler($reflection, $queryHandler);
+            }
+        }
+
+        $this->connectBusServices();
+    }
+
+    /** @param ReflectionClass<object> $listenerClass */
+    private function registerListener(ReflectionClass $listenerClass, Listener $attribute): void
+    {
+        $event = $attribute->event;
+        if ($this->eventReflection($event, $listenerClass) === null || !$this->validateHandlerSignature($listenerClass, $event)) {
+            return;
+        }
+
+        $this->addService($listenerClass->getName(), $this->graph->appModule, 'provider');
+        $this->graph->eventListeners[$event][] = [
+            'listener' => $listenerClass->getName(),
+            'priority' => $attribute->priority,
+        ];
+    }
+
+    /** @param ReflectionClass<object> $handlerClass */
+    private function registerCommandHandler(ReflectionClass $handlerClass, CommandHandler $attribute): void
+    {
+        $command = $attribute->command;
+        if (!$this->messageReflection($command, Command::class, $handlerClass, 'command')
+            || !$this->validateHandlerSignature($handlerClass, $command)) {
+            return;
+        }
+        if (isset($this->graph->commandHandlers[$command])) {
+            $this->diagnostics->error(
+                'command has more than one handler: ' . $command,
+                $handlerClass->getFileName() ?: null,
+                $handlerClass->getStartLine() ?: null,
+            );
+
+            return;
+        }
+
+        $this->addService($handlerClass->getName(), $this->graph->appModule, 'provider');
+        $this->graph->commandHandlers[$command] = $handlerClass->getName();
+    }
+
+    /** @param ReflectionClass<object> $handlerClass */
+    private function registerQueryHandler(ReflectionClass $handlerClass, QueryHandler $attribute): void
+    {
+        $query = $attribute->query;
+        if (!$this->messageReflection($query, Query::class, $handlerClass, 'query')
+            || !$this->validateHandlerSignature($handlerClass, $query)) {
+            return;
+        }
+        if (isset($this->graph->queryHandlers[$query])) {
+            $this->diagnostics->error(
+                'query has more than one handler: ' . $query,
+                $handlerClass->getFileName() ?: null,
+                $handlerClass->getStartLine() ?: null,
+            );
+
+            return;
+        }
+
+        $this->addService($handlerClass->getName(), $this->graph->appModule, 'provider');
+        $this->graph->queryHandlers[$query] = $handlerClass->getName();
+    }
+
+    /**
+     * @param ReflectionClass<object> $owner
+     * @return ReflectionClass<object>|null
+     */
+    private function eventReflection(string $event, ReflectionClass $owner): ?ReflectionClass
+    {
+        if (!$this->classExists($event)) {
+            $this->diagnostics->error(
+                'event class does not exist: ' . $event,
+                $owner->getFileName() ?: null,
+                $owner->getStartLine() ?: null,
+            );
+
+            return null;
+        }
+
+        $reflection = new ReflectionClass($event);
+        if ($this->attribute($reflection, Event::class) === null) {
+            $this->diagnostics->error(
+                'listener event is missing #[Event]: ' . $event,
+                $owner->getFileName() ?: null,
+                $owner->getStartLine() ?: null,
+            );
+
+            return null;
+        }
+
+        return $reflection;
+    }
+
+    /**
+     * @param ReflectionClass<object> $owner
+     * @param class-string<object> $attribute
+     */
+    private function messageReflection(
+        string $message,
+        string $attribute,
+        ReflectionClass $owner,
+        string $kind,
+    ): bool {
+        if (!$this->classExists($message)) {
+            $this->diagnostics->error(
+                $kind . ' class does not exist: ' . $message,
+                $owner->getFileName() ?: null,
+                $owner->getStartLine() ?: null,
+            );
+
+            return false;
+        }
+
+        $reflection = new ReflectionClass($message);
+        if ($this->attribute($reflection, $attribute) === null) {
+            $this->diagnostics->error(
+                $kind . ' is missing #[' . TypeName::short($attribute) . ']: ' . $message,
+                $owner->getFileName() ?: null,
+                $owner->getStartLine() ?: null,
+            );
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /** @param ReflectionClass<object> $handler */
+    private function validateHandlerSignature(ReflectionClass $handler, string $message): bool
+    {
+        if (!$handler->hasMethod('__invoke')) {
+            $this->diagnostics->error(
+                'handler must define __invoke(): ' . $handler->getName(),
+                $handler->getFileName() ?: null,
+                $handler->getStartLine() ?: null,
+            );
+
+            return false;
+        }
+
+        $method = $handler->getMethod('__invoke');
+        $parameters = $method->getParameters();
+        if (!$method->isPublic() || count($parameters) !== 1) {
+            $this->diagnostics->error(
+                'handler __invoke must be public and accept exactly one message: ' . $handler->getName(),
+                $handler->getFileName() ?: null,
+                $handler->getStartLine() ?: null,
+            );
+
+            return false;
+        }
+
+        $type = $parameters[0]->getType();
+        if (!$type instanceof ReflectionNamedType || $type->isBuiltin() || $type->getName() !== $message) {
+            $this->diagnostics->error(
+                'handler __invoke parameter must be exactly ' . $message . ': ' . $handler->getName(),
+                $handler->getFileName() ?: null,
+                $handler->getStartLine() ?: null,
+            );
+
+            return false;
+        }
+
+        return true;
+    }
+
+    private function connectBusServices(): void
+    {
+        if ($this->graph->eventListeners !== []) {
+            $this->addService(\Stride\Events\EventBus::class, $this->graph->appModule, 'provider');
+        }
+        if ($this->graph->commandHandlers !== []) {
+            $this->addService(\Stride\Events\CommandBus::class, $this->graph->appModule, 'provider');
+        }
+        if ($this->graph->queryHandlers !== []) {
+            $this->addService(\Stride\Events\QueryBus::class, $this->graph->appModule, 'provider');
+        }
+
+        $eventBus = $this->graph->services[\Stride\Events\EventBus::class] ?? null;
+        $commandBus = $this->graph->services[\Stride\Events\CommandBus::class] ?? null;
+        $queryBus = $this->graph->services[\Stride\Events\QueryBus::class] ?? null;
+
+        if ($eventBus !== null) {
+            foreach ($this->graph->eventListeners as $listeners) {
+                foreach ($listeners as $entry) {
+                    $eventBus->dependencies[] = new Dependency(
+                        parameter: 'listener_' . count($eventBus->dependencies),
+                        type: $entry['listener'],
+                        target: $entry['listener'],
+                        kind: 'service',
+                    );
+                }
+            }
+        }
+        if ($commandBus !== null) {
+            foreach ($this->graph->commandHandlers as $handler) {
+                $commandBus->dependencies[] = new Dependency(
+                    parameter: 'handler_' . count($commandBus->dependencies),
+                    type: $handler,
+                    target: $handler,
+                    kind: 'service',
+                );
+            }
+        }
+        if ($queryBus !== null) {
+            foreach ($this->graph->queryHandlers as $handler) {
+                $queryBus->dependencies[] = new Dependency(
+                    parameter: 'handler_' . count($queryBus->dependencies),
+                    type: $handler,
+                    target: $handler,
+                    kind: 'service',
+                );
+            }
         }
     }
 
@@ -1353,6 +1599,14 @@ final class Compiler
         $class = $name;
         $kind = 'service';
         $target = $class;
+
+        if (in_array($class, [
+            \Stride\Events\EventBus::class,
+            \Stride\Events\CommandBus::class,
+            \Stride\Events\QueryBus::class,
+        ], true)) {
+            $this->addService($class, $this->graph->appModule, 'provider');
+        }
 
         if ($class === \Stride\Config\Config::class) {
             $kind = 'config';

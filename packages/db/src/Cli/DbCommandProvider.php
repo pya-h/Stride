@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace Stride\Db\Cli;
 
+use Stride\Application;
 use Stride\Cli\CommandProvider;
 use Stride\Config\Config;
 use Stride\Db\DatabaseConfig;
 use Stride\Db\Migration\Migrator;
 use Stride\Db\PdoDatabase;
+use Stride\Db\PdoOutboxStore;
+use Stride\Events\Outbox\JsonEventSerializer;
+use Stride\Events\Outbox\OutboxWorker;
 use Throwable;
 
 final class DbCommandProvider implements CommandProvider
@@ -21,6 +25,7 @@ final class DbCommandProvider implements CommandProvider
             ['name' => 'db:status', 'description' => 'Show migration status'],
             ['name' => 'db:make', 'description' => 'Create a PHP migration (argument: name)'],
             ['name' => 'db:make-sql', 'description' => 'Create a SQL migration file (argument: name)'],
+            ['name' => 'events:work', 'description' => 'Process one batch of database outbox events'],
         ];
     }
 
@@ -37,12 +42,48 @@ final class DbCommandProvider implements CommandProvider
                 'db:status' => $this->status($root, $config),
                 'db:make' => $this->make($root, $config, $options),
                 'db:make-sql' => $this->makeSql($root, $config, $options),
+                'events:work' => $this->workEvents($root, $config, $options),
                 default => 2,
             };
         } catch (Throwable $e) {
             fwrite(STDERR, 'error: ' . $e->getMessage() . "\n");
             return 1;
         }
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $options
+     */
+    private function workEvents(string $root, array $config, array $options): int
+    {
+        $appModule = $config['app_module'] ?? null;
+        if (!is_string($appModule) || $appModule === '') {
+            fwrite(STDERR, "error: app_module is required for events:work\n");
+
+            return 1;
+        }
+
+        $app = Application::create($appModule, $root);
+        $events = $app->eventBus();
+        if ($events === null) {
+            fwrite(STDERR, "error: the application does not expose an event bus\n");
+
+            return 1;
+        }
+
+        DatabaseConfig::fromConfig(new Config($config));
+        $database = new PdoDatabase(new Config($config));
+        $limit = (int) ($options['argument'] ?? 100);
+        $worker = new OutboxWorker(
+            new PdoOutboxStore($database),
+            new JsonEventSerializer(),
+            $events,
+        );
+        $processed = $worker->runOnce('cli-' . getmypid() . '-' . bin2hex(random_bytes(4)), max(1, $limit));
+        echo 'processed: ' . $processed . "\n";
+
+        return 0;
     }
 
     /** @param array<string, mixed> $config */

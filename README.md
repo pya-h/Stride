@@ -59,6 +59,7 @@ app), `tasks` (a multi-module REST API), `testing` (a `TestClient` suite), `stre
 | `stride env:gen` | Generate typed env accessors from `.env` (`--path`, `--out`, `--check`, `--array`) |
 | `stride config:dump` | Print resolved config as dot paths with sensitive keys masked (`--json` for JSON) |
 | `stride doctor` | PHP version, opcache, artifact, permissions and env-key audit |
+| `stride events:work [limit]` | Process one database-outbox batch through the generated event bus (requires `stride/db`) |
 
 Run `stride --help` for the full option list, including `--engine php|auto|native`.
 
@@ -97,6 +98,68 @@ Run `stride --help` for the full option list, including `--engine php|auto|nativ
 - **Middleware**: global and route middleware pipelines (cached per route); each layer
   must implement `MiddlewareInterface`. Pipeless `Filter` middleware was measured and
   rejected for 1.0.
+- **Events and CQRS**: compile-time discovered `#[Event]` / `#[Listener]`,
+  `#[Command]` / `#[CommandHandler]` and `#[Query]` / `#[QueryHandler]` wiring.
+  Exact-class generated maps provide direct in-process dispatch with priority
+  ordering and opt-in middleware. `stride/db` adds transactional outbox storage,
+  retries, poison handling and `events:work`; Redis Streams publication is
+  available through the optional broker adapter.
+
+### Events and CQRS usage
+
+```php
+#[Event]
+final readonly class UserCreated
+{
+    public function __construct(public int $id) {}
+}
+
+#[Listener(UserCreated::class, priority: 10)]
+final class SendWelcomeEmail
+{
+    public function __invoke(UserCreated $event): void {}
+}
+
+#[Command]
+final readonly class CreateUser
+{
+    public function __construct(public string $email) {}
+}
+
+#[CommandHandler(CreateUser::class)]
+final class CreateUserHandler
+{
+    public function __invoke(CreateUser $command): int
+    {
+        return 42;
+    }
+}
+```
+
+Inject `Stride\Events\EventBus`, `CommandBus` or `QueryBus` into a controller or
+provider. `publish()`, `dispatch()` and `ask()` use exact generated class maps;
+the in-process path performs no reflection.
+
+For transactional delivery, inject `Stride\Db\PdoOutboxStore` and
+`Stride\Events\Outbox\OutboxPublisher`, then publish inside the database
+transaction that changes state:
+
+```php
+$database->transaction(function (Database $db) use ($publisher, $event): void {
+    $db->execute('INSERT INTO users (id) VALUES (?)', [$event->id]);
+    $publisher->publish($event);
+});
+```
+
+The database outbox stores JSON-serializable public event properties and uses
+at-least-once delivery. `stride events:work [limit]` processes one batch through
+the generated event bus; handlers must be idempotent. Failed messages retry with
+exponential backoff and move to a failed state after the configured maximum.
+
+Performance: direct in-process dispatch was measured at approximately 790 ns per
+event with one listener on the development machine in this environment. The
+request router and ordinary HTTP request path do not run event dispatch unless
+application code publishes an event.
 - **URLs, config**: `Urls::to()` with named routes (required and known parameters are
   compiler-checked against literal calls), typed `Config` with an `env()` loader. Route
   names default to `<controller prefix segments>.<handler>`; `#[Name]` overrides.
