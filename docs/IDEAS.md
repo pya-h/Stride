@@ -220,6 +220,206 @@ default for small product backends.
 
 ---
 
+## 5-2. Service scheduling with `#[Every]`
+
+**Problem.** A framework should be able to run periodic application work
+without making every job a shell command, an external cron entry or a separate
+object graph. Scheduled work still needs the application's real services,
+configuration, ORM/database bindings and provider state, just like a NestJS
+`@Cron` method.
+
+**Idea.** Add a first-class, compiled scheduling primitive with a small
+`#[Every]` attribute on methods of ordinary provider/service classes:
+
+```php
+#[Provider]
+final class CleanupService
+{
+    public function __construct(
+        private AuditRepository $audit,
+        private CleanupConfig $config,
+    ) {}
+
+    #[Every('15m')]
+    public function purgeExpiredAudits(): void
+    {
+        $this->audit->deleteExpired($this->config->retentionDays);
+    }
+
+    #[Every('00:00:00')]
+    public function dailySummary(): void
+    {
+        // invoked at local midnight on the configured scheduler timezone
+    }
+}
+```
+
+The attribute is metadata on the application method. The compiler discovers
+the schedule, validates the expression and method signature, and registers the
+job in the compiled schedule graph. At runtime the scheduler resolves and invokes
+the existing provider instance through normal dependency injection. It must not
+instantiate a second service graph or call the method as an unrelated static
+function. Request-scoped providers cannot be scheduled directly, because they
+are not valid for process-lifetime work; the build should reject that with a
+clear diagnostic and suggest a singleton provider plus an explicit request or
+unit-of-work boundary.
+
+The normal execution model is a dedicated schedule worker:
+
+```bash
+stride schedule:work
+```
+
+The native worker may host the same scheduler as an opt-in deployment mode.
+FPM request workers must never start their own scheduler, since that would create
+one timer per request worker and cause duplicate runs. Multiple schedule-worker
+processes need a distributed leader/election or per-job lease for the jobs that
+must have only one active executor. A scheduler that only sees "cron" as a shell
+or CLI concern is not enough: scheduler state, provider resolution and invocation
+must belong to the framework runtime.
+
+### Duration grammar
+
+The simple duration form is:
+
+```text
+{}w{}d{}h{}m{}s{}ms
+```
+
+At least one component must be present. Components are additive and are parsed
+from largest to smallest:
+
+```text
+1s       every second
+2w       every two weeks
+1h2m     every hour and two minutes, or 62 minutes
+1d12h    every 36 hours
+500ms    every 500 milliseconds
+1m30s    every 90 seconds
+```
+
+Suggested validation rules:
+
+- Components are unsigned integers; fractional durations are rejected.
+- `w`, `d`, `h`, `m`, `s` and `ms` are case-sensitive and lowercase.
+- Components appear once and in `w,d,h,m,s,ms` order.
+- `0`-only durations such as `0s` are invalid.
+- Numeric overflow is rejected rather than silently normalized.
+- Millisecond precision is optional in the first implementation; if the
+  scheduler/timer cannot support it accurately, reject it explicitly instead
+  of rounding unpredictably.
+
+For `Every('1h')`, the first invocation should occur one interval after the
+schedule worker's start or a documented clock-aligned anchor, never before the
+worker has completed boot and dependency resolution. A fixed interval should
+use a monotonic timer where possible, and a calendar schedule should use wall
+clock time plus a configured timezone. The latter is necessary for DST changes
+and for 00:00 schedules.
+
+### Calendar grammar
+
+The calendar form is:
+
+```text
+[Year/Month/Day] [HH:MM:SS]
+```
+
+Both the date and clock fields are optional, but a bare `*` or an omitted
+clock may not become a hidden special case. The practical forms are:
+
+```text
+00:00:00       every day at midnight
+2:*:0          every day at 02:00:00, 02:01:00, ... 02:59:00
+15:10:*        every day during minute 15:10, one run per second
+*/*/1          every second on the first day of every month
+*/*/31         every second on the 31st of months that have 31 days
+*/*/1 0:*:0    every minute during 00:00:00-00:59:00 on the first day
+               of every month
+```
+
+The date fields are year, month and day; the clock fields are hour, minute and
+second. A `*` means every value in that field. Numeric fields mean exact values.
+The slash in the date is a field separator, not a step operator. Therefore
+`*/1/*` is not the intended way to say "every month"; use `*/*/*` or omit the
+date part when all dates are wanted. This avoids the cron-like step ambiguity
+and keeps the grammar predictable.
+
+The implementation should accept the exact forms only:
+
+- `HH:MM:SS`, with date omitted.
+- `Y/M/D`, with clock omitted; omitted clock is treated as `*:*:*`, meaning
+  every second for matching dates.
+- `Y/M/D HH:MM:SS`, with both date and clock.
+
+Specific date-only schedules must use the normal calendar semantics. For
+example, `*/*/31` matches only months containing 31 days; February and 30-day
+months do not produce a run. Invalid calendar combinations such as month 13,
+day 32, hour 24 or minute 60 must fail at compile time. A year, when supplied,
+should be a four-digit exact year; there is no requirement for ranges or steps
+in this version.
+
+The examples `2:*:0` and `15:10:*` are deliberately different: a wildcard
+minute produces a run each minute, while a wildcard second produces a run each
+second. A specific time such as `00:00:00` is already a complete schedule and
+does not require a leading `*` or a separate start expression.
+
+### Safety and data-race policy
+
+The framework can automatically prevent a useful subset of scheduler problems:
+
+- **No overlap by default.** A job that is still running is skipped or
+  rescheduled as a single pending run, depending on the chosen policy. The
+  default should be skip-and-record, not an unbounded queue of ticks.
+- **Per-job process lock.** A reentrancy guard prevents the same schedule
+  invocation from running concurrently in one PHP/native worker.
+- **Distributed lease for multi-instance deployment.** The framework should
+  acquire a short-lived, renewable lease before starting a job that must have
+  one executor. A lease timeout is not a correctness mechanism by itself;
+  handlers must remain idempotent.
+- **Stable schedule identity.** The compiled schedule ID is based on provider
+  class and method, not a mutable source line number.
+- **Run context.** Pass a run ID, scheduled time, actual start time and timezone
+  to logs/tracing. Missed runs and skipped overlaps must be observable.
+- **Shutdown behaviour.** Stop accepting new ticks, let in-flight work finish
+  within a configured grace period and refuse to mark a run complete after a
+  forced termination.
+- **Clock/timezone validation.** Reject ambiguous or unsupported timezone
+  configuration at boot and record which timezone the calendar schedule uses.
+
+Developers still own application-level correctness. The framework cannot make
+every database operation safe:
+
+- Mutating the same row or aggregate concurrently requires database locks,
+  optimistic version checks or a single-writer workflow.
+- Work that is safe to retry needs an idempotency key or stable deduplication
+  key. An at-least-once scheduler can still execute a handler twice.
+- Mutable singleton fields should be avoided for request/run state. Provider
+  state shared by scheduled and request code must be concurrency-safe.
+- External side effects such as email, payment or third-party writes need their
+  own idempotency or deduplication boundary.
+- Long jobs need bounded transactions, progress checkpoints and explicit
+  cancellation boundaries.
+- A distributed lock protects only the scheduler's entry point; it does not
+  automatically serialize writes inside the handler.
+
+### Hard parts
+
+- Process lifetime and PHP-FPM separation; a scheduler must not start in every
+  request worker.
+- Multiple application instances, leader election and lease renewal.
+- DST, leap years, timezone changes and "31st of the month" semantics.
+- Millisecond precision and timer drift.
+- Catching up missed runs after downtime without flooding the application.
+- Overlap policies, cancellation, shutdown and at-least-once retry semantics.
+- Native/Rust timer and signal integration while still invoking the same PHP
+  provider method and dependency graph.
+
+**Size:** M/L. **Why it matters:** periodic application work becomes a
+framework primitive with compile-time validation, normal DI/provider behavior
+and operational semantics instead of a collection of fragile shell cron entries.
+
+---
+
 ## 6. Auth and session package with a compiled policy graph
 
 **Problem.** Auth is the other big reason teams pick a full-stack framework.

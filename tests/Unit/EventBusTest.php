@@ -58,6 +58,16 @@ final class EventBusTestMiddleware implements EventMiddleware
     }
 }
 
+final class EventBusTestReplacementMiddleware implements EventMiddleware
+{
+    public function __construct(private readonly object $replacement) {}
+
+    public function handle(object $event, \Closure $next): void
+    {
+        $next($this->replacement);
+    }
+}
+
 test('event bus dispatches exact event listeners in priority order', function (): void {
     $calls = [];
     $bus = new EventBus([
@@ -106,6 +116,23 @@ test('event bus middleware wraps dispatch and stoppable events stop propagation'
 
     assertSame(['first'], $calls);
     assertSame(['before', 'after'], $middleware->calls);
+});
+
+test('event bus middleware can replace the event passed to listeners', function (): void {
+    $calls = [];
+    $replacement = new EventBusTestStoppableEvent();
+    $middleware = new EventBusTestReplacementMiddleware($replacement);
+    $bus = new EventBus([
+        EventBusTestStoppableEvent::class => [
+            static function (object $event) use (&$calls, $replacement): void {
+                $calls[] = $event === $replacement ? 'replacement' : 'original';
+            },
+        ],
+    ], [$middleware]);
+
+    $bus->publish(new EventBusTestStoppableEvent());
+
+    assertSame(['replacement'], $calls);
 });
 
 test('command and query buses dispatch to exact typed handlers', function (): void {

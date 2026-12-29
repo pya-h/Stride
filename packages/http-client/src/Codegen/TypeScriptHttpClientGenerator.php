@@ -250,11 +250,9 @@ final class TypeScriptHttpClientGenerator
                     . '] = String(params.' . $ts . ');';
                 $headerLines[] = '      }';
             } elseif ($param['in'] === 'cookie') {
-                $headerLines[] = '      if (params.' . $ts . ' !== undefined && params.' . $ts . ' !== null) {';
-                $headerLines[] = '        headers[\'Cookie\'] = [headers[\'Cookie\'], '
-                    . json_encode(rawurlencode($wire) . '=', JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
-                    . ' + encodeURIComponent(String(params.' . $ts . '))].filter(Boolean).join(\'; \');';
-                $headerLines[] = '      }';
+                throw new InvalidArgumentException(
+                    "cookie parameters are not supported in generated TypeScript clients: {$wire}",
+                );
             }
         }
 
@@ -271,8 +269,14 @@ final class TypeScriptHttpClientGenerator
                 . "      if (queryString) url += (url.includes('?') ? '&' : '?') + queryString;\n";
         }
         $source .= "      const headers: Record<string, string> = { ...(await staticHeaders()) };\n"
-            . ($headerLines === [] ? '' : implode("\n", $headerLines) . "\n")
-            . '      const response = await options.transport.request({ method: ' . var_export($method, true)
+            . ($headerLines === [] ? '' : implode("\n", $headerLines) . "\n");
+        if ($body !== null) {
+            $source .= "      if (params.body !== undefined) {\n"
+                . "        const hasContentType = Object.keys(headers).some((key) => key.toLowerCase() === 'content-type');\n"
+                . "        if (!hasContentType) headers['Content-Type'] = 'application/json';\n"
+                . "      }\n";
+        }
+        $source .= '      const response = await options.transport.request({ method: ' . var_export($method, true)
             . ', url, headers' . ($body !== null ? ', body: params.body' : '') . " });\n"
             . "      if (response.status < 200 || response.status >= 300) throw new Error(`HTTP \${response.status}`);\n"
             . "      return response.body as {$returnType};\n"

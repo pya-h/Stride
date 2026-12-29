@@ -7,6 +7,7 @@ use Stride\HttpClient\Codegen\TypeScriptHttpClientGenerator;
 
 use function Stride\Tests\assertContains;
 use function Stride\Tests\assertSame;
+use function Stride\Tests\assertThrows;
 use function Stride\Tests\tempDirectory;
 use function Stride\Tests\test;
 
@@ -106,6 +107,40 @@ test('http client: TypeScript generator emits fetch and axios operation clients'
 
     $axios = (new TypeScriptHttpClientGenerator())->generate($document, 'axios')['api.ts'];
     assertContains('createAxiosTransport', $axios);
+});
+
+test('http client: TypeScript generator adds JSON content type and rejects browser cookie parameters', function (): void {
+    $document = [
+        'openapi' => '3.1.0',
+        'paths' => [
+            '/things' => [
+                'post' => [
+                    'operationId' => 'createThing',
+                    'requestBody' => [
+                        'required' => true,
+                        'content' => [
+                            'application/json' => ['schema' => ['type' => 'object']],
+                        ],
+                    ],
+                    'responses' => ['204' => ['description' => 'ok']],
+                ],
+            ],
+        ],
+    ];
+
+    $source = (new TypeScriptHttpClientGenerator())->generate($document)['api.ts'];
+    assertContains("headers['Content-Type'] = 'application/json'", $source);
+    assertContains("key.toLowerCase() === 'content-type'", $source);
+
+    $document['paths']['/things']['post']['parameters'] = [[
+        'name' => 'session',
+        'in' => 'cookie',
+        'required' => true,
+        'schema' => ['type' => 'string'],
+    ]];
+    assertThrows(\InvalidArgumentException::class, static function () use ($document): void {
+        (new TypeScriptHttpClientGenerator())->generate($document);
+    });
 });
 
 test('http client: generator binds DTO request bodies and optional query/header parameters', function (): void {

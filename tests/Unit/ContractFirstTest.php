@@ -81,6 +81,33 @@ test('contract-first: generator keeps DTO constructor parameters valid and binds
     assertContains('string $id', $controller);
 });
 
+test('contract-first: generator avoids path and body parameter name collisions', function (): void {
+    $document = [
+        'openapi' => '3.1.0',
+        'paths' => ['/things/{body}' => [
+            'post' => [
+                'operationId' => 'updateThing',
+                'parameters' => [[
+                    'name' => 'body',
+                    'in' => 'path',
+                    'required' => true,
+                    'schema' => ['type' => 'string'],
+                ]],
+                'requestBody' => [
+                    'required' => true,
+                    'content' => ['application/json' => ['schema' => ['type' => 'object']]],
+                ],
+                'responses' => ['204' => ['description' => 'ok']],
+            ],
+        ]],
+    ];
+
+    $controller = (new ContractGenerator())->generate($document, 'App\\Contract')['ContractController.php'];
+    assertContains('string $body2', $controller);
+    assertContains('Request $request', $controller);
+    assertContains("#[Post('/things/{body2}')]", $controller);
+});
+
 test('contract-first: verifier reports parameter and response drift', function (): void {
     $contract = [
         'openapi' => '3.1.0',

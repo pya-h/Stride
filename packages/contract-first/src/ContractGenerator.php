@@ -189,15 +189,19 @@ final class ContractGenerator
                 }
                 $handler = $this->uniqueName($handlerBase, $usedMethods);
 
+                $requestBody = $this->requestBodySchema($operation, $document, $context);
                 $usedVariables = [];
+                if ($requestBody !== null) {
+                    $usedVariables['body'] = true;
+                    $usedVariables['request'] = true;
+                }
                 $pathParameterVars = [];
                 foreach ($parameters as $parameter) {
                     if (($parameter['in'] ?? null) === 'path' && is_string($parameter['name'] ?? null)) {
-                        $pathParameterVars[$parameter['name']] = $this->phpIdentifier($parameter['name']);
+                        $variable = $this->uniqueName($this->phpIdentifier($parameter['name']), $usedVariables);
+                        $pathParameterVars[$parameter['name']] = $variable;
+                        $usedVariables[strtolower($variable)] = true;
                     }
-                }
-                foreach ($pathParameterVars as $variable) {
-                    $usedVariables[strtolower($variable)] = true;
                 }
 
                 $requiredArgs = [];
@@ -205,10 +209,7 @@ final class ContractGenerator
                 $pathTypes = [];
                 $bodyArg = null;
 
-                $requestBody = $this->requestBodySchema($operation, $document, $context);
                 if ($requestBody !== null) {
-                    $usedVariables['body'] = true;
-                    $usedVariables['request'] = true;
                     $bodyClass = $this->bodyDtoClass(
                         $requestBody['schema'],
                         $document,

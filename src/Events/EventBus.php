@@ -62,8 +62,8 @@ final class EventBus
             return;
         }
 
-        $next = function (object $_event) use ($event, $listeners): void {
-            $this->dispatch($event, $listeners);
+        $next = function (object $_event): void {
+            $this->dispatch($_event, $this->listenersFor($_event::class));
         };
         foreach (array_reverse($this->middleware) as $middleware) {
             $previous = $next;
