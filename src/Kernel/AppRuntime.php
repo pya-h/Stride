@@ -29,6 +29,12 @@ abstract class AppRuntime
         return null;
     }
 
+    /** @internal queue workers resolve build-validated handler dependencies here. */
+    public function resolveService(string $id): object
+    {
+        throw new \InvalidArgumentException('Service is not available in the compiled application: ' . $id);
+    }
+
     /** @param array<string, string|null> $params */
     abstract public function dispatch(int $route, Request $request, array $params): Response;
 

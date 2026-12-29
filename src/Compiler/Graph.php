@@ -52,4 +52,24 @@ final class Graph
 
     /** @var array<string, int> method + shape => route id */
     public array $shapes = [];
+
+    /** @return array<string, string> injectable type => worker-scoped implementation */
+    public function workerServiceTypes(): array
+    {
+        $types = [];
+        foreach ($this->services as $class => $service) {
+            if ($service->isWorker()) {
+                $types[$class] = $class;
+            }
+        }
+        foreach ($this->bindings as $type => $implementation) {
+            if (($this->services[$implementation] ?? null)?->isWorker()) {
+                $types[$type] = $implementation;
+            }
+        }
+        $types[\Stride\Config\Config::class] = \Stride\Config\Config::class;
+        ksort($types);
+
+        return $types;
+    }
 }

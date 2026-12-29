@@ -199,6 +199,12 @@ final class Application
         return $this->app->queryBus();
     }
 
+    /** @internal queue workers resolve build-validated handler dependencies here. */
+    public function resolveService(string $id): object
+    {
+        return $this->app->resolveService($id);
+    }
+
     public function handle(Request $request): Response
     {
         $limit = (int) $this->config->get('http.max_body_bytes', 1_048_576);

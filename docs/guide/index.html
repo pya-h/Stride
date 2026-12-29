@@ -1032,7 +1032,7 @@ final class AppModule {}</code></pre>
         </ul>
         <h3>Where it is not (yet)</h3>
         <ul>
-          <li>No auth, queues, events, mail or admin UI in core. Bring your own or add packages.</li>
+          <li>No auth, sessions, mail or admin UI in core. Events/CQRS are built in; typed jobs are available through optional <code>stride/queue</code>.</li>
           <li>The ORM is intentionally small: two relation kinds in v1, no cascade or nested eager loading.</li>
           <li>The ecosystem is new. Laravel and Symfony have years of packages and hiring pools.</li>
           <li>Native worker mode is experimental; FPM is the supported default.</li>
@@ -1120,20 +1120,26 @@ final class AppModule {}</code></pre>
             <div class="idea__head">
               <h3><span class="idea__num">05</span> Typed queue package with build-time job metadata</h3>
               <span class="pill">Size L</span>
-              <span class="pill">Planned</span>
+              <span class="pill">Implemented: database + in-memory</span>
             </div>
-            <p><strong>Problem.</strong> Queues are the most common reason teams reach for Laravel or Symfony. Stride currently has nothing.</p>
-            <p><strong>Idea.</strong> <code>stride/queue</code> with job classes, compile-time payload contracts and pluggable drivers: database, Redis, SQS and a synchronous in-memory driver for tests. The compiler validates serialisation shape and retry policy.</p>
-            <p><strong>Effect.</strong> Turns Stride from "API core" into a plausible default for small product backends.</p>
+            <p><strong>Implemented.</strong> Optional <code>stride/queue</code> provides compiled payload metadata, worker-scoped handler DI, a PDO database driver, an in-memory test driver, retries, backoff, leases and persistent failed rows. Delivery is at least once; handlers must be idempotent around repeatable side effects.</p>
             <div class="code-block">
-              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">job</span></div>
+              <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">job and worker</span></div>
               <pre><code>#[Job(tries: 3, backoff: [1, 5, 30], queue: 'mail')]
-  final readonly class SendWelcomeEmail
-  {
-      public function __construct(public int $userId) {}
-      public function handle(Mailer $mailer): void { /* … */ }
-  }</code></pre>
+final readonly class SendWelcomeEmail
+{
+    public function __construct(public int $userId) {}
+    public function handle(Mailer $mailer): void
+    {
+        $mailer->sendWelcome($this->userId);
+    }
+}
+
+stride build
+stride queue:install
+stride queue:work --queue mail --once</code></pre>
             </div>
+            <p>Build config registers <code>QueueMetadataGenerator</code> and <code>QueueCommandProvider</code>, and the module binds <code>QueueDriver</code> to <code>DatabaseQueueDriver</code>. JSON payloads support required public readonly scalar fields, JSON-safe arrays, backed enums, <code>DateTimeImmutable</code> and nested readonly DTOs. Redis and SQS adapters are deferred because no Redis extension or verified SQS client/runtime is installed.</p>
           </article>
           <article class="idea">
             <div class="idea__head">
@@ -1376,7 +1382,8 @@ final class AppModule {}</code></pre>
               <tr><td>Database</td><td>Raw PDO, schema builder, PHP and SQL migrations. MySQL/PostgreSQL dialects unit-tested; SQLite live-verified.</td></tr>
               <tr><td>ORM</td><td>ManyToOne/OneToMany, batched eager loading, generated typed client, diff migrations for create/add.</td></tr>
               <tr><td>Cache / log</td><td>Array, file, APCu, Redis; error_log, stream, JSON. APCu/Redis require their extensions.</td></tr>
-              <tr><td>Not in core</td><td>Auth, queues, events, mail, admin, many-to-many, cascades, nested eager loading, type-changing migrations.</td></tr>
+              <tr><td>Queues</td><td>Optional package: compiled typed jobs, PDO and in-memory drivers, at-least-once retries. Redis/SQS adapters deferred.</td></tr>
+              <tr><td>Not in core</td><td>Auth, sessions, mail, admin, many-to-many, cascades, nested eager loading, type-changing migrations.</td></tr>
             </tbody>
           </table>
         </div>

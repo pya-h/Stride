@@ -340,6 +340,26 @@ PHP;
         $lines[] = '    }';
         $lines[] = '';
 
+        $lines[] = '    public function resolveService(string $id): object';
+        $lines[] = '    {';
+        $lines[] = '        return match ($id) {';
+        foreach ($this->graph->workerServiceTypes() as $type => $implementation) {
+            if ($implementation === \Stride\Config\Config::class) {
+                $getter = '$this->config';
+            } else {
+                $service = $this->graph->services[$implementation];
+                $property = $this->serviceProperties[$implementation];
+                $getter = $service->lazy || isset($this->lazyControllers[$implementation])
+                    ? '$this->get' . ucfirst($property) . '()'
+                    : '$this->' . $property;
+            }
+            $lines[] = '            \\' . $type . '::class => ' . $getter . ',';
+        }
+        $lines[] = '            default => throw new \\InvalidArgumentException(\'Service is not available in the compiled application: \' . $id),';
+        $lines[] = '        };';
+        $lines[] = '    }';
+        $lines[] = '';
+
         if (isset($this->graph->services[\Stride\Events\EventBus::class])) {
             $lines[] = '    public function eventBus(): \\Stride\\Events\\EventBus';
             $lines[] = '    {';

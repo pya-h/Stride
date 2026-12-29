@@ -23,7 +23,7 @@ use Stride\Version\Version;
 use Throwable;
 
 /**
- * @phpstan-type CliOptions array{command: ?string, argument: ?string, root: ?string, check: bool, json: bool, boot: bool, force: bool, incremental: bool, engine: ?string, host: string, port: int, workers: int, output: ?string, path: ?string, array: bool, openapi: ?string, namespace: ?string, target: ?string, mode: ?string, error: ?string}
+ * @phpstan-type CliOptions array{command: ?string, argument: ?string, root: ?string, check: bool, json: bool, boot: bool, force: bool, incremental: bool, once: bool, engine: ?string, host: string, port: int, workers: int, output: ?string, path: ?string, array: bool, openapi: ?string, namespace: ?string, target: ?string, mode: ?string, queue: string, sleep: int, max_jobs: ?int, lease: int, error: ?string}
  */
 final class Console
 {
@@ -134,6 +134,7 @@ final class Console
             'boot' => false,
             'force' => false,
             'incremental' => false,
+            'once' => false,
             'engine' => null,
             'host' => '127.0.0.1',
             'port' => 8080,
@@ -145,6 +146,10 @@ final class Console
             'namespace' => null,
             'target' => null,
             'mode' => null,
+            'queue' => 'default',
+            'sleep' => 1,
+            'max_jobs' => null,
+            'lease' => 60,
             'error' => null,
         ];
 
@@ -171,6 +176,10 @@ final class Console
                 $result['incremental'] = true;
                 continue;
             }
+            if ($arg === '--once') {
+                $result['once'] = true;
+                continue;
+            }
             if ($arg === '--array') {
                 $result['array'] = true;
                 continue;
@@ -179,7 +188,7 @@ final class Console
                 $result['command'] = 'help';
                 continue;
             }
-            if ($arg === '--root' || $arg === '--engine' || $arg === '--host' || $arg === '--port' || $arg === '--workers' || $arg === '--output' || $arg === '--out' || $arg === '--path' || $arg === '--openapi' || $arg === '--namespace' || $arg === '--target' || $arg === '--mode') {
+            if ($arg === '--root' || $arg === '--engine' || $arg === '--host' || $arg === '--port' || $arg === '--workers' || $arg === '--output' || $arg === '--out' || $arg === '--path' || $arg === '--openapi' || $arg === '--namespace' || $arg === '--target' || $arg === '--mode' || $arg === '--queue' || $arg === '--sleep' || $arg === '--max-jobs' || $arg === '--lease') {
                 if (!isset($args[$i + 1])) {
                     $result['error'] = $arg . ' needs a value';
 
@@ -220,6 +229,15 @@ final class Console
         }
         if ($result['workers'] < 1) {
             $result['error'] = 'workers must be at least 1';
+        }
+        if ($result['sleep'] < 1) {
+            $result['error'] = 'sleep must be at least 1 second';
+        }
+        if ($result['max_jobs'] !== null && $result['max_jobs'] < 1) {
+            $result['error'] = 'max-jobs must be at least 1';
+        }
+        if ($result['lease'] < 1) {
+            $result['error'] = 'lease must be at least 1 second';
         }
 
         return $result;
@@ -264,6 +282,18 @@ final class Console
                 break;
             case 'mode':
                 $result['mode'] = $value;
+                break;
+            case 'queue':
+                $result['queue'] = $value;
+                break;
+            case 'sleep':
+                $result['sleep'] = (int) $value;
+                break;
+            case 'max-jobs':
+                $result['max_jobs'] = (int) $value;
+                break;
+            case 'lease':
+                $result['lease'] = (int) $value;
                 break;
             default:
                 $result['error'] = 'unknown option --' . $name;
@@ -1836,6 +1866,11 @@ final class Console
           --array           With env:gen: emit a nested PHP array
           --force           With new: scaffold into a non-empty directory
           --incremental     With build: skip the compile when sources are unchanged
+          --once            With queue:work: process at most one available job
+          --queue <name>    With queue:work: queue name (default: default)
+          --max-jobs <n>    With queue:work: stop after n jobs
+          --sleep <seconds> With queue:work: idle polling delay (default: 1)
+          --lease <seconds> With queue:work: job visibility lease (default: 60)
         TEXT;
         echo "\n";
 

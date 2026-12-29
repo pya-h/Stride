@@ -42,7 +42,9 @@
             "Stride\\Cache\\": "packages/cache/src/",
             "Stride\\Log\\": "packages/log/src/",
             "Stride\\Orm\\": "packages/orm/src/",
-            "Example\\Orm\\": "examples/orm/app/"
+            "Stride\\Queue\\": "packages/queue/src/",
+            "Example\\Orm\\": "examples/orm/app/",
+            "Example\\Queue\\": "examples/queue/app/"
         }
     },
     "bin": [
@@ -67,6 +69,7 @@
         "stride/log": "PSR-3 logging support (optional package: packages/log)",
         "stride/orm": "Small ORM with entities, typed repositories and a generated client (optional package: packages/orm)",
         "stride/http-client": "Typed PHP clients generated from OpenAPI documents (optional package: packages/http-client)",
-        "stride/contract-first": "Generate and verify Stride applications from OpenAPI contracts (optional package: packages/contract-first)"
+        "stride/contract-first": "Generate and verify Stride applications from OpenAPI contracts (optional package: packages/contract-first)",
+        "stride/queue": "Typed jobs, compile-time payload contracts and queue workers (optional package: packages/queue)"
     }
 }

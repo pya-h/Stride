@@ -89,8 +89,9 @@ Assumptions:
   whole point is to remove per-request boot.
 
 **These are not apples-to-apples for full applications.** Laravel and Symfony include ORM,
-auth, queues, events and much more. Stride is an API core. A fair end-to-end test must use
-the same features on every side; §6 explains why that usually shrinks the gap.
+auth, queue integrations and much more. Stride is an API core with optional ORM and queue
+packages and built-in event/CQRS primitives. A fair end-to-end test must use the same
+features on every side; §6 explains why that usually shrinks the gap.
 
 ---
 
@@ -238,8 +239,8 @@ What the columns mean:
   Laravel and Symfony carry a container and many services.
 - **Type safety:** how much the framework helps catch wiring and DTO mistakes before runtime.
   Stride's compiler is the differentiator here.
-- **Built-ins:** ORM, auth, queues, mail, events, validation. Stride intentionally has almost
-  none of this; those become packages.
+- **Built-ins:** ORM, auth, queue integrations, mail, events, validation. Stride keeps the
+  core lean; typed queues and the ORM are optional packages, while events/CQRS are built in.
 - **Ops simplicity:** how easy it is to deploy and operate. FPM + plain PHP is the easiest;
   Swoole/RoadRunner add process management, extensions and state-leak risks.
 - **Maturity:** production history, edge cases, docs. Stride has none yet; this is the

@@ -188,32 +188,89 @@ between "controller calls service" and a full message-broker stack.
 
 ## 5. Typed queue package with build-time job metadata
 
-**Problem.** Queues are the most common reason teams reach for Laravel or
-Symfony. Stride currently has nothing.
+**Status: implemented in `packages/queue` for database and in-memory drivers.
+Redis and SQS adapters remain deferred.**
 
-**Idea.** `stride/queue` with job classes, compile-time payload contracts and
-pluggable drivers: database, Redis, SQS and a synchronous in-memory driver for
-tests. Jobs are plain classes with a `handle()` method; the compiler validates
-serialisation shape and retry policy.
+**Problem.** Durable background work needs reliable persistence, bounded retries
+and the same typed application services used by synchronous code, without
+adding queue work to the HTTP request path unless the application dispatches it.
 
-**Shape.**
+**Implementation.** `stride/queue` provides immutable job classes, compile-time
+payload metadata, the `Queue` producer API, a `QueueDriver` extension point, a
+PDO-backed database driver and an in-memory driver for deterministic tests. The
+metadata generator validates job shape, retry policy and worker-scoped
+`handle()` dependencies during `stride build`. Workers resolve dependencies
+from the already-compiled Stride application graph; no second container or
+request-scoped services are created.
 
 ```php
+use Stride\Queue\Attributes\Job;
+
 #[Job(tries: 3, backoff: [1, 5, 30], queue: 'mail')]
 final readonly class SendWelcomeEmail
 {
     public function __construct(public int $userId) {}
-    public function handle(Mailer $mailer): void { /* … */ }
+
+    public function handle(Mailer $mailer): void
+    {
+        $mailer->sendWelcome($this->userId);
+    }
 }
 ```
 
-`queue:work` runs under FPM-adjacent CLI workers or the native worker. The
-compiler rejects unserialisable properties (resources, closures) and
-unregistered handlers.
+Add `Stride\Queue\Compiler\QueueMetadataGenerator` to `generators` and
+`Stride\Queue\Cli\QueueCommandProvider` to `cli.providers`. Bind
+`QueueDriver::class` to `DatabaseQueueDriver::class` in a module, install the
+queue table with `stride queue:install`, and build before workers start:
 
-**Hard parts.** Serialisation of typed DTOs/enums/datetimes, graceful shutdown,
-visibility timeouts, idempotency, and a driver contract that is honest about
-at-least-once delivery.
+```bash
+stride build
+stride queue:install
+stride queue:work --queue mail
+```
+
+Payloads use JSON, never PHP `serialize()` or `unserialize()`. Required public
+readonly constructor-promoted fields may be scalars, JSON-safe arrays, backed
+enums, `DateTimeImmutable`, or recursively nested final readonly DTOs. Array
+contents are checked at dispatch because PHP's `array` type carries no element
+schema. Jobs must be final readonly classes with no parent class; their
+`handle()` method must be public, non-static and return `void`. Dependencies
+must be registered worker-scoped services or bindings. Queue delivery is
+**at least once**: a crash after a side effect but before ack can repeat that
+side effect. Use idempotency keys and transactions/outbox patterns where
+needed. Visibility leases should exceed expected job runtime; lease renewal is
+not implemented.
+
+The database driver stores ready, reserved and failed rows in
+`stride_queue_jobs`; exhausted jobs remain there with attempt count and last
+error. `--once`, `--max-jobs`, `--sleep` and `--lease` bound worker behavior.
+The in-memory driver is process-local and intended for tests; it does not
+provide durable cross-process delivery.
+
+Queue dispatch adds JSON encoding and one database insert only where an
+application explicitly dispatches a job; unrelated HTTP requests are unchanged.
+Workers poll outside request handling, with a one-second default idle sleep.
+The database reservation path is correctness-oriented and has not been
+throughput-benchmarked, so measure with the target database, payload size and
+worker concurrency before production sizing. The Rust HTTP transport path is
+unchanged.
+
+The compiled job class and payload fields form the queue schema. Keep job class
+names, constructor field names and field types compatible until pending messages
+have drained; payload versioning and upcasters are not implemented. An
+incompatible deployment makes old payloads fail hydration and eventually enter
+the failed state.
+
+**Deferred adapters.** Redis is not installed in the verified development
+runtime, and no SQS client or cloud semantics are configured. The driver
+contract leaves room for them, but adding unverified adapters would overstate
+visibility, retry, redrive and acknowledgement guarantees. The native Rust
+engine remains the HTTP transport; queue jobs run in PHP CLI workers so their
+PHP handlers and compiled DI services execute normally.
+
+**Hard parts.** Typed serialization, graceful shutdown, visibility timeouts,
+idempotency, and a driver contract that is honest about at-least-once delivery
+remain operational concerns even with compile-time metadata.
 
 **Size:** L. **Why it matters:** turns Stride from "API core" into a plausible
 default for small product backends.

@@ -17,6 +17,7 @@ required: without `vendor/autoload.php` the framework falls back to its own auto
 | [`orm/`](orm/) | Optional `stride/orm` package: entities, generated typed client, relations and migrations (SQLite). |
 | [`cache/`](cache/) | Optional `stride/cache` package: in-memory `ArrayCache` wired through DI. |
 | [`log/`](log/) | Optional `stride/log` package: PSR-3 `ErrorLogLogger` wired through DI. |
+| [`queue/`](queue/) | Optional `stride/queue`: compiled typed job metadata, handler DI, retries and the PDO queue driver. |
 
 Build and check any example with the repository CLI:
 

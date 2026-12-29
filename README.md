@@ -38,7 +38,8 @@ app), `tasks` (a multi-module REST API), `testing` (a `TestClient` suite), `stre
 (SSE, streams and conditional GET), `lifecycle` (request scope, scoped middleware, CORS)
 `lazy` (deferred providers), `database` (optional `stride/db` package), `orm`
 (optional `stride/orm` package: entities + generated client), `cache`
-(optional `stride/cache` package) and `log` (optional `stride/log` package). See
+(optional `stride/cache` package), `log` (optional `stride/log` package) and
+`queue` (optional `stride/queue` package: compiled typed jobs and a PDO worker). See
 [`examples/README.md`](examples/README.md).
 
 ## CLI
@@ -60,6 +61,8 @@ app), `tasks` (a multi-module REST API), `testing` (a `TestClient` suite), `stre
 | `stride config:dump` | Print resolved config as dot paths with sensitive keys masked (`--json` for JSON) |
 | `stride doctor` | PHP version, opcache, artifact, permissions and env-key audit |
 | `stride events:work [limit]` | Process one database-outbox batch through the generated event bus (requires `stride/db`) |
+| `stride queue:install` | Create the optional database queue table and ready-job index |
+| `stride queue:work` | Run queued jobs (`--queue`, `--once`, `--max-jobs`, `--sleep`, `--lease`) |
 
 Run `stride --help` for the full option list, including `--engine php|auto|native`.
 
@@ -104,6 +107,10 @@ Run `stride --help` for the full option list, including `--engine php|auto|nativ
   ordering and opt-in middleware. `stride/db` adds transactional outbox storage,
   retries, poison handling and `events:work`; Redis Streams publication is
   available through the optional broker adapter.
+- **Typed queues (optional `stride/queue`)**: compile-time job payload and
+  handler checks, JSON-safe scalar/enum/datetime/DTO payloads, a PDO database
+  driver, an in-memory test driver, bounded retry/backoff, leases and persistent
+  failed-message records. Redis and SQS adapters are not included yet.
 
 ### Events and CQRS usage
 

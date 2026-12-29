@@ -2518,6 +2518,7 @@ final class Compiler
             config: $this->config,
             discovered: array_values($this->graph->discovered),
             diagnostics: $this->diagnostics,
+            serviceTypes: $this->graph->workerServiceTypes(),
         );
 
         foreach ($generators as $generatorClass) {

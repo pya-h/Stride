@@ -1051,8 +1051,10 @@ container.
 - No templating. Stride is a backend/API framework; return JSON or a `Response`.
 - No PSR-7 request/response in the core. Adapters live in `Stride\Packages\Psr7`.
 - No file uploads/multipart parsing in 1.0.
-- No queues, cron or WebSockets. Streaming and SSE are implemented and opt-in
-  (`Response::stream`, `::streamFile`, `::sse`); the worker drains streams buffered.
+- No queue or scheduler in core. The optional `stride/queue` package provides
+  typed jobs and database/in-memory drivers; scheduler support remains planned.
+  Streaming and SSE are implemented and opt-in (`Response::stream`,
+  `::streamFile`, `::sse`); the worker drains streams buffered.
 - No runtime reflection, no facades, no service locator, no annotations.
 - No runtime module registration or dynamic provider graphs.
 
