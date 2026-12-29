@@ -63,6 +63,7 @@ app), `tasks` (a multi-module REST API), `testing` (a `TestClient` suite), `stre
 | `stride events:work [limit]` | Process one database-outbox batch through the generated event bus (requires `stride/db`) |
 | `stride queue:install` | Create the optional database queue table and ready-job index |
 | `stride queue:work` | Run queued jobs (`--queue`, `--once`, `--max-jobs`, `--sleep`, `--lease`) |
+| `stride schedule:work` | Run compiled `#[Every]` methods in a dedicated PHP CLI process |
 
 Run `stride --help` for the full option list, including `--engine php|auto|native`.
 
@@ -74,8 +75,9 @@ Run `stride --help` for the full option list, including `--engine php|auto|nativ
   Reflection is used only in `src/Compiler`, never at runtime.
 - **NestJS-style model**: `Module`, `Controller`, `Provider`, `Middleware`,
   `ExceptionHandler`, DTOs and attributes: `Get`, `Post`, `Put`, `Patch`, `Delete`,
-  `Body`, `Query`, `Header`, `Provider`, `Optional`, `Returns`, `Throws`, `Name`,
-  `Version`, `Cache`, `Deprecated`. `Response` is a deprecated alias for `Returns`.
+  `Body`, `Query`, `Header`, `Provider`, `Every`, `Optional`, `Returns`, `Throws`,
+  `Name`, `Version`, `Cache`, `Deprecated`. `Response` is a deprecated alias for
+  `Returns`.
 - **DI inference**: constructor graph, single-implementation binding inference,
   explicit `bindings:` winning, request-scoped providers (injectable as handler
   parameters, memoized per request), lazy providers, module imports/exports, and
@@ -111,6 +113,11 @@ Run `stride --help` for the full option list, including `--engine php|auto|nativ
   handler checks, JSON-safe scalar/enum/datetime/DTO payloads, a PDO database
   driver, an in-memory test driver, bounded retry/backoff, leases and persistent
   failed-message records. Redis and SQS adapters are not included yet.
+- **Service scheduling**: compile-time validated `#[Every]` duration and
+  calendar schedules invoke worker-scoped providers through the generated app
+  graph. `stride schedule:work` runs serially with monotonic interval timers,
+  timezone-aware calendar matching and `ScheduleRunContext`; distributed leases
+  and persistent retries/history are not included yet.
 
 ### Events and CQRS usage
 
@@ -193,6 +200,8 @@ See each package README for install, config and wiring.
   HTML walkthrough: quickstart, core concepts, optional packages, the native
   engine and measured benchmarks. Open the file in a browser.
 - [`docs/EXAMPLES.md`](docs/EXAMPLES.md) — code-first examples.
+- [`docs/SCHEDULING.md`](docs/SCHEDULING.md) — scheduled provider methods,
+  expression grammar, timezone behavior and deployment safety.
 - [`docs/IDEAS.md`](docs/IDEAS.md) — large, unshipped framework ideas.
 - [`docs/bench/COMPARISON.md`](docs/bench/COMPARISON.md) — the measured-vs-modeled
   split for framework comparisons, with caveats.
@@ -222,7 +231,7 @@ examples/            focused example apps (hello, tasks, testing, streaming,
 packages/            optional packages (db, orm, cache, log)
 ext/                 Rust workspace: stride-core (router), stride-ext (PHP extension),
                      stride-http (worker HTTP/1.1 parser and loop)
-docs/                guide/ (HTML guide), EXAMPLES.md, IDEAS.md,
+docs/                guide/ (HTML guide), EXAMPLES.md, SCHEDULING.md, IDEAS.md,
                      bench/COMPARISON.md
 root config         phpunit.xml.dist, phpstan.neon, .php-cs-fixer.php, .github/
 .stuff/              private planning notes (never committed)

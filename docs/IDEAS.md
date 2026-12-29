@@ -280,6 +280,15 @@ default for small product backends.
 
 ## 5-2. Service scheduling with `#[Every]`
 
+**Status: implemented for a dedicated single-process PHP CLI worker.**
+`#[Every]` methods are compile-time validated and emitted into the generated
+application, then invoked through the existing worker-scoped provider graph by
+`stride schedule:work`. Duration and calendar expressions, timezone selection,
+run context, serial execution and graceful stop handling are implemented.
+Distributed leases, persistent run history/retries and hosting from the Rust
+native HTTP loop remain deferred; deployment and correctness boundaries are
+documented in `docs/SCHEDULING.md`.
+
 **Problem.** A framework should be able to run periodic application work
 without making every job a shell command, an external cron entry or a separate
 object graph. Scheduled work still needs the application's real services,
@@ -423,26 +432,31 @@ does not require a leading `*` or a separate start expression.
 
 ### Safety and data-race policy
 
-The framework can automatically prevent a useful subset of scheduler problems:
+Implemented safety behavior:
 
-- **No overlap by default.** A job that is still running is skipped or
-  rescheduled as a single pending run, depending on the chosen policy. The
-  default should be skip-and-record, not an unbounded queue of ticks.
-- **Per-job process lock.** A reentrancy guard prevents the same schedule
-  invocation from running concurrently in one PHP/native worker.
-- **Distributed lease for multi-instance deployment.** The framework should
-  acquire a short-lived, renewable lease before starting a job that must have
-  one executor. A lease timeout is not a correctness mechanism by itself;
-  handlers must remain idempotent.
+- **Serial execution per worker.** A single worker never runs two handlers at
+  once. A slow handler blocks later due work; missed interval ticks are skipped,
+  not accumulated in an unbounded pending queue.
+- **Same-host singleton guard.** A non-blocking file lock prevents a second
+  worker using the same application root on that host. It is not a
+  cross-host lease and is not treated as one.
 - **Stable schedule identity.** The compiled schedule ID is based on provider
   class and method, not a mutable source line number.
 - **Run context.** Pass a run ID, scheduled time, actual start time and timezone
-  to logs/tracing. Missed runs and skipped overlaps must be observable.
-- **Shutdown behaviour.** Stop accepting new ticks, let in-flight work finish
-  within a configured grace period and refuse to mark a run complete after a
-  forced termination.
-- **Clock/timezone validation.** Reject ambiguous or unsupported timezone
-  configuration at boot and record which timezone the calendar schedule uses.
+  to handlers. Handler failures are written to STDERR while the worker remains
+  alive.
+- **Shutdown behaviour.** SIGINT/SIGTERM stop new ticks and allow the current
+  synchronous handler to finish when `ext-pcntl` is available. There is no
+  configurable grace period; forced termination can interrupt work.
+- **Clock/timezone validation.** Calendar timezone configuration accepts named
+  timezone identifiers and records the selected timezone in run context.
+
+**Deferred safety capabilities.** There is no cross-host or cross-replica
+lease yet. Until a verified lease backend exists, deployments must enable the
+schedule worker on only one replica. There is also no persistent run ledger,
+automatic retry, missed-run replay, native-loop integration or configurable shutdown grace.
+These limits matter: a process-local serial loop cannot prevent duplicate work
+across replicas.
 
 Developers still own application-level correctness. The framework cannot make
 every database operation safe:
@@ -457,8 +471,8 @@ every database operation safe:
   own idempotency or deduplication boundary.
 - Long jobs need bounded transactions, progress checkpoints and explicit
   cancellation boundaries.
-- A distributed lock protects only the scheduler's entry point; it does not
-  automatically serialize writes inside the handler.
+- A future distributed lock would protect only the scheduler's entry point; it
+  would not automatically serialize writes inside the handler.
 
 ### Hard parts
 

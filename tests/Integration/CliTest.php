@@ -374,6 +374,7 @@ test('stride env:gen writes typed config/env.php and prints the classmap hint', 
     assertContains('--path', $help['stdout']);
     assertContains('--out', $help['stdout']);
     assertContains('--array', $help['stdout']);
+    assertContains('schedule:work', $help['stdout']);
 });
 
 test('stride env:gen --array honours --path and --out', function (): void {

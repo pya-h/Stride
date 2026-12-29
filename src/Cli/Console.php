@@ -19,6 +19,7 @@ use Stride\Config\Env;
 use Stride\Config\EnvFile;
 use Stride\Engine\Engines;
 use Stride\Engine\NativeEngine;
+use Stride\Scheduler\Scheduler;
 use Stride\Version\Version;
 use Throwable;
 
@@ -77,6 +78,7 @@ final class Console
             'doctor' => fn (): int => self::doctor($root, $config),
             'dev' => fn (): int => self::dev($root, $config, $parsed),
             'serve' => fn (): int => self::serve($root, $config, $parsed),
+            'schedule:work' => fn (): int => self::scheduleWork($root, $config),
             'openapi' => fn (): int => self::openapi($root, $config, $parsed),
             'env:gen' => fn (): int => self::envGen($root, $config, $parsed),
             'config:dump' => fn (): int => self::configDump($config, $parsed),
@@ -1419,6 +1421,86 @@ final class Console
     }
 
     /** @param array<string, mixed> $config */
+    private static function scheduleWork(string $root, array $config): int
+    {
+        $module = $config['app_module'] ?? null;
+        if (!is_string($module) || $module === '') {
+            fwrite(STDERR, "error: config/app.php must set 'app_module' for schedule:work\n");
+
+            return 2;
+        }
+        if (!is_dir($root . '/var/cache/stride')) {
+            fwrite(STDERR, "error: compiled Stride artifact not found; run stride build first\n");
+
+            return 1;
+        }
+        $schedulerConfig = $config['scheduler'] ?? [];
+        if (!is_array($schedulerConfig)) {
+            fwrite(STDERR, "error: scheduler configuration must be an array\n");
+
+            return 2;
+        }
+        $timezoneName = $schedulerConfig['timezone'] ?? 'UTC';
+        if (!is_string($timezoneName) || $timezoneName === '') {
+            fwrite(STDERR, "error: scheduler.timezone must be a named timezone string\n");
+
+            return 2;
+        }
+
+        try {
+            $timezone = Scheduler::timezone($timezoneName);
+            $lockPath = $root . '/var/cache/stride/schedule-worker.lock';
+            $lock = @fopen($lockPath, 'c');
+            if ($lock === false) {
+                throw new \RuntimeException('Unable to open scheduler lock file: ' . $lockPath);
+            }
+            if (!flock($lock, LOCK_EX | LOCK_NB)) {
+                fclose($lock);
+                fwrite(STDERR, "error: another schedule:work process holds this application's local scheduler lock\n");
+
+                return 1;
+            }
+            $running = true;
+            try {
+                self::installScheduleSignalHandlers($running);
+                $application = Application::create($module, root: $root);
+                $tasks = $application->scheduledTasks();
+                if ($tasks === []) {
+                    fwrite(STDERR, "error: no compiled #[Every] methods found; register worker-scoped providers and rebuild\n");
+
+                    return 1;
+                }
+                echo 'schedule worker started: ' . count($tasks) . ' tasks timezone=' . $timezone->getName() . " (Ctrl-C to stop)\n";
+                (new Scheduler())->run($tasks, $timezone, static function () use (&$running): bool {
+                    return $running;
+                });
+                echo "schedule worker stopped\n";
+                return 0;
+            } finally {
+                flock($lock, LOCK_UN);
+                fclose($lock);
+            }
+        } catch (Throwable $error) {
+            fwrite(STDERR, 'error: ' . $error->getMessage() . "\n");
+
+            return 1;
+        }
+    }
+
+    private static function installScheduleSignalHandlers(bool &$running): void
+    {
+        if (!function_exists('pcntl_async_signals') || !function_exists('pcntl_signal')) {
+            return;
+        }
+        pcntl_async_signals(true);
+        $stop = static function () use (&$running): void {
+            $running = false;
+        };
+        pcntl_signal(SIGINT, $stop);
+        pcntl_signal(SIGTERM, $stop);
+    }
+
+    /** @param array<string, mixed> $config */
     /** @var array<string, array{0: int, 1: int, 2: string}> path => [mtime, size, sha1] */
     private static array $sourceHashCache = [];
 
@@ -1822,6 +1904,7 @@ final class Console
           new <dir>         Scaffold a project from the bundled skeleton
           dev               Build and serve with php -S, rebuilding on change
           serve             Serve with the experimental native worker (needs the stride extension)
+          schedule:work     Run compiled #[Every] methods in a dedicated CLI worker
           openapi           Emit a deterministic OpenAPI 3.1 document from the graph
           env:gen           Generate typed env accessors from .env
           config:dump       Print the resolved config with sensitive keys masked

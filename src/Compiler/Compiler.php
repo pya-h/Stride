@@ -18,6 +18,7 @@ use Stride\Attributes\Controller;
 use Stride\Attributes\Delete;
 use Stride\Attributes\Deprecated;
 use Stride\Attributes\Event;
+use Stride\Attributes\Every;
 use Stride\Attributes\Get;
 use Stride\Attributes\Header;
 use Stride\Attributes\Listener;
@@ -39,6 +40,8 @@ use Stride\Attributes\Version;
 use Stride\Http\ExceptionHandler;
 use Stride\Http\MiddlewareInterface;
 use Stride\Http\RequestLifecycle;
+use Stride\Scheduler\ScheduleExpression;
+use Stride\Scheduler\ScheduleRunContext;
 use Stride\Validation\Attributes\Email;
 use Stride\Validation\Attributes\In;
 use Stride\Validation\Attributes\Max;
@@ -189,6 +192,7 @@ final class Compiler
         $this->materializeProviders();
         $this->applyAutoLazy();
         $this->resolveAllServices();
+        $this->discoverScheduledMethods();
         $this->buildUrls();
         $this->checkUrlCalls();
         $this->sortRoutes();
@@ -410,6 +414,137 @@ final class Compiler
         }
 
         $this->connectBusServices();
+    }
+
+    private function discoverScheduledMethods(): void
+    {
+        foreach (array_keys($this->graph->discovered) as $class) {
+            if (!$this->classExists($class)) {
+                continue;
+            }
+            $reflection = new ReflectionClass($class);
+            if ($reflection->isInterface() || $reflection->isTrait()) {
+                continue;
+            }
+
+            foreach ($reflection->getMethods() as $method) {
+                if ($method->getDeclaringClass()->getName() !== $class) {
+                    continue;
+                }
+                $attribute = $this->attribute($method, Every::class);
+                if (!$attribute instanceof Every) {
+                    continue;
+                }
+
+                $service = $this->graph->services[$class] ?? null;
+                $file = $method->getFileName() ?: $reflection->getFileName() ?: null;
+                $line = $method->getStartLine() ?: $reflection->getStartLine() ?: null;
+                if ($service === null || $service->kind !== 'provider') {
+                    $this->diagnostics->error(
+                        '#[Every] method must belong to a registered provider: ' . $class . '::' . $method->getName(),
+                        $file,
+                        $line,
+                        'register the provider in a module and do not schedule controllers or middleware',
+                    );
+
+                    continue;
+                }
+                if (!$service->isWorker()) {
+                    $this->diagnostics->error(
+                        'request-scoped providers cannot contain #[Every] methods: ' . $class . '::' . $method->getName(),
+                        $file,
+                        $line,
+                        'use a worker-scoped provider and establish an explicit request or unit-of-work boundary',
+                    );
+
+                    continue;
+                }
+                if ($method->isConstructor() || $method->isDestructor() || str_starts_with($method->getName(), '__')) {
+                    $this->diagnostics->error(
+                        '#[Every] cannot target constructors, destructors, or magic methods: ' . $class . '::' . $method->getName(),
+                        $file,
+                        $line,
+                    );
+
+                    continue;
+                }
+                if (!$method->isPublic() || $method->isStatic() || $method->returnsReference()) {
+                    $this->diagnostics->error(
+                        '#[Every] methods must be public instance methods: ' . $class . '::' . $method->getName(),
+                        $file,
+                        $line,
+                    );
+
+                    continue;
+                }
+                $returnType = $method->getReturnType();
+                if (!$returnType instanceof ReflectionNamedType || $returnType->getName() !== 'void') {
+                    $this->diagnostics->error(
+                        '#[Every] methods must declare a void return type: ' . $class . '::' . $method->getName(),
+                        $file,
+                        $line,
+                    );
+
+                    continue;
+                }
+
+                $parameters = $method->getParameters();
+                $acceptsContext = false;
+                if (count($parameters) > 1) {
+                    $this->diagnostics->error(
+                        '#[Every] methods may accept no parameters or one ScheduleRunContext: ' . $class . '::' . $method->getName(),
+                        $file,
+                        $line,
+                    );
+
+                    continue;
+                }
+                if (count($parameters) === 1) {
+                    $parameter = $parameters[0];
+                    $parameterType = $parameter->getType();
+                    if (!$parameterType instanceof ReflectionNamedType
+                        || $parameterType->getName() !== ScheduleRunContext::class
+                        || $parameterType->allowsNull()
+                        || $parameter->isVariadic()
+                        || $parameter->isPassedByReference()) {
+                        $this->diagnostics->error(
+                            '#[Every] methods may accept only a ScheduleRunContext parameter: ' . $class . '::' . $method->getName(),
+                            $file,
+                            $line,
+                        );
+
+                        continue;
+                    }
+                    $acceptsContext = true;
+                }
+
+                try {
+                    ScheduleExpression::parse($attribute->expression);
+                } catch (\InvalidArgumentException $error) {
+                    $this->diagnostics->error(
+                        'invalid #[Every] expression on ' . $class . '::' . $method->getName() . ': ' . $error->getMessage(),
+                        $file,
+                        $line,
+                    );
+
+                    continue;
+                }
+
+                $this->graph->scheduledMethods[] = new ScheduledMethodDefinition(
+                    provider: $class,
+                    method: $method->getName(),
+                    expression: $attribute->expression,
+                    acceptsContext: $acceptsContext,
+                    file: $file,
+                    line: $line,
+                );
+            }
+        }
+
+        usort(
+            $this->graph->scheduledMethods,
+            static fn (ScheduledMethodDefinition $a, ScheduledMethodDefinition $b): int => $a->id() <=> $b->id(),
+        );
     }
 
     /** @param ReflectionClass<object> $listenerClass */

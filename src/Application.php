@@ -205,6 +205,12 @@ final class Application
         return $this->app->resolveService($id);
     }
 
+    /** @return list<\Stride\Scheduler\ScheduleTask> */
+    public function scheduledTasks(): array
+    {
+        return $this->app->scheduledTasks();
+    }
+
     public function handle(Request $request): Response
     {
         $limit = (int) $this->config->get('http.max_body_bytes', 1_048_576);

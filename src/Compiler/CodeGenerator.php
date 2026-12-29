@@ -360,6 +360,27 @@ PHP;
         $lines[] = '    }';
         $lines[] = '';
 
+        $lines[] = '    /** @return list<\\Stride\\Scheduler\\ScheduleTask> */';
+        $lines[] = '    public function scheduledTasks(): array';
+        $lines[] = '    {';
+        $lines[] = '        return [';
+        foreach ($this->graph->scheduledMethods as $scheduled) {
+            $service = $this->graph->services[$scheduled->provider];
+            $property = $this->serviceProperties[$scheduled->provider];
+            $provider = $service->lazy ? '$this->get' . ucfirst($property) . '()' : '$this->' . $property;
+            $arguments = $scheduled->acceptsContext ? '$context' : '';
+            $lines[] = '            new \\Stride\\Scheduler\\ScheduleTask(';
+            $lines[] = '                id: ' . var_export($scheduled->id(), true) . ',';
+            $lines[] = '                expression: ' . var_export($scheduled->expression, true) . ',';
+            $lines[] = '                handler: function (\\Stride\\Scheduler\\ScheduleRunContext $context): void {';
+            $lines[] = '                    ' . $provider . '->' . $scheduled->method . '(' . $arguments . ');';
+            $lines[] = '                },';
+            $lines[] = '            ),';
+        }
+        $lines[] = '        ];';
+        $lines[] = '    }';
+        $lines[] = '';
+
         if (isset($this->graph->services[\Stride\Events\EventBus::class])) {
             $lines[] = '    public function eventBus(): \\Stride\\Events\\EventBus';
             $lines[] = '    {';

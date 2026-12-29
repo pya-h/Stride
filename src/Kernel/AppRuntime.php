@@ -35,6 +35,12 @@ abstract class AppRuntime
         throw new \InvalidArgumentException('Service is not available in the compiled application: ' . $id);
     }
 
+    /** @return list<\Stride\Scheduler\ScheduleTask> */
+    public function scheduledTasks(): array
+    {
+        return [];
+    }
+
     /** @param array<string, string|null> $params */
     abstract public function dispatch(int $route, Request $request, array $params): Response;
 

@@ -45,6 +45,9 @@ final class Graph
     /** @var array<class-string, class-string> */
     public array $queryHandlers = [];
 
+    /** @var list<ScheduledMethodDefinition> */
+    public array $scheduledMethods = [];
+
     /** @var array<string, mixed> */
     public array $config = [];
 
