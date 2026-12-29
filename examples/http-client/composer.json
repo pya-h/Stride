@@ -1,4 +1,8 @@
 {
+    "name": "stride/example-http-client",
+    "description": "Runnable OpenAPI HTTP client with generated PHP and TypeScript clients",
+    "type": "project",
+    "license": "MIT",
     "repositories": [
         {
             "type": "path",
@@ -10,8 +14,8 @@
         }
     ],
     "require": {
-        "stride/framework": "*",
-        "stride/http-client": "*"
+        "stride/framework": "^1.0",
+        "stride/http-client": "^1.0"
     },
     "autoload": {
         "psr-4": {

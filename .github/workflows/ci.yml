@@ -65,6 +65,7 @@ jobs:
         with:
           php-version: ${{ matrix.php }}
           coverage: none
+          tools: composer:v2
       # ubuntu-latest ships several LLVM versions and bindgen mismatches libclang
       # with another version's builtin headers (xmmintrin errors); pin one libclang
       # and point clang-sys at it, as ext-php-rs's own CI does. macOS runners use
@@ -100,6 +101,9 @@ jobs:
         run: cargo test --workspace
       - name: Build the extension
         run: cargo build --release -p stride-ext
+      - name: Install PHP dependencies
+        run: composer install --no-interaction --prefer-dist
+        working-directory: .
       - name: PHP suite on the native engine
         working-directory: .
         run: |

@@ -21,9 +21,28 @@ spl_autoload_register(static function (string $class): void {
         return;
     }
     $package = strtolower((string) array_shift($parts));
-    $packageFile = dirname(__DIR__) . '/packages/' . $package . '/src/' . implode('/', $parts) . '.php';
-    if (is_file($packageFile)) {
-        require $packageFile;
+    $packageDir = null;
+    $packagesRoot = dirname(__DIR__) . '/packages';
+    if (is_dir($packagesRoot)) {
+        $entries = @scandir($packagesRoot);
+        if ($entries !== false) {
+            foreach ($entries as $entry) {
+                if ($entry === '.' || $entry === '..') {
+                    continue;
+                }
+                if (str_replace('-', '', $entry) === str_replace('-', '', $package)) {
+                    $packageDir = $packagesRoot . '/' . $entry;
+
+                    break;
+                }
+            }
+        }
+    }
+    if ($packageDir !== null) {
+        $packageFile = $packageDir . '/src/' . implode('/', $parts) . '.php';
+        if (is_file($packageFile)) {
+            require $packageFile;
+        }
     }
 });
 
