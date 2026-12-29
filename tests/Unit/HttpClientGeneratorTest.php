@@ -100,6 +100,7 @@ test('http client: TypeScript generator emits fetch and axios operation clients'
     $fetch = (new TypeScriptHttpClientGenerator())->generate($document, 'fetch')['api.ts'];
     assertContains('export interface User', $fetch);
     assertContains('createFetchTransport', $fetch);
+    assertContains('globalThis.fetch.bind(globalThis)', $fetch);
     assertContains('usersShow', $fetch);
     assertContains('encodeURIComponent', $fetch);
 

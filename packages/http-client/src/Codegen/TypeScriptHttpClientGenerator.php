@@ -100,7 +100,7 @@ final class TypeScriptHttpClientGenerator
                 . '}';
         }
 
-        return "export function createFetchTransport(fetchImpl: typeof fetch = fetch): HttpTransport {\n"
+        return "export function createFetchTransport(fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis)): HttpTransport {\n"
             . "  return {\n    async request(request) {\n"
             . "      const response = await fetchImpl(request.url, {\n"
             . "        method: request.method, headers: request.headers, body:\n"

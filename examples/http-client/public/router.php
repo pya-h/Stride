@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 $file = dirname(__DIR__) . $path;
-if (is_string($path) && str_starts_with($path, '/frontend/') && is_file($file)) {
+if (is_string($path) && (
+    str_starts_with($path, '/frontend/')
+    || str_starts_with($path, '/frontend-typescript/')
+) && is_file($file)) {
     return false;
 }
 

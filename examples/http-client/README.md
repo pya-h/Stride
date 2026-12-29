@@ -76,7 +76,7 @@ closure, calls `listUsers()`, and prints the result.
 
 ## Browser frontend
 
-The browser example intentionally uses a separate JavaScript HTTP boundary:
+The plain JavaScript browser example uses a separate hand-written HTTP boundary:
 
 ```js
 const response = await fetch('/api/users');
@@ -86,5 +86,15 @@ if (!response.ok) {
 const payload = await response.json();
 ```
 
-OpenAPI/DTO generation can document this boundary, but browser type generation
-is a separate toolchain and is not implied by the PHP HTTP-client package.
+The runnable [TypeScript browser example](frontend-typescript/README.md)
+generates and consumes the TypeScript fetch client instead:
+
+```bash
+php ../../bin/stride http-client:generate --root . --openapi openapi.json \
+  --target ts --mode fetch --out frontend-typescript/generated
+tsc -p frontend-typescript/tsconfig.json
+php -S 127.0.0.1:8080 -t . public/router.php
+```
+
+Open `http://127.0.0.1:8080/frontend-typescript/index.html`. OpenAPI is processed
+at build time; the browser loads compiled ES modules.
