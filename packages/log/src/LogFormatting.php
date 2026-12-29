@@ -167,18 +167,17 @@ trait LogFormatting
             }
 
             // Read all properties (private/protected included) without
-            // runtime reflection, by binding a closure to the object's
-            // scope.
+            // runtime reflection, by binding a closure to the object's scope.
             $properties = [];
             try {
                 $extract = @\Closure::bind(
-                    function (): array {
-                        return get_object_vars($this);
+                    function (object $object): array {
+                        return get_object_vars($object);
                     },
-                    $value,
-                    $value,
+                    null,
+                    $value::class,
                 );
-                $objectVars = $extract instanceof \Closure ? $extract() : get_object_vars($value);
+                $objectVars = $extract instanceof \Closure ? $extract($value) : get_object_vars($value);
                 foreach ($objectVars as $propertyName => $propertyValue) {
                     $properties[$propertyName] = self::sanitizeValue($propertyValue, $depth + 1);
                 }

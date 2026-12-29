@@ -5,23 +5,26 @@ const loadButton = document.querySelector('#load');
 if (!status || !list || !loadButton) {
     throw new Error('Browser example markup is incomplete');
 }
+const statusElement = status;
+const listElement = list;
+const loadButtonElement = loadButton;
 const api = createApiClient({
     baseUrl: '',
     transport: createFetchTransport(),
 });
 async function loadUsers() {
-    status.textContent = 'Loading...';
-    list.replaceChildren();
+    statusElement.textContent = 'Loading...';
+    listElement.replaceChildren();
     const payload = await api.listUsers();
     for (const user of payload.users ?? []) {
         const item = document.createElement('li');
         item.textContent = `${user.id}: ${user.name}`;
-        list.append(item);
+        listElement.append(item);
     }
-    status.textContent = `${payload.users?.length ?? 0} users loaded`;
+    statusElement.textContent = `${payload.users?.length ?? 0} users loaded`;
 }
-loadButton.addEventListener('click', () => {
+loadButtonElement.addEventListener('click', () => {
     loadUsers().catch((error) => {
-        status.textContent = error instanceof Error ? error.message : String(error);
+        statusElement.textContent = error instanceof Error ? error.message : String(error);
     });
 });

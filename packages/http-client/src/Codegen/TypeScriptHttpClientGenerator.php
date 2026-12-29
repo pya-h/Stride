@@ -127,10 +127,13 @@ final class TypeScriptHttpClientGenerator
             if (!is_string($path) || !is_array($pathItem)) {
                 continue;
             }
+            $pathParameters = is_array($pathItem['parameters'] ?? null) ? $pathItem['parameters'] : [];
             foreach ($pathItem as $method => $operation) {
                 if (!is_string($method) || !is_array($operation) || !in_array(strtolower($method), ['get', 'post', 'put', 'patch', 'delete'], true)) {
                     continue;
                 }
+                $operationParameters = is_array($operation['parameters'] ?? null) ? $operation['parameters'] : [];
+                $operation['parameters'] = $this->mergeParameters($pathParameters, $operationParameters);
                 $operationId = is_string($operation['operationId'] ?? null)
                     ? $operation['operationId']
                     : strtolower($method) . str_replace(['/', '{', '}'], [' ', ' ', ''], $path);
@@ -151,6 +154,21 @@ final class TypeScriptHttpClientGenerator
         }
 
         return $operations;
+    }
+
+    /** @param list<mixed> $pathParameters @param list<mixed> $operationParameters @return list<mixed> */
+    private function mergeParameters(array $pathParameters, array $operationParameters): array
+    {
+        $merged = [];
+        foreach ([...$pathParameters, ...$operationParameters] as $parameter) {
+            if (!is_array($parameter)) {
+                continue;
+            }
+            $key = (string) ($parameter['in'] ?? '') . ':' . (string) ($parameter['name'] ?? '');
+            $merged[$key] = $parameter;
+        }
+
+        return array_values($merged);
     }
 
     private function operationSource(string $name, array $operation, array $document): string

@@ -3,15 +3,29 @@
 declare(strict_types=1);
 
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
-$file = dirname(__DIR__) . $path;
-if (is_string($path) && (
-    str_starts_with($path, '/frontend/')
-    || str_starts_with($path, '/frontend-typescript/')
-) && is_file($file)) {
-    return false;
-}
-
 $root = dirname(__DIR__);
+if (is_string($path)) {
+    $staticRoots = ['/frontend/', '/frontend-typescript/'];
+    foreach ($staticRoots as $staticRoot) {
+        if (!str_starts_with($path, $staticRoot)) {
+            continue;
+        }
+        $file = realpath($root . $path);
+        $allowedRoot = realpath($root . rtrim($staticRoot, '/'));
+        if ($file !== false && $allowedRoot !== false && str_starts_with($file, $allowedRoot . DIRECTORY_SEPARATOR) && is_file($file)) {
+            $extension = strtolower(pathinfo($file, PATHINFO_EXTENSION));
+            $contentTypes = [
+                'css' => 'text/css',
+                'html' => 'text/html',
+                'js' => 'text/javascript',
+                'json' => 'application/json',
+            ];
+            header('Content-Type: ' . ($contentTypes[$extension] ?? 'application/octet-stream'));
+            readfile($file);
+            exit;
+        }
+    }
+}
 
 require is_file($root . '/vendor/autoload.php')
     ? $root . '/vendor/autoload.php'

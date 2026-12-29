@@ -15,14 +15,14 @@ test('http client: generator emits lintable typed DTO and client files', functio
         'openapi' => '3.1.0',
         'paths' => [
             '/users/{id}' => [
+                'parameters' => [[
+                    'name' => 'id',
+                    'in' => 'path',
+                    'required' => true,
+                    'schema' => ['type' => 'integer'],
+                ]],
                 'get' => [
                     'operationId' => 'users.show',
-                    'parameters' => [[
-                        'name' => 'id',
-                        'in' => 'path',
-                        'required' => true,
-                        'schema' => ['type' => 'integer'],
-                    ]],
                     'responses' => [
                         '200' => [
                             'content' => ['application/json' => [
@@ -68,14 +68,14 @@ test('http client: TypeScript generator emits fetch and axios operation clients'
         'openapi' => '3.1.0',
         'paths' => [
             '/users/{id}' => [
+                'parameters' => [[
+                    'name' => 'id',
+                    'in' => 'path',
+                    'required' => true,
+                    'schema' => ['type' => 'integer'],
+                ]],
                 'get' => [
                     'operationId' => 'users.show',
-                    'parameters' => [[
-                        'name' => 'id',
-                        'in' => 'path',
-                        'required' => true,
-                        'schema' => ['type' => 'integer'],
-                    ]],
                     'responses' => [
                         '200' => [
                             'content' => ['application/json' => [

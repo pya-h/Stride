@@ -96,6 +96,9 @@ final class HttpClientGenerator
                     if (!in_array(strtolower($method), ['get', 'post', 'put', 'patch', 'delete'], true)) {
                         continue;
                     }
+                    $pathParameters = is_array($operations['parameters'] ?? null) ? $operations['parameters'] : [];
+                    $operationParameters = is_array($operation['parameters'] ?? null) ? $operation['parameters'] : [];
+                    $operation['parameters'] = $this->mergeParameters($pathParameters, $operationParameters);
                     $methods[] = $this->methodSource((string) $path, strtolower($method), $operation, $schemaNames);
                 }
             }
@@ -111,6 +114,21 @@ final class HttpClientGenerator
         $source .= "\n}\n";
 
         return $source;
+    }
+
+    /** @param list<mixed> $pathParameters @param list<mixed> $operationParameters @return list<mixed> */
+    private function mergeParameters(array $pathParameters, array $operationParameters): array
+    {
+        $merged = [];
+        foreach ([...$pathParameters, ...$operationParameters] as $parameter) {
+            if (!is_array($parameter)) {
+                continue;
+            }
+            $key = (string) ($parameter['in'] ?? '') . ':' . (string) ($parameter['name'] ?? '');
+            $merged[$key] = $parameter;
+        }
+
+        return array_values($merged);
     }
 
     private function methodSource(string $path, string $method, array $operation, array $schemaNames): string
