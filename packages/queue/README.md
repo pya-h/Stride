@@ -67,7 +67,9 @@ arrays, backed enums, `DateTimeImmutable`, and recursively nested final
 readonly DTOs with the same field rules. `array` item types are not expressible
 in PHP's native declaration, so nested arrays are checked at dispatch; objects,
 resources, closures, non-finite floats, invalid UTF-8 and arrays deeper than 64
-levels cannot be encoded.
+levels cannot be encoded. Keep payloads small: pass entity IDs and load large
+data in the handler rather than serializing full records or file contents. The
+current API has no payload-byte cap.
 
 The job `handle()` must be public, instance-based and return `void`. Its
 parameters must be registered worker-scoped services or bindings. Request
@@ -93,6 +95,8 @@ before acknowledgement, the message becomes visible after the lease and may
 run again. Make handlers idempotent, use a unique operation key, or coordinate
 database changes and publication through an outbox. Configure `--lease` above
 the longest expected handler runtime; automatic lease renewal is not provided.
+The PDO driver stores epoch seconds from PHP workers, so synchronize clocks
+across hosts; clock skew can make jobs appear due early or leases expire early.
 
 ```bash
 stride queue:work --queue mail --once

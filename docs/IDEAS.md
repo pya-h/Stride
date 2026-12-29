@@ -239,7 +239,8 @@ must be registered worker-scoped services or bindings. Queue delivery is
 **at least once**: a crash after a side effect but before ack can repeat that
 side effect. Use idempotency keys and transactions/outbox patterns where
 needed. Visibility leases should exceed expected job runtime; lease renewal is
-not implemented.
+not implemented. The PDO queue uses worker PHP clocks for epoch timestamps, so
+multi-host deployments must keep clocks synchronized.
 
 The database driver stores ready, reserved and failed rows in
 `stride_queue_jobs`; exhausted jobs remain there with attempt count and last

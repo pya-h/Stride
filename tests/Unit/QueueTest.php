@@ -85,6 +85,14 @@ final readonly class QueueTestUnserialisable
 }
 
 #[Job]
+final readonly class QueueTestEmpty
+{
+    public function __construct() {}
+
+    public function handle(): void {}
+}
+
+#[Job]
 final readonly class QueueTestUnregisteredDependency
 {
     public function __construct() {}
@@ -101,6 +109,7 @@ function queueTestCatalog(): JobCatalog
         discovered: [
             new DiscoveredClass(QueueTestDetails::class, __FILE__, __LINE__, 'class'),
             new DiscoveredClass(QueueTestSendMail::class, __FILE__, __LINE__, 'class'),
+            new DiscoveredClass(QueueTestEmpty::class, __FILE__, __LINE__, 'class'),
         ],
         diagnostics: $diagnostics,
         serviceTypes: [QueueTestMailer::class => QueueTestMailer::class],
@@ -118,6 +127,11 @@ function queueTestCatalog(): JobCatalog
 
 test('queue metadata generator compiles typed payloads and handler dependencies', function (): void {
     $catalog = queueTestCatalog();
+    $emptyPayload = $catalog->encode(new QueueTestEmpty());
+    assertSame('{}', $emptyPayload['payload']);
+    assertSame(QueueTestEmpty::class, $catalog->decode(QueueTestEmpty::class, $emptyPayload['payload'])::class);
+    assertThrows(QueuePayloadException::class, static fn () => $catalog->decode(QueueTestEmpty::class, '[]'));
+
     $date = (new DateTimeImmutable('2026-10-25T00:30:00.654321Z'))->setTimezone(new DateTimeZone('Europe/Paris'));
     $job = new QueueTestSendMail(
         42,
@@ -127,6 +141,7 @@ test('queue metadata generator compiles typed payloads and handler dependencies'
         ['urgent', 2, true],
     );
     $driver = new InMemoryQueueDriver();
+    assertThrows(\InvalidArgumentException::class, static fn () => $driver->reserve('mail', str_repeat('w', 256), 1));
     $queue = new Queue($driver, $catalog);
 
     $id = $queue->dispatch($job);
@@ -225,6 +240,10 @@ test('database queue driver installs, claims, releases, and acknowledges jobs', 
     $driver->install();
     $driver->install();
     $driver->enqueue('one', 'mail', QueueTestSendMail::class, '{}', time());
+    assertThrows(\InvalidArgumentException::class, static fn () => new DatabaseQueueDriver(
+        $database,
+        new \Stride\Config\Config(['queue' => 'invalid']),
+    ));
     assertThrows(\InvalidArgumentException::class, static fn () => new DatabaseQueueDriver(
         $database,
         new \Stride\Config\Config(['queue' => ['table' => 'queue_jobs; DROP TABLE users']]),

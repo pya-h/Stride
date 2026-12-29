@@ -58,7 +58,7 @@ final readonly class JobCatalog
         $values = get_object_vars($job);
         $payload = $this->encodeFields($values, $definition['fields'], $class);
         try {
-            $encoded = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
+            $encoded = json_encode((object) $payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION);
         } catch (JsonException $error) {
             throw new QueuePayloadException('Job payload is not valid JSON: ' . $error->getMessage(), 0, $error);
         }
@@ -84,7 +84,7 @@ final readonly class JobCatalog
         } catch (JsonException $error) {
             throw new QueuePayloadException('Job payload is not valid JSON: ' . $error->getMessage(), 0, $error);
         }
-        if (!is_array($values)) {
+        if (!is_array($values) || !str_starts_with(ltrim($payload), '{')) {
             throw new QueuePayloadException('Job payload must be a JSON object.');
         }
 

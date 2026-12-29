@@ -38,8 +38,8 @@ final class InMemoryQueueDriver implements QueueDriver
 
     public function reserve(string $queue, string $worker, int $leaseSeconds): ?QueueMessage
     {
-        if ($queue === '' || $worker === '' || $leaseSeconds < 1) {
-            throw new InvalidArgumentException('Queue name and worker must not be empty, and lease must be positive.');
+        if ($queue === '' || $worker === '' || strlen($worker) > 255 || $leaseSeconds < 1) {
+            throw new InvalidArgumentException('Queue name and worker must be valid, and lease must be positive.');
         }
         $now = time();
         foreach ($this->messages as $id => $message) {

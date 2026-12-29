@@ -19,7 +19,11 @@ final class DatabaseQueueDriver implements QueueDriver
 
     public function __construct(private readonly Database $database, Config $config)
     {
-        $table = $config->get('queue.table', 'stride_queue_jobs');
+        $queueConfig = $config->get('queue', []);
+        if (!is_array($queueConfig)) {
+            throw new InvalidArgumentException('Queue configuration must be an array.');
+        }
+        $table = array_key_exists('table', $queueConfig) ? $queueConfig['table'] : 'stride_queue_jobs';
         if (!is_string($table) || preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,47}$/', $table) !== 1) {
             throw new InvalidArgumentException('Queue table must be a simple SQL identifier of at most 48 characters.');
         }
@@ -90,8 +94,9 @@ final class DatabaseQueueDriver implements QueueDriver
             $claimed = $this->database->execute(
                 'UPDATE ' . $this->tableSql()
                 . ' SET attempts = attempts + 1, reserved_by = ?, reserved_until = ?'
-                . ' WHERE id = ? AND failed_at IS NULL AND (reserved_until IS NULL OR reserved_until <= ?)',
-                [$worker, $reservedUntil, $id, $now],
+                . ' WHERE id = ? AND queue_name = ? AND failed_at IS NULL AND available_at <= ?'
+                . ' AND (reserved_until IS NULL OR reserved_until <= ?)',
+                [$worker, $reservedUntil, $id, $queue, $now, $now],
             );
             if ($claimed !== 1) {
                 continue;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Stride\Queue\Cli;
 
+use InvalidArgumentException;
 use Stride\Application;
 use Stride\Cli\CommandProvider;
 use Stride\Config\Config;
@@ -46,8 +47,11 @@ final class QueueCommandProvider implements CommandProvider
     /** @param array<string, mixed> $config */
     private function install(array $config): int
     {
-        $queueConfig = $config['queue'] ?? [];
-        $queueOptions = is_array($queueConfig) ? $queueConfig : [];
+        $queueConfig = array_key_exists('queue', $config) ? $config['queue'] : [];
+        if (!is_array($queueConfig)) {
+            throw new InvalidArgumentException('Queue configuration must be an array.');
+        }
+        $queueOptions = $queueConfig;
         $config['queue'] = $queueOptions;
         $driverConfig = new Config($config);
         $driver = new DatabaseQueueDriver(new PdoDatabase($driverConfig), $driverConfig);
