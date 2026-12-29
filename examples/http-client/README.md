@@ -28,8 +28,25 @@ is for PHP-to-PHP calls and is not used by browser JavaScript.
 
 ```bash
 php ../../bin/stride http-client:generate --root . --openapi openapi.json \
+  --target php \
   --namespace Example\\HttpClient\\Remote --out generated/http-client
 ```
+
+## Generate TypeScript/JavaScript HTTP clients
+
+```bash
+php ../../bin/stride http-client:generate --root . --openapi openapi.json \
+  --target ts --mode fetch --out generated/http-client-ts
+
+php ../../bin/stride http-client:generate --root . --openapi openapi.json \
+  --target ts --mode axios --out generated/http-client-ts
+```
+
+Fetch is the default TypeScript mode, so `--mode fetch` may be omitted.
+`--mode` is valid only with `--target ts`; PHP remains the default target.
+The emitted `api.ts` module contains DTOs, operation methods and an injectable
+transport boundary. TypeScript builds are build-time code generation; the
+browser does not parse the OpenAPI document at request time.
 
 The application can then pass a transport closure and call the generated API:
 

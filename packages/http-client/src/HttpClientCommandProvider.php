@@ -6,6 +6,7 @@ namespace Stride\HttpClient;
 
 use Stride\Cli\CommandProvider;
 use Stride\HttpClient\Codegen\HttpClientGenerator;
+use Stride\HttpClient\Codegen\TypeScriptHttpClientGenerator;
 
 final class HttpClientCommandProvider implements CommandProvider
 {
@@ -14,12 +15,33 @@ final class HttpClientCommandProvider implements CommandProvider
     {
         return [[
             'name' => 'http-client:generate',
-            'description' => 'Generate a typed PHP client from an OpenAPI 3.1 document',
+            'description' => 'Generate a typed PHP or TypeScript client from an OpenAPI 3.1 document',
         ]];
     }
 
     public function handle(string $command, string $root, array $config, array $options): int
     {
+        $target = $options['target'] ?? 'php';
+        if (!is_string($target) || !in_array($target, ['php', 'ts'], true)) {
+            fwrite(STDERR, "error: --target must be php or ts\n");
+
+            return 2;
+        }
+        $mode = $options['mode'] ?? null;
+        if ($target === 'php' && $mode !== null) {
+            fwrite(STDERR, "error: --mode is valid only with --target ts\n");
+
+            return 2;
+        }
+        if ($target === 'ts') {
+            $mode = is_string($mode) ? $mode : 'fetch';
+            if (!in_array($mode, ['fetch', 'axios'], true)) {
+                fwrite(STDERR, "error: --mode must be fetch or axios\n");
+
+                return 2;
+            }
+        }
+
         $openApi = $options['openapi'] ?? null;
         if (!is_string($openApi) || $openApi === '') {
             $openApi = $root . '/openapi.json';
@@ -50,8 +72,23 @@ final class HttpClientCommandProvider implements CommandProvider
         }
         $out = str_starts_with($out, '/') ? $out : $root . '/' . $out;
 
-        $generator = new HttpClientGenerator();
-        $files = $generator->generate($document, $namespace);
+        if ($target === 'ts') {
+            try {
+                $files = (new TypeScriptHttpClientGenerator())->generate($document, $mode);
+            } catch (\InvalidArgumentException $exception) {
+                fwrite(STDERR, 'error: ' . $exception->getMessage() . "\n");
+
+                return 1;
+            }
+            $out = $options['output'] ?? null;
+            if (!is_string($out) || $out === '') {
+                $out = 'generated/http-client-ts';
+            }
+            $out = str_starts_with($out, '/') ? $out : $root . '/' . $out;
+        } else {
+            $generator = new HttpClientGenerator();
+            $files = $generator->generate($document, $namespace);
+        }
         foreach ($files as $relative => $source) {
             $path = rtrim($out, '/') . '/' . $relative;
             if (!is_dir(dirname($path)) && !mkdir(dirname($path), 0777, true) && !is_dir(dirname($path))) {

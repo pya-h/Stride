@@ -67,6 +67,11 @@ methods, DTOs and a generated transport boundary; authentication and custom
 transports are supplied by the application. Advanced schemas and
 compiler-checked mirrored DTO compatibility remain future work.
 
+TypeScript fetch and Axios emitters are now available through
+`--target ts --mode fetch|axios`; fetch is the default TypeScript mode. PHP
+remains the default target for compatibility. Unsupported target/mode values
+and advanced schema constructs are reported instead of silently downgraded.
+
 **Problem.** Stride makes the server side typed, then PHP teams hand-write
 Guzzle/PSR-18 clients with array shapes and runtime validation at the boundary.
 
