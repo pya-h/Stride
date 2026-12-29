@@ -99,12 +99,14 @@ gap and makes Stride a good citizen in a service mesh.
 
 ## 3. Contract-first API mode
 
-**Status: Implemented (first slice).** The optional
+**Status: Implemented.** The optional
 `stride/contract-first` package provides `contract:generate` and
 `contract:verify` for OpenAPI JSON documents and YAML when an available YAML
-runtime or the package fallback parser can read it. The first slice generates
-DTO/controller scaffolds and verifies normalized route operations; request,
-response-schema and round-trip coverage remain future work.
+runtime or the package fallback parser can read it. It generates
+DTO/controller/module scaffolds, preserves existing generated files on rerun,
+and verifies normalized routes, operations, parameters, JSON request/response
+schemas and declared response statuses. Unsupported or ambiguous schema
+constructs should be reported explicitly rather than treated as equivalent.
 
 **Problem.** Today attributes are the source of truth and OpenAPI is an
 output. Teams that already have an API contract cannot start from it.

@@ -61,8 +61,12 @@ final class ContractFirstCommandProvider implements CommandProvider
         }
         $out = str_starts_with($out, '/') ? rtrim($out, '/') : $root . '/' . rtrim($out, '/');
 
+        $written = 0;
         foreach ((new ContractGenerator())->generate($document, $namespace) as $relative => $source) {
             $path = $out . '/' . $relative;
+            if (is_file($path)) {
+                continue;
+            }
             if (!is_dir(dirname($path)) && !mkdir(dirname($path), 0777, true) && !is_dir(dirname($path))) {
                 fwrite(STDERR, 'error: cannot create ' . dirname($path) . "\n");
 
@@ -73,9 +77,10 @@ final class ContractFirstCommandProvider implements CommandProvider
 
                 return 1;
             }
+            $written++;
         }
 
-        echo "generated contract scaffolds in {$out}\n";
+        echo "generated {$written} contract scaffold files in {$out}\n";
 
         return 0;
     }
@@ -91,7 +96,11 @@ final class ContractFirstCommandProvider implements CommandProvider
             return 1;
         }
         $implementation = (new OpenApiEmitter($result->graph, $result->graph->config))->emit();
-        $drift = $this->routeDrift(is_array($contract['paths'] ?? null) ? $contract['paths'] : [], is_array($implementation['paths'] ?? null) ? $implementation['paths'] : []);
+        $drift = $this->contractDrift(
+            $contract,
+            is_array($implementation['paths'] ?? null) ? $implementation['paths'] : [],
+            $implementation,
+        );
         if ($drift === []) {
             echo "contract: routes and operations match\n";
 
@@ -105,9 +114,10 @@ final class ContractFirstCommandProvider implements CommandProvider
     }
 
     /** @return list<string> */
-    private function routeDrift(array $contractPaths, array $implementationPaths): array
+    private function contractDrift(array $contract, array $implementationPaths, array $implementation): array
     {
         $drift = [];
+        $contractPaths = is_array($contract['paths'] ?? null) ? $contract['paths'] : [];
         $contractRoutes = $this->routeOperations($contractPaths);
         $implementationRoutes = $this->routeOperations($implementationPaths);
         foreach (array_diff(array_keys($contractRoutes), array_keys($implementationRoutes)) as $route) {
@@ -117,10 +127,22 @@ final class ContractFirstCommandProvider implements CommandProvider
             $drift[] = "implementation route {$route} is absent from contract";
         }
 
+        foreach (array_intersect(array_keys($contractRoutes), array_keys($implementationRoutes)) as $route) {
+            $contractOperation = $contractRoutes[$route];
+            $implementationOperation = $implementationRoutes[$route];
+            $drift = array_merge($drift, $this->operationDrift(
+                $route,
+                $contractOperation,
+                $implementationOperation,
+                $contract,
+                $implementation,
+            ));
+        }
+
         return $drift;
     }
 
-    /** @return array<string, true> */
+    /** @return array<string, array<string, mixed>> */
     private function routeOperations(array $paths): array
     {
         $routes = [];
@@ -130,12 +152,162 @@ final class ContractFirstCommandProvider implements CommandProvider
             }
             foreach ($operations as $method => $operation) {
                 if (is_string($method) && is_array($operation) && in_array(strtolower($method), ['get', 'post', 'put', 'patch', 'delete'], true)) {
-                    $routes[strtolower($method) . ' ' . $this->normalizedPath((string) $path)] = true;
+                    $routes[strtolower($method) . ' ' . $this->normalizedPath((string) $path)] = $operation;
                 }
             }
         }
 
         return $routes;
+    }
+
+    /** @param array<string, mixed> $contractOperation
+     *  @param array<string, mixed> $implementationOperation
+     *  @return list<string>
+     */
+    private function operationDrift(
+        string $route,
+        array $contractOperation,
+        array $implementationOperation,
+        array $contract,
+        array $implementation,
+    ): array {
+        $drift = [];
+
+        $contractParameters = $this->parameterSignatures($contractOperation, $contract);
+        $implementationParameters = $this->parameterSignatures($implementationOperation, $implementation);
+        foreach (array_diff(array_keys($contractParameters), array_keys($implementationParameters)) as $parameter) {
+            $drift[] = "{$route}: missing implementation parameter {$parameter}";
+        }
+        foreach (array_diff(array_keys($implementationParameters), array_keys($contractParameters)) as $parameter) {
+            $drift[] = "{$route}: implementation parameter {$parameter} is absent from contract";
+        }
+        foreach (array_intersect(array_keys($contractParameters), array_keys($implementationParameters)) as $parameter) {
+            if ($contractParameters[$parameter] !== $implementationParameters[$parameter]) {
+                $drift[] = "{$route}: parameter {$parameter} differs";
+            }
+        }
+
+        $contractRequest = $this->requestSchema($contractOperation, $contract);
+        $implementationRequest = $this->requestSchema($implementationOperation, $implementation);
+        if ($contractRequest !== null && $implementationRequest === null) {
+            $drift[] = "{$route}: missing implementation request body";
+        } elseif ($contractRequest !== null && $implementationRequest !== null && $contractRequest !== $implementationRequest) {
+            $drift[] = "{$route}: request body schema differs";
+        }
+
+        $contractResponses = is_array($contractOperation['responses'] ?? null) ? $contractOperation['responses'] : [];
+        $implementationResponses = is_array($implementationOperation['responses'] ?? null) ? $implementationOperation['responses'] : [];
+        foreach (array_diff(array_map('strval', array_keys($contractResponses)), array_map('strval', array_keys($implementationResponses))) as $status) {
+            $drift[] = "{$route}: missing implementation response status {$status}";
+        }
+        foreach (array_keys($contractResponses) as $status) {
+            if (!array_key_exists((string) $status, $implementationResponses) && !array_key_exists((int) $status, $implementationResponses)) {
+                continue;
+            }
+            $implementationStatus = $implementationResponses[(string) $status] ?? $implementationResponses[(int) $status] ?? null;
+            $contractResponse = $contractResponses[$status] ?? null;
+            if (!is_array($contractResponse) || !is_array($implementationStatus)) {
+                continue;
+            }
+            $contractResponseSchema = $this->responseSchema($contractResponse, $contract);
+            $implementationResponseSchema = $this->responseSchema($implementationStatus, $implementation);
+            if ($contractResponseSchema !== null && $implementationResponseSchema === null) {
+                $drift[] = "{$route}: missing implementation response {$status} schema";
+            } elseif ($contractResponseSchema !== null && $implementationResponseSchema !== null && $contractResponseSchema !== $implementationResponseSchema) {
+                $drift[] = "{$route}: response {$status} schema differs";
+            }
+        }
+
+        return $drift;
+    }
+
+    /** @return array<string, string> */
+    private function parameterSignatures(array $operation, array $document): array
+    {
+        $parameters = [];
+        foreach (is_array($operation['parameters'] ?? null) ? $operation['parameters'] : [] as $parameter) {
+            if (!is_array($parameter) || !is_string($parameter['name'] ?? null) || !is_string($parameter['in'] ?? null)) {
+                continue;
+            }
+            $name = $parameter['name'] . ':' . $parameter['in'];
+            $schema = is_array($parameter['schema'] ?? null) ? $this->canonicalSchema($parameter['schema'], $document) : 'missing';
+            $parameters[$name] = json_encode([
+                'required' => (bool) ($parameter['required'] ?? false),
+                'schema' => $schema,
+            ], JSON_UNESCAPED_SLASHES);
+        }
+
+        return $parameters;
+    }
+
+    private function requestSchema(array $operation, array $document): ?array
+    {
+        $requestBody = $operation['requestBody'] ?? null;
+        if (!is_array($requestBody)) {
+            return null;
+        }
+        $content = $requestBody['content'] ?? null;
+        if (!is_array($content)) {
+            return null;
+        }
+        $media = $content['application/json'] ?? $content['application/*+json'] ?? null;
+        if (!is_array($media) || !is_array($media['schema'] ?? null)) {
+            return null;
+        }
+
+        return $this->canonicalSchema($media['schema'], $document);
+    }
+
+    /** @param array<string, mixed> $response */
+    private function responseSchema(array $response, array $document): ?array
+    {
+        $content = $response['content'] ?? null;
+        if (!is_array($content)) {
+            return null;
+        }
+        $media = $content['application/json'] ?? $content['application/*+json'] ?? null;
+        if (!is_array($media) || !is_array($media['schema'] ?? null)) {
+            return null;
+        }
+
+        return $this->canonicalSchema($media['schema'], $document);
+    }
+
+    /** @return array<string, mixed> */
+    private function canonicalSchema(array $schema, array $document): array
+    {
+        $ref = $schema['$ref'] ?? null;
+        if (is_string($ref) && str_starts_with($ref, '#/components/schemas/')) {
+            $name = substr($ref, strlen('#/components/schemas/'));
+            $components = is_array($document['components']['schemas'] ?? null) ? $document['components']['schemas'] : [];
+            $target = $components[$name] ?? null;
+            if (is_array($target)) {
+                return $this->canonicalSchema($target, $document);
+            }
+        }
+
+        unset(
+            $schema['description'],
+            $schema['title'],
+            $schema['example'],
+            $schema['examples'],
+            $schema['deprecated'],
+        );
+        ksort($schema);
+        foreach ($schema as $key => $value) {
+            if (is_array($value) && in_array($key, ['items', 'not', 'additionalProperties'], true)) {
+                $schema[$key] = $this->canonicalSchema($value, $document);
+            } elseif (is_array($value) && in_array($key, ['properties'], true)) {
+                $properties = [];
+                foreach ($value as $propertyName => $propertySchema) {
+                    $properties[$propertyName] = is_array($propertySchema) ? $this->canonicalSchema($propertySchema, $document) : $propertySchema;
+                }
+                ksort($properties);
+                $schema[$key] = $properties;
+            }
+        }
+
+        return $schema;
     }
 
     private function normalizedPath(string $path): string

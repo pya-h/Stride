@@ -11,6 +11,14 @@
     "/users/{id}": {
       "get": {
         "operationId": "showUser",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {"type": "string"}
+          }
+        ],
         "responses": {"200": {"description": "One user"}}
       }
     }

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Stride\ContractFirst\ContractDocumentLoader;
+use Stride\ContractFirst\ContractFirstCommandProvider;
 use Stride\ContractFirst\ContractGenerator;
 
 use function Stride\Tests\assertContains;
@@ -27,7 +28,7 @@ test('contract-first: loader accepts JSON and the YAML subset', function (): voi
 test('contract-first: generator emits DTO and controller scaffolds', function (): void {
     $document = [
         'openapi' => '3.1.0',
-        'paths' => ['/users/{id}' => ['get' => ['operationId' => 'showUser', 'responses' => ['200' => ['description' => 'ok']]]]],
+        'paths' => ['/users/{id}' => ['get' => ['operationId' => 'showUser', 'parameters' => [['name' => 'id', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'integer']]], 'responses' => ['200' => ['description' => 'ok']]]]],
         'components' => ['schemas' => ['User' => [
             'type' => 'object',
             'required' => ['id'],
@@ -37,5 +38,49 @@ test('contract-first: generator emits DTO and controller scaffolds', function ()
     $files = (new ContractGenerator())->generate($document, 'App\\Contract');
     assertContains('final class User', $files['Dtos/User.php']);
     assertContains('#[Get(\'/users/{id}\')]', $files['ContractController.php']);
-    assertContains('public function showUser(): array', $files['ContractController.php']);
+    assertContains('public function showUser(int $id): array', $files['ContractController.php']);
+    assertContains('final class ContractModule', $files['ContractModule.php']);
+});
+
+test('contract-first: verifier reports parameter and response drift', function (): void {
+    $contract = [
+        'openapi' => '3.1.0',
+        'paths' => [
+            '/users/{id}' => ['get' => [
+                'parameters' => [[
+                    'name' => 'id',
+                    'in' => 'path',
+                    'required' => true,
+                    'schema' => ['type' => 'integer'],
+                ]],
+                'responses' => ['200' => [
+                    'description' => 'ok',
+                    'content' => ['application/json' => ['schema' => ['type' => 'object']]],
+                ]],
+            ]],
+        ],
+    ];
+    $implementation = [
+        'openapi' => '3.1.0',
+        'paths' => [
+            '/users/{id}' => ['get' => [
+                'parameters' => [[
+                    'name' => 'id',
+                    'in' => 'path',
+                    'required' => true,
+                    'schema' => ['type' => 'string'],
+                ]],
+                'responses' => ['200' => [
+                    'description' => 'ok',
+                    'content' => ['application/json' => ['schema' => ['type' => 'object']]],
+                ]],
+            ]],
+        ],
+    ];
+
+    $provider = new ContractFirstCommandProvider();
+    $method = new ReflectionMethod($provider, 'contractDrift');
+    $drift = $method->invoke($provider, $contract, $implementation['paths'], $implementation);
+
+    assertContains('parameter id:path differs', implode("\n", $drift));
 });
