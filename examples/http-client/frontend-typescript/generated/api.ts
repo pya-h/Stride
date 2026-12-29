@@ -52,36 +52,24 @@ export interface ApiClientOptions {
 
 export function createApiClient(options: ApiClientOptions): {
   listUsers(): Promise<UserList>;
-  showUser(params: ShowUserParams): Promise<unknown>;
+  showUser(params: ShowUserParams): Promise<User>;
 } {
   const staticHeaders = async () => await (options.headers?.() ?? {});
   return {
     listUsers: async (): Promise<UserList> => {
-      let url = `${options.baseUrl}/api/users`;
-
-      const query = new URLSearchParams();
-
-      const queryString = query.toString();
-      if (queryString) url += (url.includes('?') ? '&' : '?') + queryString;
-      const headers: Record<string, string> = await staticHeaders();
-
+      let url = options.baseUrl.replace(/\/+$/, '') + "/api/users";
+      const headers: Record<string, string> = { ...(await staticHeaders()) };
       const response = await options.transport.request({ method: 'GET', url, headers });
-      if (response.status >= 400) throw new Error(`HTTP ${response.status}`);
+      if (response.status < 200 || response.status >= 300) throw new Error(`HTTP ${response.status}`);
       return response.body as UserList;
     },
-    showUser: async (params: ShowUserParams): Promise<unknown> => {
-      let url = `${options.baseUrl}/api/users/{id}`;
-      url = url.replace('{id}', encodeURIComponent(String(params.id)));
-
-      const query = new URLSearchParams();
-
-      const queryString = query.toString();
-      if (queryString) url += (url.includes('?') ? '&' : '?') + queryString;
-      const headers: Record<string, string> = await staticHeaders();
-
+    showUser: async (params: ShowUserParams): Promise<User> => {
+      let url = options.baseUrl.replace(/\/+$/, '') + "/api/users/{id}";
+      url = url.split("{id}").join(encodeURIComponent(String(params.id)));
+      const headers: Record<string, string> = { ...(await staticHeaders()) };
       const response = await options.transport.request({ method: 'GET', url, headers });
-      if (response.status >= 400) throw new Error(`HTTP ${response.status}`);
-      return response.body as unknown;
+      if (response.status < 200 || response.status >= 300) throw new Error(`HTTP ${response.status}`);
+      return response.body as User;
     },
   };
 }

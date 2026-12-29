@@ -37,7 +37,14 @@
         ],
         "responses": {
           "200": {
-            "description": "One user"
+            "description": "One user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
           }
         }
       }

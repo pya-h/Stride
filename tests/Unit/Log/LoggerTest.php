@@ -225,3 +225,48 @@ test('log: json logger records private object properties', function (): void {
     assertSame('hidden', $data['context']['value']['properties']['secret'] ?? null);
     fclose($stream);
 });
+
+class ParentPrivateProps
+{
+    private string $parentSecret = 'parent';
+
+    protected int $parentCount = 1;
+
+    public function parentSecret(): string
+    {
+        return $this->parentSecret;
+    }
+
+    public function parentCountValue(): int
+    {
+        return $this->parentCount;
+    }
+}
+
+final class ChildPrivateProps extends ParentPrivateProps
+{
+    private string $childSecret = 'child';
+
+    public function childSecret(): string
+    {
+        return $this->childSecret;
+    }
+}
+
+test('log: json logger records inherited private and protected object properties', function (): void {
+    $dir = tempDirectory('log-json-inherited-props');
+    $stream = fopen($dir . '/log.json', 'w+');
+    if (!is_resource($stream)) {
+        fail('cannot open stream');
+    }
+
+    $logger = new JsonLogger($stream);
+    $object = new ChildPrivateProps();
+    $logger->info('obj', ['value' => $object]);
+    rewind($stream);
+    $data = json_decode(trim((string) stream_get_contents($stream)), true);
+    assertSame('parent', $data['context']['value']['properties']['parentSecret'] ?? null);
+    assertSame(1, $data['context']['value']['properties']['parentCount'] ?? null);
+    assertSame('child', $data['context']['value']['properties']['childSecret'] ?? null);
+    fclose($stream);
+});

@@ -128,6 +128,7 @@ final class Compiler
             $this->autoloader->paths($this->config),
             rtrim($this->root, '/') . '/.stride/graph.json',
             FrameworkVersion::VERSION,
+            $this->graph->root,
         );
         foreach ($discovered as $class) {
             $real = realpath($class->file);

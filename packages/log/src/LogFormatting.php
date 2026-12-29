@@ -166,25 +166,35 @@ trait LogFormatting
                 }
             }
 
-            // Read all properties (private/protected included) without
-            // runtime reflection, by binding a closure to the object's scope.
+            // Read all properties (private/protected included) by binding
+            // the extraction closure to every class in the hierarchy.
             $properties = [];
             try {
-                $extract = @\Closure::bind(
-                    function (object $object): array {
-                        return get_object_vars($object);
-                    },
-                    null,
-                    $value::class,
-                );
-                $objectVars = $extract instanceof \Closure ? $extract($value) : get_object_vars($value);
+                $objectVars = [];
+                $scopes = [get_class($value)];
+                foreach (class_parents($value) ?: [] as $parent) {
+                    $scopes[] = $parent;
+                }
+                foreach ($scopes as $scope) {
+                    $extract = @\Closure::bind(
+                        function (object $object): array {
+                            return get_object_vars($object);
+                        },
+                        null,
+                        $scope,
+                    );
+                    if ($extract instanceof \Closure) {
+                        foreach ($extract($value) as $propertyName => $propertyValue) {
+                            $objectVars[$propertyName] = $propertyValue;
+                        }
+                    }
+                }
                 foreach ($objectVars as $propertyName => $propertyValue) {
                     $properties[$propertyName] = self::sanitizeValue($propertyValue, $depth + 1);
                 }
             } catch (\Throwable) {
                 // Some objects cannot be bound; log what is visible.
             }
-
             return ['__class' => $value::class, 'properties' => $properties];
         }
         if (is_float($value) && !is_finite($value)) {

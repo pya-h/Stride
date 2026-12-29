@@ -21,27 +21,19 @@ export function createApiClient(options) {
     const staticHeaders = async () => await (options.headers?.() ?? {});
     return {
         listUsers: async () => {
-            let url = `${options.baseUrl}/api/users`;
-            const query = new URLSearchParams();
-            const queryString = query.toString();
-            if (queryString)
-                url += (url.includes('?') ? '&' : '?') + queryString;
-            const headers = await staticHeaders();
+            let url = options.baseUrl.replace(/\/+$/, '') + "/api/users";
+            const headers = { ...(await staticHeaders()) };
             const response = await options.transport.request({ method: 'GET', url, headers });
-            if (response.status >= 400)
+            if (response.status < 200 || response.status >= 300)
                 throw new Error(`HTTP ${response.status}`);
             return response.body;
         },
         showUser: async (params) => {
-            let url = `${options.baseUrl}/api/users/{id}`;
-            url = url.replace('{id}', encodeURIComponent(String(params.id)));
-            const query = new URLSearchParams();
-            const queryString = query.toString();
-            if (queryString)
-                url += (url.includes('?') ? '&' : '?') + queryString;
-            const headers = await staticHeaders();
+            let url = options.baseUrl.replace(/\/+$/, '') + "/api/users/{id}";
+            url = url.split("{id}").join(encodeURIComponent(String(params.id)));
+            const headers = { ...(await staticHeaders()) };
             const response = await options.transport.request({ method: 'GET', url, headers });
-            if (response.status >= 400)
+            if (response.status < 200 || response.status >= 300)
                 throw new Error(`HTTP ${response.status}`);
             return response.body;
         },

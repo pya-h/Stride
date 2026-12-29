@@ -48,6 +48,13 @@ final class ContractDocumentLoader
             }
             $indent = strlen($line) - strlen(ltrim($line, ' '));
             $text = trim($line);
+            if ($text === '---' || $text === '...') {
+                continue;
+            }
+            $text = trim($this->stripYamlComment($text));
+            if ($text === '') {
+                continue;
+            }
             $lines[] = [$indent, $text, $lineNumber + 1];
         }
         if ($lines === []) {
@@ -202,5 +209,33 @@ final class ContractDocumentLoader
         }
 
         return $value;
+    }
+
+    private function stripYamlComment(string $line): string
+    {
+        $quote = null;
+        $depth = 0;
+        for ($i = 0, $count = strlen($line); $i < $count; $i++) {
+            $character = $line[$i];
+            if ($quote !== null) {
+                if ($character === $quote) {
+                    $quote = null;
+                }
+                continue;
+            }
+            if ($character === '"' || $character === "'") {
+                $quote = $character;
+            } elseif ($character === '[' || $character === '{') {
+                $depth++;
+            } elseif ($character === ']' || $character === '}') {
+                $depth--;
+            } elseif ($character === '#' && $depth <= 0) {
+                if ($i === 0 || $line[$i - 1] === ' ' || $line[$i - 1] === "\t") {
+                    return substr($line, 0, $i);
+                }
+            }
+        }
+
+        return $line;
     }
 }

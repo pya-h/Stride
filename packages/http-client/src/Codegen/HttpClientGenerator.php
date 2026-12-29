@@ -4,67 +4,126 @@ declare(strict_types=1);
 
 namespace Stride\HttpClient\Codegen;
 
+use InvalidArgumentException;
+
 final class HttpClientGenerator
 {
+    private const PHP_RESERVED = [
+        'abstract', 'and', 'array', 'as', 'break', 'callable', 'case', 'catch', 'class', 'clone',
+        'const', 'continue', 'declare', 'default', 'die', 'do', 'echo', 'else', 'elseif', 'empty',
+        'enddeclare', 'endfor', 'endforeach', 'endif', 'endswitch', 'endwhile', 'enum', 'eval', 'exit',
+        'extends', 'final', 'finally', 'fn', 'for', 'foreach', 'function', 'global', 'goto', 'if',
+        'implements', 'include', 'include_once', 'instanceof', 'insteadof', 'interface', 'isset', 'list',
+        'match', 'namespace', 'new', 'or', 'print', 'private', 'protected', 'public', 'readonly', 'require',
+        'require_once', 'return', 'static', 'switch', 'throw', 'trait', 'try', 'unset', 'use', 'var',
+        'while', 'xor', 'yield', 'true', 'false', 'null', 'self', 'parent', 'this',
+        'globals', '_server', '_get', '_post', '_files', '_cookie', '_session', '_request', '_env',
+    ];
+
+    private const GENERATED_LOCALS = [
+        'uri', 'query', 'headers', 'response', 'payload', 'cookies',
+        '__queryValue', '__queryValues', '__queryEncoded', '__queryItem',
+    ];
+
     /** @return array<string, string> */
     public function generate(array $document, string $namespace, string $clientName = 'ApiClient'): array
     {
-        $namespace = rtrim($namespace, '\\');
-        $schemas = $document['components']['schemas'] ?? [];
-        $files = [];
-
-        if (is_array($schemas)) {
-            foreach ($schemas as $name => $schema) {
-                if (!is_array($schema)) {
-                    continue;
-                }
-                $class = $this->identifier((string) $name);
-                $files['Dtos/' . $class . '.php'] = $this->dtoSource($namespace . '\\Dtos', $class, $schema);
-            }
+        $namespace = trim($namespace, '\\');
+        if ($namespace === '' || preg_match('/^[A-Za-z_][A-Za-z0-9_]*(?:\\\\[A-Za-z_][A-Za-z0-9_]*)*$/', $namespace) !== 1) {
+            throw new InvalidArgumentException("invalid PHP namespace: {$namespace}");
         }
+        $clientName = $this->className($clientName);
+
+        $schemas = is_array($document['components']['schemas'] ?? null) ? $document['components']['schemas'] : [];
+        $namedSchemas = [];
+        foreach ($schemas as $name => $schema) {
+            $name = (string) $name;
+            if (!is_array($schema)) {
+                throw new InvalidArgumentException("invalid component schema: {$name}");
+            }
+            $namedSchemas[$name] = $schema;
+            $this->validateSchema($schema, $document, 'schema ' . $name);
+        }
+
+        /** @var array<string, string> $classMap schema name => DTO class */
+        $classMap = [];
+        $usedClasses = [];
+        foreach ($namedSchemas as $name => $schema) {
+            if (isset($schema['$ref']) || !$this->isDtoSchema($schema)) {
+                continue;
+            }
+            $classMap[$name] = $this->uniqueName($this->className($name), $usedClasses);
+        }
+
+        $files = [];
+        foreach ($classMap as $name => $class) {
+            $files['Dtos/' . $class . '.php'] = $this->dtoSource(
+                $namespace,
+                $class,
+                $namedSchemas[$name],
+                $document,
+                $classMap,
+            );
+        }
+
         $files['HttpClientException.php'] = "<?php\n\ndeclare(strict_types=1);\n\nnamespace {$namespace};\n\nfinal class HttpClientException extends \\RuntimeException\n{\n"
             . "    public function __construct(string \$message, public readonly int \$status, public readonly mixed \$responseBody)\n"
             . "    {\n        parent::__construct(\$message);\n    }\n}\n";
 
-        $files[$clientName . '.php'] = $this->clientSource(
-            $namespace,
-            $clientName,
-            $document['paths'] ?? [],
-            is_array($schemas) ? array_keys($schemas) : [],
-        );
+        $paths = is_array($document['paths'] ?? null) ? $document['paths'] : [];
+        $files[$clientName . '.php'] = $this->clientSource($namespace, $clientName, $paths, $document, $classMap);
 
         return $files;
     }
 
-    private function dtoSource(string $namespace, string $class, array $schema): string
+    private function dtoSource(string $namespace, string $class, array $schema, array $document, array $classMap): string
     {
-        $properties = $schema['properties'] ?? [];
-        $required = array_fill_keys(is_array($schema['required'] ?? null) ? $schema['required'] : [], true);
+        $properties = is_array($schema['properties'] ?? null) ? $schema['properties'] : [];
+        $requiredList = is_array($schema['required'] ?? null) ? $schema['required'] : [];
+        $required = array_fill_keys(
+            array_map('strval', array_filter($requiredList, 'is_string')),
+            true,
+        );
+        $entries = [];
+        $usedNames = [];
+        foreach ($properties as $name => $property) {
+            if (!is_array($property)) {
+                continue;
+            }
+            $name = (string) $name;
+            $primaryName = $this->phpIdentifier($name);
+            $phpName = $this->uniqueName($primaryName, $usedNames);
+            $info = $this->typeInfo($property, $document, $classMap);
+            $entries[] = [
+                'json' => $name,
+                'php' => $phpName,
+                'info' => $info,
+                'required' => isset($required[$name]),
+            ];
+        }
+
+        $ordered = [...$entries];
+        usort($ordered, static fn (array $a, array $b): int => ($b['required'] <=> $a['required']));
         $params = [];
+        foreach ($ordered as $entry) {
+            /** @var array{json: string, php: string, info: array<string, mixed>, required: bool} $entry */
+            $info = $entry['info'];
+            $nullable = !$entry['required'] || (bool) $info['nullable'];
+            $type = $this->declarationType($info, $nullable);
+            $params[] = '        public ' . $type . ' $' . $entry['php']
+                . ($entry['required'] ? '' : ' = null') . ',';
+        }
+
         $assignments = [];
         $array = [];
-
-        if (is_array($properties)) {
-            foreach ($properties as $name => $property) {
-                if (!is_array($property)) {
-                    continue;
-                }
-                $phpName = $this->phpIdentifier((string) $name);
-                $type = $this->phpType($property);
-                $isRequired = isset($required[$name]);
-                $propertyType = $isRequired ? $type : '?' . $type;
-                $params[] = '        public ' . $propertyType . ' $' . $phpName . ($isRequired ? '' : ' = null') . ',';
-                $raw = '$data[' . var_export((string) $name, true) . '] ?? null';
-                $converted = match ($type) {
-                    'int' => '(int) ' . $raw,
-                    'float' => '(float) ' . $raw,
-                    'bool' => '(bool) ' . $raw,
-                    'array' => '(array) ' . $raw,
-                    default => '(string) ' . $raw,
-                };
-                $assignments[] = '            ' . $phpName . ': ' . ($isRequired ? $converted : '(' . $raw . ' === null ? null : ' . $converted . ')') . ',';
-                $array[] = '            ' . var_export((string) $name, true) . ' => $this->' . $phpName . ',';
-            }
+        foreach ($entries as $entry) {
+            /** @var array{json: string, php: string, info: array<string, mixed>, required: bool} $entry */
+            $raw = '$data[' . var_export($entry['json'], true) . ']';
+            $nullable = !$entry['required'] || (bool) $entry['info']['nullable'];
+            $converted = $this->fromArrayExpression($entry['info'], $raw, $nullable);
+            $assignments[] = '            ' . $entry['php'] . ': ' . $converted . ',';
+            $array[] = '            ' . var_export($entry['json'], true) . ' => '
+                . $this->toArrayExpression($entry['info'], '$this->' . $entry['php'], true) . ',';
         }
 
         $constructor = $params === [] ? '' : "\n" . implode("\n", $params);
@@ -81,26 +140,40 @@ final class HttpClientGenerator
         return $source;
     }
 
-    private function clientSource(string $namespace, string $clientName, mixed $paths, array $schemaNames): string
+    private function clientSource(string $namespace, string $clientName, array $paths, array $document, array $classMap): string
     {
         $methods = [];
-        if (is_array($paths)) {
-            foreach ($paths as $path => $operations) {
-                if (!is_array($operations)) {
+        $usedMethods = [];
+        foreach ($paths as $path => $operations) {
+            $path = (string) $path;
+            if (!is_array($operations)) {
+                continue;
+            }
+            $pathParameters = is_array($operations['parameters'] ?? null) ? $operations['parameters'] : [];
+            foreach ($operations as $method => $operation) {
+                if (!is_string($method) || !is_array($operation)) {
                     continue;
                 }
-                foreach ($operations as $method => $operation) {
-                    if (!is_array($operation) || !is_string($method)) {
-                        continue;
-                    }
-                    if (!in_array(strtolower($method), ['get', 'post', 'put', 'patch', 'delete'], true)) {
-                        continue;
-                    }
-                    $pathParameters = is_array($operations['parameters'] ?? null) ? $operations['parameters'] : [];
-                    $operationParameters = is_array($operation['parameters'] ?? null) ? $operation['parameters'] : [];
-                    $operation['parameters'] = $this->mergeParameters($pathParameters, $operationParameters);
-                    $methods[] = $this->methodSource((string) $path, strtolower($method), $operation, $schemaNames);
+                $method = strtolower($method);
+                if (!in_array($method, ['get', 'post', 'put', 'patch', 'delete'], true)) {
+                    continue;
                 }
+                $operationParameters = is_array($operation['parameters'] ?? null) ? $operation['parameters'] : [];
+                $parameters = $this->mergeParameters($pathParameters, $operationParameters, $document, $method . ' ' . $path);
+                $base = $this->operationMethodName($method, $path, $operation);
+                if (str_starts_with($base, '__')) {
+                    $base = 'operation' . ucfirst($base);
+                }
+                $name = $this->uniqueName($base, $usedMethods);
+                $methods[] = $this->methodSource(
+                    $name,
+                    $path,
+                    $method,
+                    $operation,
+                    $document,
+                    $classMap,
+                    $parameters,
+                );
             }
         }
 
@@ -116,12 +189,17 @@ final class HttpClientGenerator
         return $source;
     }
 
-    /** @param list<mixed> $pathParameters @param list<mixed> $operationParameters @return list<mixed> */
-    private function mergeParameters(array $pathParameters, array $operationParameters): array
+    /**
+     * @param list<mixed> $pathParameters
+     * @param list<mixed> $operationParameters
+     * @return list<array<string, mixed>>
+     */
+    private function mergeParameters(array $pathParameters, array $operationParameters, array $document, string $context): array
     {
         $merged = [];
         foreach ([...$pathParameters, ...$operationParameters] as $parameter) {
-            if (!is_array($parameter)) {
+            $parameter = $this->resolveParameter($parameter, $document, $context);
+            if ($parameter === null) {
                 continue;
             }
             $key = (string) ($parameter['in'] ?? '') . ':' . (string) ($parameter['name'] ?? '');
@@ -131,138 +209,738 @@ final class HttpClientGenerator
         return array_values($merged);
     }
 
-    private function methodSource(string $path, string $method, array $operation, array $schemaNames): string
-    {
-        $operationId = $this->identifier((string) ($operation['operationId'] ?? $method . '_' . str_replace(['/', '{', '}'], ['_', '', ''], $path)));
-        $operationId = lcfirst($operationId);
-        $parameters = is_array($operation['parameters'] ?? null) ? $operation['parameters'] : [];
-        $args = [];
-        foreach ($parameters as $parameter) {
-            if (!is_array($parameter)) {
-                continue;
-            }
-            $name = $this->phpIdentifier((string) ($parameter['name'] ?? ''));
-            if ($name === '') {
-                continue;
-            }
-            $args[] = $this->parameterPhpType($parameter) . ' $' . $name;
-        }
-        $requestSchema = $operation['requestBody']['content']['application/json']['schema'] ?? null;
-        if (is_array($requestSchema)) {
-            $args[] = 'mixed $body';
+    /**
+     * @param list<array<string, mixed>> $parameters
+     */
+    private function methodSource(
+        string $methodName,
+        string $path,
+        string $httpMethod,
+        array $operation,
+        array $document,
+        array $classMap,
+        array $parameters,
+    ): string {
+        $context = $httpMethod . ' ' . $path;
+        $body = $this->requestBody($operation, $document, $classMap, $context);
+        $usedVariables = array_fill_keys(array_map('strtolower', self::GENERATED_LOCALS), true);
+        if ($body !== null) {
+            $usedVariables['body'] = true;
         }
 
-        $returnRef = $this->successfulResponseSchema($operation);
-        $returnType = $this->responsePhpType($returnRef, $schemaNames);
-        $source = "    public function {$operationId}(" . implode(', ', $args) . '): ' . $returnType . "\n    {\n";
-        $source .= "        \$uri = \$this->baseUrl . '" . str_replace("'", "\\'", $path) . "';\n";
-        $query = [];
+        $paramEntries = [];
         foreach ($parameters as $parameter) {
-            if (!is_array($parameter)) {
+            $parameterName = (string) ($parameter['name'] ?? '');
+            if ($parameterName === '') {
                 continue;
             }
-            $name = $this->phpIdentifier((string) ($parameter['name'] ?? ''));
-            if ($name === '') {
-                continue;
+            $location = (string) ($parameter['in'] ?? '');
+            if (!in_array($location, ['path', 'query', 'header', 'cookie'], true)) {
+                throw new InvalidArgumentException("unsupported parameter location '{$location}' for {$context}");
             }
-            $location = (string) ($parameter['in'] ?? 'query');
+            $schema = is_array($parameter['schema'] ?? null) ? $parameter['schema'] : ['type' => 'string'];
+            $this->validateSchema($schema, $document, $context . ' parameter ' . $parameterName);
+            $info = $this->typeInfo($schema, $document, $classMap);
+            if (!in_array($info['kind'], ['scalar', 'array'], true)
+                || ($info['kind'] === 'array' && $location !== 'query')
+                || ($info['kind'] === 'array' && isset($info['item']) && $info['item']['kind'] !== 'scalar')) {
+                throw new InvalidArgumentException("unsupported schema for {$location} parameter {$parameterName} in {$context}");
+            }
+            $phpName = $this->uniqueName($this->phpIdentifier($parameterName), $usedVariables);
+            $required = $location === 'path' || (bool) ($parameter['required'] ?? false);
             if ($location === 'path') {
-                $source .= "        \$uri = str_replace('{" . addslashes((string) $parameter['name']) . "}', rawurlencode((string) \$" . $name . "), \$uri);\n";
-            } elseif ($location === 'query') {
-                $query[] = $parameter;
+                $required = true;
+            }
+            $paramEntries[] = [
+                'name' => $parameterName,
+                'php' => $phpName,
+                'location' => $location,
+                'required' => $required,
+                'info' => $info,
+                'parameter' => $parameter,
+            ];
+        }
+
+        $requiredArgs = [];
+        $optionalArgs = [];
+        foreach ($paramEntries as $entry) {
+            /** @var array{name: string, php: string, location: string, required: bool, info: array<string, mixed>, parameter: array<string, mixed>} $entry */
+            $type = $this->declarationType($entry['info'], !$entry['required'] || (bool) $entry['info']['nullable']);
+            $arg = $type . ' $' . $entry['php'];
+            if ($entry['required']) {
+                $requiredArgs[] = $arg;
+            } else {
+                $optionalArgs[] = $arg . ' = null';
             }
         }
-        if ($query !== []) {
-            $source .= "        \$query = [];\n";
-            foreach ($query as $parameter) {
-                $name = $this->phpIdentifier((string) ($parameter['name'] ?? ''));
-                $source .= '        $query[' . var_export((string) ($parameter['name'] ?? ''), true) . '] = $' . $name . ";\n";
+        if ($body !== null) {
+            $bodyNullable = !$body['required'] || (bool) $body['info']['nullable'];
+            $bodyType = $this->declarationType($body['info'], $bodyNullable);
+            $bodyArg = $bodyType . ' $body';
+            if ($body['required']) {
+                $requiredArgs[] = $bodyArg;
+            } else {
+                $optionalArgs[] = $bodyArg . ' = null';
             }
-            $source .= "        \$uri .= (str_contains(\$uri, '?') ? '&' : '?') . http_build_query(\$query);\n";
         }
-        $source .= "        \$headers = [];\n";
-        $source .= "        \$response = (\$this->transport ?? static function (string \$method, string \$uri, array \$headers, mixed \$body): array {\n";
-        $source .= "            if (\$body !== null) {\n                \$headers['Content-Type'] = 'application/json';\n            }\n";
-        $source .= "            \$streamHeaders = [];\n";
-        $source .= "            foreach (\$headers as \$name => \$value) {\n                \$streamHeaders[] = \$name . ': ' . \$value;\n";
-        $source .= "            }\n";
-        $source .= "            \$context = stream_context_create(['http' => ['method' => \$method, 'header' => implode(\"\\r\\n\", \$streamHeaders), 'content' => \$body === null ? '' : json_encode(\$body, JSON_THROW_ON_ERROR), 'ignore_errors' => true]]);\n";
-        $source .= "            \$raw = file_get_contents(\$uri, false, \$context);\n";
-        $source .= "            \$status = 0;\n";
-        $source .= "            foreach (\$http_response_header ?? [] as \$header) {\n";
-        $source .= "                if (preg_match('/^HTTP\\/\\S+\\s+(\\d+)/', \$header, \$match)) {\n                    \$status = (int) \$match[1];\n                }\n";
-        $source .= "            }\n";
-        $source .= "            \$decoded = json_decode((string) \$raw, true);\n";
-        $source .= "            return ['status' => \$status, 'headers' => [], 'body' => json_last_error() === JSON_ERROR_NONE ? \$decoded : (string) \$raw];\n";
-        $source .= "        })('" . strtoupper($method) . "', \$uri, \$headers, " . (is_array($requestSchema) ? '$body' : 'null') . ");\n";
-        $source .= "        if (\$response['status'] < 200 || \$response['status'] >= 300) {\n";
-        $source .= "            throw new HttpClientException('HTTP request failed', \$response['status'], \$response['body']);\n";
-        $source .= "        }\n";
-        if ($returnType !== 'mixed' && str_starts_with($returnType, 'Dtos\\')) {
-            $source .= '        return ' . $returnType . "::fromArray((array) \$response['body']);\n";
-        } elseif ($returnType === 'array') {
-            $source .= "        return (array) \$response['body'];\n";
-        } else {
-            $source .= "        return \$response['body'];\n";
+
+        $pathLiteral = str_starts_with($path, '/') ? $path : '/' . $path;
+        $lines = [];
+        $lines[] = '        $uri = rtrim($this->baseUrl, \'/\') . ' . var_export($pathLiteral, true) . ';';
+        foreach ($paramEntries as $entry) {
+            if ($entry['location'] !== 'path') {
+                continue;
+            }
+            $lines[] = '        $uri = str_replace(' . var_export('{' . $entry['name'] . '}', true) . ', rawurlencode('
+                . $this->scalarStringExpression('$' . $entry['php']) . '), $uri);';
         }
-        $source .= '    }';
+
+        $queryEntries = array_values(array_filter($paramEntries, static fn (array $entry): bool => $entry['location'] === 'query'));
+        if ($queryEntries !== []) {
+            $lines[] = '        $query = [];';
+            foreach ($queryEntries as $entry) {
+                $lines = array_merge($lines, $this->queryLines($entry));
+            }
+        }
+
+        $lines[] = '        $headers = [];';
+        if ($body !== null) {
+            $lines[] = '        $payload = ' . $this->bodyPayloadExpression($body) . ';';
+            $lines[] = '        if ($payload !== null) {';
+            $lines[] = "            \$headers['Content-Type'] = 'application/json';";
+            $lines[] = '        }';
+        }
+        foreach ($paramEntries as $entry) {
+            if ($entry['location'] !== 'header') {
+                continue;
+            }
+            $assignment = '$headers[' . var_export($entry['name'], true) . '] = '
+                . $this->scalarStringExpression('$' . $entry['php']) . ';';
+            if ($entry['required'] && !$entry['info']['nullable']) {
+                $lines[] = '        ' . $assignment;
+            } else {
+                $lines[] = '        if ($' . $entry['php'] . ' !== null) {';
+                $lines[] = '            ' . $assignment;
+                $lines[] = '        }';
+            }
+        }
+        $cookieEntries = array_values(array_filter($paramEntries, static fn (array $entry): bool => $entry['location'] === 'cookie'));
+        if ($cookieEntries !== []) {
+            $lines[] = '        $cookies = [];';
+            foreach ($cookieEntries as $entry) {
+                $value = $this->scalarStringExpression('$' . $entry['php']);
+                $line = '$cookies[] = ' . var_export(rawurlencode($entry['name']) . '=', true) . ' . rawurlencode(' . $value . ');';
+                if ($entry['required'] && !$entry['info']['nullable']) {
+                    $lines[] = '        ' . $line;
+                } else {
+                    $lines[] = '        if ($' . $entry['php'] . ' !== null) {';
+                    $lines[] = '            ' . $line;
+                    $lines[] = '        }';
+                }
+            }
+            $lines[] = '        if ($cookies !== []) {';
+            $lines[] = "            \$headers['Cookie'] = implode('; ', \$cookies);";
+            $lines[] = '        }';
+        }
+
+        $lines[] = '        $response = ($this->transport ?? static function (string $method, string $uri, array $headers, mixed $body): array {';
+        $lines[] = '            $streamHeaders = [];';
+        $lines[] = '            foreach ($headers as $name => $value) {';
+        $lines[] = "                \$streamHeaders[] = \$name . ': ' . \$value;";
+        $lines[] = '            }';
+        $lines[] = '            $context = stream_context_create([\'http\' => [';
+        $lines[] = "                'method' => \$method,";
+        $lines[] = "                'header' => implode(\"\\r\\n\", \$streamHeaders),";
+        $lines[] = "                'content' => \$body === null ? '' : json_encode(\$body, JSON_THROW_ON_ERROR),";
+        $lines[] = "                'ignore_errors' => true,";
+        $lines[] = '            ]]);';
+        $lines[] = '            $raw = @file_get_contents($uri, false, $context);';
+        $lines[] = '            $status = 0;';
+        $lines[] = '            foreach ($http_response_header ?? [] as $header) {';
+        $lines[] = "                if (preg_match('/^HTTP\\/\\S+\\s+(\\d+)/', \$header, \$match)) {";
+        $lines[] = '                    $status = (int) $match[1];';
+        $lines[] = '                }';
+        $lines[] = '            }';
+        $lines[] = '            $decoded = json_decode((string) $raw, true);';
+        $lines[] = "            return ['status' => \$status, 'headers' => [], 'body' => json_last_error() === JSON_ERROR_NONE ? \$decoded : (string) \$raw];";
+        $lines[] = '        })(' . var_export(strtoupper($httpMethod), true) . ', $uri, $headers, '
+            . ($body !== null ? '$payload' : 'null') . ');';
+        $lines[] = "        if (\$response['status'] < 200 || \$response['status'] >= 300) {";
+        $lines[] = "            throw new HttpClientException('HTTP request failed', \$response['status'], \$response['body']);";
+        $lines[] = '        }';
+
+        $responseInfo = $this->responseInfo($operation, $document, $classMap, $context);
+        $converted = $this->fromArrayExpression($responseInfo, '$response[\'body\']', (bool) $responseInfo['nullable']);
+        $lines[] = '        return ' . $converted . ';';
+
+        $signature = implode(', ', [...$requiredArgs, ...$optionalArgs]);
+        $source = '    public function ' . $methodName . '(' . $signature . '): '
+            . $this->declarationType($responseInfo, (bool) $responseInfo['nullable']) . "\n";
+        $source .= "    {\n" . implode("\n", $lines) . "\n    }";
 
         return $source;
     }
 
-    private function parameterPhpType(array $parameter): string
+    /**
+     * @param array<string, mixed> $entry
+     * @return list<string>
+     */
+    private function queryLines(array $entry): array
     {
-        $schema = $parameter['schema'] ?? [];
+        $variable = '$' . $entry['php'];
+        $name = rawurlencode($entry['name']) . '=';
+        $isArray = $entry['info']['kind'] === 'array';
+        $guarded = !$entry['required'] || (bool) $entry['info']['nullable'];
+        $lines = [];
+        $indent = '        ';
+        if ($guarded) {
+            $lines[] = $indent . 'if (' . $variable . ' !== null) {';
+            $indent .= '    ';
+        }
+        if (!$isArray) {
+            $lines[] = $indent . '$query[] = ' . var_export($name, true) . ' . rawurlencode('
+                . $this->scalarStringExpression($variable) . ');';
+        } else {
+            $parameter = $entry['parameter'];
+            $style = is_string($parameter['style'] ?? null) ? $parameter['style'] : 'form';
+            if (!in_array($style, ['form', 'spaceDelimited', 'pipeDelimited'], true)) {
+                throw new InvalidArgumentException("unsupported query parameter style: {$style}");
+            }
+            $explode = array_key_exists('explode', $parameter) ? (bool) $parameter['explode'] : $style === 'form';
+            $delimiter = match ($style) {
+                'spaceDelimited' => ' ',
+                'pipeDelimited' => '|',
+                default => ',',
+            };
+            $lines[] = $indent . '$__queryValues = [];';
+            $lines[] = $indent . 'foreach (' . $variable . ' as $__queryItem) {';
+            $lines[] = $indent . '    if ($__queryItem !== null) {';
+            $lines[] = $indent . '        $__queryValues[] = ' . $this->scalarStringExpression('$__queryItem') . ';';
+            $lines[] = $indent . '    }';
+            $lines[] = $indent . '}';
+            if ($explode) {
+                $lines[] = $indent . 'foreach ($__queryValues as $__queryEncoded) {';
+                $lines[] = $indent . '    $query[] = ' . var_export($name, true) . ' . rawurlencode($__queryEncoded);';
+                $lines[] = $indent . '}';
+            } else {
+                $lines[] = $indent . 'if ($__queryValues !== []) {';
+                $lines[] = $indent . '    $query[] = ' . var_export($name, true) . ' . rawurlencode(implode('
+                    . var_export($delimiter, true) . ', $__queryValues));';
+                $lines[] = $indent . '}';
+            }
+        }
+        if ($guarded) {
+            $lines[] = '        }';
+        }
 
-        return is_array($schema) ? $this->phpType($schema) : 'string';
+        return $lines;
     }
 
-    private function successfulResponseSchema(array $operation): mixed
+    /**
+     * @return array{php: string, info: array<string, mixed>, required: bool}|null
+     */
+    private function requestBody(array $operation, array $document, array $classMap, string $context): ?array
     {
-        foreach ($operation['responses'] ?? [] as $status => $response) {
-            if ((int) $status < 200 || (int) $status >= 300 || !is_array($response)) {
+        $requestBody = $operation['requestBody'] ?? null;
+        if ($requestBody === null) {
+            return null;
+        }
+        $requestBody = $this->resolveRequestBody($requestBody, $document, $context);
+        $schema = $this->jsonSchema(is_array($requestBody['content'] ?? null) ? $requestBody['content'] : []);
+        if ($schema === null) {
+            throw new InvalidArgumentException("unsupported request body in {$context}: expected application/json content");
+        }
+        $this->validateSchema($schema, $document, $context . ' request body');
+        $info = $this->typeInfo($schema, $document, $classMap);
+
+        return [
+            'php' => $info['php'],
+            'info' => $info,
+            'required' => (bool) ($requestBody['required'] ?? false),
+        ];
+    }
+
+    /** @param array{php: string, info: array<string, mixed>, required: bool} $body */
+    private function bodyPayloadExpression(array $body): string
+    {
+        if ($body['info']['kind'] === 'dto') {
+            if ($body['required'] && !$body['info']['nullable']) {
+                return '$body->toArray()';
+            }
+
+            return '$body === null ? null : $body->toArray()';
+        }
+
+        return '$body';
+    }
+
+    /** @return array<string, mixed> */
+    private function responseInfo(array $operation, array $document, array $classMap, string $context): array
+    {
+        $responses = is_array($operation['responses'] ?? null) ? $operation['responses'] : [];
+        foreach ($responses as $status => $response) {
+            $statusText = (string) $status;
+            if (!$this->isSuccessfulStatus($statusText)) {
                 continue;
             }
-            return $response['content']['application/json']['schema'] ?? null;
+            $response = $this->resolveResponse($response, $document, $context);
+            if (!is_array($response)) {
+                continue;
+            }
+            $schema = $this->jsonSchema(is_array($response['content'] ?? null) ? $response['content'] : []);
+            if ($schema === null) {
+                continue;
+            }
+            $this->validateSchema($schema, $document, $context . ' response ' . $statusText);
+            $info = $this->typeInfo($schema, $document, $classMap);
+
+            return [
+                'kind' => $info['kind'],
+                'php' => $info['php'],
+                'nullable' => $info['nullable'],
+                ...array_intersect_key($info, ['dto' => true, 'item' => true]),
+            ];
+        }
+
+        return ['kind' => 'mixed', 'php' => 'mixed', 'nullable' => false];
+    }
+
+    private function isSuccessfulStatus(string $status): bool
+    {
+        return preg_match('/^2(?:[0-9]{2}|xx)$/i', $status) === 1;
+    }
+
+    /**
+     * @param array<string, mixed> $content
+     * @return array<string, mixed>|null
+     */
+    private function jsonSchema(array $content): ?array
+    {
+        $selected = null;
+        if (array_key_exists('application/json', $content)) {
+            $selected = $content['application/json'];
+        } else {
+            foreach ($content as $mediaType => $media) {
+                if (!is_string($mediaType)) {
+                    continue;
+                }
+                $base = strtolower(trim(explode(';', $mediaType, 2)[0]));
+                if ($base !== 'application/json' && !str_ends_with($base, '+json')) {
+                    continue;
+                }
+                $selected = $media;
+                break;
+            }
+        }
+        if (!is_array($selected)) {
+            return null;
+        }
+        $schema = $selected['schema'] ?? [];
+
+        return is_array($schema) ? $schema : null;
+    }
+
+    private function resolveParameter(mixed $parameter, array $document, string $context): ?array
+    {
+        $seen = [];
+        while (is_array($parameter) && is_string($parameter['$ref'] ?? null)) {
+            $ref = $parameter['$ref'];
+            if (!str_starts_with($ref, '#/components/parameters/')) {
+                throw new InvalidArgumentException("unsupported parameter reference {$ref} in {$context}");
+            }
+            if (isset($seen[$ref])) {
+                throw new InvalidArgumentException("cyclic parameter reference {$ref} in {$context}");
+            }
+            $seen[$ref] = true;
+            $name = substr($ref, strlen('#/components/parameters/'));
+            $target = $document['components']['parameters'][$name] ?? null;
+            if (!is_array($target)) {
+                throw new InvalidArgumentException("unknown parameter reference {$ref} in {$context}");
+            }
+            $parameter = $target;
+        }
+        if (!is_array($parameter)) {
+            return null;
+        }
+        if (!is_string($parameter['name'] ?? null) || !is_string($parameter['in'] ?? null)) {
+            return null;
+        }
+
+        return $parameter;
+    }
+
+    private function resolveRequestBody(mixed $requestBody, array $document, string $context): array
+    {
+        $seen = [];
+        while (is_array($requestBody) && is_string($requestBody['$ref'] ?? null)) {
+            $ref = $requestBody['$ref'];
+            if (!str_starts_with($ref, '#/components/requestBodies/')) {
+                throw new InvalidArgumentException("unsupported request body reference {$ref} in {$context}");
+            }
+            if (isset($seen[$ref])) {
+                throw new InvalidArgumentException("cyclic request body reference {$ref} in {$context}");
+            }
+            $seen[$ref] = true;
+            $name = substr($ref, strlen('#/components/requestBodies/'));
+            $target = $document['components']['requestBodies'][$name] ?? null;
+            if (!is_array($target)) {
+                throw new InvalidArgumentException("unknown request body reference {$ref} in {$context}");
+            }
+            $requestBody = $target;
+        }
+        if (!is_array($requestBody)) {
+            throw new InvalidArgumentException("invalid request body in {$context}");
+        }
+
+        return $requestBody;
+    }
+
+    private function resolveResponse(mixed $response, array $document, string $context): ?array
+    {
+        $seen = [];
+        while (is_array($response) && is_string($response['$ref'] ?? null)) {
+            $ref = $response['$ref'];
+            if (!str_starts_with($ref, '#/components/responses/')) {
+                throw new InvalidArgumentException("unsupported response reference {$ref} in {$context}");
+            }
+            if (isset($seen[$ref])) {
+                throw new InvalidArgumentException("cyclic response reference {$ref} in {$context}");
+            }
+            $seen[$ref] = true;
+            $name = substr($ref, strlen('#/components/responses/'));
+            $target = $document['components']['responses'][$name] ?? null;
+            if (!is_array($target)) {
+                throw new InvalidArgumentException("unknown response reference {$ref} in {$context}");
+            }
+            $response = $target;
+        }
+
+        return is_array($response) ? $response : null;
+    }
+
+    private function operationMethodName(string $method, string $path, array $operation): string
+    {
+        $operationId = $operation['operationId'] ?? null;
+        if (!is_string($operationId) || $operationId === '') {
+            $operationId = $method . '_' . str_replace(['/', '{', '}'], ['_', '', ''], $path);
+        }
+
+        return lcfirst($this->identifier($operationId));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function typeInfo(array $schema, array $document, array $classMap): array
+    {
+        $nullable = $this->schemaNullable($schema);
+        $ref = $schema['$ref'] ?? null;
+        if (is_string($ref)) {
+            $name = substr($ref, strlen('#/components/schemas/'));
+            [$targetName, $target, $targetNullable] = $this->resolveSchemaReference($name, $document, $classMap);
+            if (isset($classMap[$targetName])) {
+                return [
+                    'kind' => 'dto',
+                    'php' => $classMap[$targetName],
+                    'dto' => $classMap[$targetName],
+                    'nullable' => $nullable || $targetNullable,
+                ];
+            }
+            $info = $this->typeInfo($target, $document, $classMap);
+            $info['nullable'] = $nullable || $targetNullable || (bool) $info['nullable'];
+
+            return $info;
+        }
+
+        $type = $this->schemaType($schema);
+        if ($type === 'integer') {
+            return ['kind' => 'scalar', 'php' => 'int', 'nullable' => $nullable];
+        }
+        if ($type === 'number') {
+            return ['kind' => 'scalar', 'php' => 'float', 'nullable' => $nullable];
+        }
+        if ($type === 'boolean') {
+            return ['kind' => 'scalar', 'php' => 'bool', 'nullable' => $nullable];
+        }
+        if ($type === 'string') {
+            return ['kind' => 'scalar', 'php' => 'string', 'nullable' => $nullable];
+        }
+        if ($type === 'array') {
+            $items = $schema['items'] ?? null;
+            $itemInfo = is_array($items) ? $this->typeInfo($items, $document, $classMap) : null;
+
+            return [
+                'kind' => 'array',
+                'php' => 'array',
+                'nullable' => $nullable,
+                'item' => $itemInfo,
+            ];
+        }
+        if ($type === 'object') {
+            return ['kind' => 'object', 'php' => 'array', 'nullable' => $nullable];
+        }
+        if ($type === 'null') {
+            return ['kind' => 'mixed', 'php' => 'mixed', 'nullable' => true];
+        }
+
+        return ['kind' => 'mixed', 'php' => 'mixed', 'nullable' => $nullable];
+    }
+
+    /**
+     * @return array{string, array<string, mixed>, bool}
+     */
+    private function resolveSchemaReference(string $name, array $document, array $classMap): array
+    {
+        $schemas = is_array($document['components']['schemas'] ?? null) ? $document['components']['schemas'] : [];
+        $seen = [];
+        $nullable = false;
+        while (true) {
+            if (isset($seen[$name])) {
+                throw new InvalidArgumentException("cyclic schema reference: {$name}");
+            }
+            $seen[$name] = true;
+            $schema = $schemas[$name] ?? null;
+            if (!is_array($schema)) {
+                throw new InvalidArgumentException("unknown schema reference: {$name}");
+            }
+            $nullable = $nullable || $this->schemaNullable($schema);
+            if (isset($classMap[$name])) {
+                return [$name, $schema, $nullable];
+            }
+            $ref = $schema['$ref'] ?? null;
+            if (is_string($ref)) {
+                $name = substr($ref, strlen('#/components/schemas/'));
+
+                continue;
+            }
+
+            return [$name, $schema, $nullable];
+        }
+    }
+
+    private function schemaType(array $schema): ?string
+    {
+        $type = $schema['type'] ?? null;
+        if (is_array($type)) {
+            $types = array_values(array_filter(
+                $type,
+                static fn (mixed $item): bool => is_string($item) && $item !== 'null',
+            ));
+            $type = $types[0] ?? 'null';
+        }
+        if (is_string($type)) {
+            return $type;
+        }
+        if (is_array($schema['properties'] ?? null)) {
+            return 'object';
+        }
+        if (array_key_exists('items', $schema)) {
+            return 'array';
+        }
+        if (is_array($schema['enum'] ?? null) && $schema['enum'] !== []) {
+            foreach ($schema['enum'] as $value) {
+                if (is_int($value)) {
+                    return 'integer';
+                }
+                if (is_float($value)) {
+                    return 'number';
+                }
+                if (is_bool($value)) {
+                    return 'boolean';
+                }
+                if (is_string($value)) {
+                    return 'string';
+                }
+            }
         }
 
         return null;
     }
 
-    private function responsePhpType(mixed $schema, array $schemaNames): string
+    private function schemaNullable(array $schema): bool
     {
-        if (!is_array($schema)) {
-            return 'mixed';
+        if (($schema['nullable'] ?? false) === true) {
+            return true;
         }
-        $ref = $schema['$ref'] ?? null;
-        if (is_string($ref) && str_starts_with($ref, '#/components/schemas/')) {
-            $name = substr($ref, strlen('#/components/schemas/'));
-            if (in_array($name, $schemaNames, true)) {
-                return 'Dtos\\' . $this->identifier($name);
-            }
+        $type = $schema['type'] ?? null;
+        if ($type === 'null') {
+            return true;
         }
 
-        return match ($schema['type'] ?? null) {
-            'array' => 'array',
-            'object' => 'array',
-            'integer' => 'int',
-            'number' => 'float',
-            'boolean' => 'bool',
-            'string' => 'string',
-            default => 'mixed',
+        return is_array($type) && in_array('null', $type, true);
+    }
+
+    private function isDtoSchema(array $schema): bool
+    {
+        return $this->schemaType($schema) === 'object'
+            && is_array($schema['properties'] ?? null)
+            && $schema['properties'] !== [];
+    }
+
+    private function declarationType(array $info, bool $nullable): string
+    {
+        $php = (string) $info['php'];
+        if ($php === 'mixed') {
+            return 'mixed';
+        }
+
+        return $nullable ? '?' . $php : $php;
+    }
+
+    /** @param array<string, mixed> $info */
+    private function fromArrayExpression(array $info, string $raw, bool $nullable): string
+    {
+        $value = $this->fromArrayNonNull($info, $raw);
+        if ($nullable || (bool) $info['nullable']) {
+            return '(' . $raw . ') === null ? null : (' . $value . ')';
+        }
+
+        return $value;
+    }
+
+    /** @param array<string, mixed> $info */
+    private function fromArrayNonNull(array $info, string $raw): string
+    {
+        return match ($info['kind']) {
+            'dto' => $info['php'] . '::fromArray((array) ' . $raw . ')',
+            'scalar' => '(' . $info['php'] . ') ' . $raw,
+            'array' => $this->fromArrayArray($info, $raw),
+            'object' => '(array) ' . $raw,
+            default => $raw,
         };
     }
 
-    private function phpType(array $schema): string
+    /** @param array<string, mixed> $info */
+    private function fromArrayArray(array $info, string $raw): string
     {
-        return match ($schema['type'] ?? null) {
-            'integer' => 'int',
-            'number' => 'float',
-            'boolean' => 'bool',
-            'array' => 'array',
-            'object' => 'array',
-            default => 'string',
-        };
+        $item = $info['item'] ?? null;
+        if (!is_array($item)) {
+            return '(array) ' . $raw;
+        }
+        $itemValue = $this->fromArrayExpression($item, '$__item', (bool) $item['nullable']);
+        if ($itemValue === '$__item') {
+            return '(array) ' . $raw;
+        }
+
+        return 'array_map(static fn (mixed $__item): mixed => ' . $itemValue . ', (array) ' . $raw . ')';
+    }
+
+    /** @param array<string, mixed> $info */
+    private function toArrayExpression(array $info, string $expression, bool $maybeNull): string
+    {
+        if ($info['kind'] === 'dto') {
+            return '(' . $expression . ' === null ? null : ' . $expression . '->toArray())';
+        }
+        if ($info['kind'] === 'array' && is_array($info['item'] ?? null)) {
+            $item = $info['item'];
+            $itemExpression = $this->toArrayExpression($item, '$__item', true);
+            if ($itemExpression !== '$__item') {
+                $mapped = 'array_map(static fn (mixed $__item): mixed => ' . $itemExpression
+                    . ', (array) ' . $expression . ')';
+
+                return $maybeNull ? '(' . $expression . ' === null ? null : ' . $mapped . ')' : $mapped;
+            }
+        }
+
+        return $expression;
+    }
+
+    private function scalarStringExpression(string $variable): string
+    {
+        return '(is_bool(' . $variable . ') ? (' . $variable . " ? 'true' : 'false') : (string) " . $variable . ')';
+    }
+
+    private function validateSchema(array $schema, array $document, string $context, array $seen = []): void
+    {
+        foreach (['oneOf', 'anyOf', 'allOf', 'not', 'discriminator', 'patternProperties', 'dependentSchemas', 'if', 'then', 'else'] as $unsupported) {
+            if (array_key_exists($unsupported, $schema)) {
+                throw new InvalidArgumentException("unsupported HTTP client schema construct '{$unsupported}' in {$context}");
+            }
+        }
+        if (array_key_exists('additionalProperties', $schema) && $schema['additionalProperties'] !== false) {
+            throw new InvalidArgumentException("unsupported HTTP client schema construct 'additionalProperties' in {$context}");
+        }
+
+        $ref = $schema['$ref'] ?? null;
+        if ($ref !== null) {
+            if (!is_string($ref) || !str_starts_with($ref, '#/components/schemas/')) {
+                throw new InvalidArgumentException('unsupported schema reference ' . (is_string($ref) ? $ref : get_debug_type($ref)) . " in {$context}");
+            }
+            $name = substr($ref, strlen('#/components/schemas/'));
+            $target = $document['components']['schemas'][$name] ?? null;
+            if (!is_array($target)) {
+                throw new InvalidArgumentException("unknown schema reference {$ref} in {$context}");
+            }
+            if (!isset($seen[$ref])) {
+                $seen[$ref] = true;
+                $this->validateSchema($target, $document, 'schema ' . $name, $seen);
+            }
+        }
+
+        $type = $schema['type'] ?? null;
+        if (is_array($type)) {
+            if ($type === []) {
+                throw new InvalidArgumentException("empty schema type list in {$context}");
+            }
+            $nonNull = [];
+            foreach ($type as $item) {
+                if (!is_string($item)) {
+                    throw new InvalidArgumentException("invalid schema type in {$context}");
+                }
+                if ($item === 'null') {
+                    continue;
+                }
+                if (!in_array($item, ['string', 'integer', 'number', 'boolean', 'array', 'object'], true)) {
+                    throw new InvalidArgumentException("unsupported HTTP client schema type '{$item}' in {$context}");
+                }
+                $nonNull[$item] = true;
+            }
+            if (count($nonNull) > 1) {
+                throw new InvalidArgumentException("unsupported union schema type in {$context}");
+            }
+        } elseif ($type !== null) {
+            if (!is_string($type) || !in_array($type, ['string', 'integer', 'number', 'boolean', 'array', 'object', 'null'], true)) {
+                throw new InvalidArgumentException('unsupported HTTP client schema type ' . (is_string($type) ? $type : get_debug_type($type)) . " in {$context}");
+            }
+        }
+
+        if (array_key_exists('enum', $schema)) {
+            if (!is_array($schema['enum'])) {
+                throw new InvalidArgumentException("invalid enum in {$context}");
+            }
+            $valueTypes = [];
+            foreach ($schema['enum'] as $value) {
+                if ($value === null) {
+                    continue;
+                }
+                if (!is_scalar($value)) {
+                    throw new InvalidArgumentException("unsupported non-scalar enum value in {$context}");
+                }
+                $valueTypes[is_bool($value) ? 'boolean' : (is_int($value) || is_float($value) ? 'number' : 'string')] = true;
+            }
+            if (count($valueTypes) > 1) {
+                throw new InvalidArgumentException("unsupported mixed enum value types in {$context}");
+            }
+        }
+
+        if (array_key_exists('properties', $schema)) {
+            if (!is_array($schema['properties'])) {
+                throw new InvalidArgumentException("invalid properties schema in {$context}");
+            }
+            foreach ($schema['properties'] as $propertyName => $property) {
+                if (!is_array($property)) {
+                    throw new InvalidArgumentException("unsupported schema for property {$propertyName} in {$context}");
+                }
+                $this->validateSchema($property, $document, $context . '.' . $propertyName, $seen);
+            }
+        }
+        if (array_key_exists('items', $schema)) {
+            if (is_array($schema['items'])) {
+                $this->validateSchema($schema['items'], $document, $context . '[]', $seen);
+            } elseif ($schema['items'] !== false) {
+                throw new InvalidArgumentException("unsupported items schema in {$context}");
+            }
+        }
     }
 
     private function identifier(string $value): string
@@ -273,8 +951,17 @@ final class HttpClientGenerator
         if ($value === '' || ctype_digit($value[0])) {
             $value = 'Value_' . $value;
         }
-
         return ucfirst($value);
+    }
+
+    private function className(string $value): string
+    {
+        $value = $this->identifier($value);
+        if ($this->isReserved($value) || str_starts_with($value, '__')) {
+            $value = 'Schema' . $value;
+        }
+
+        return $value;
     }
 
     private function phpIdentifier(string $value): string
@@ -285,7 +972,28 @@ final class HttpClientGenerator
         if ($value === '' || ctype_digit($value[0])) {
             $value = 'value_' . $value;
         }
+        $value = lcfirst($value);
+        if ($this->isReserved($value)) {
+            $value = '_' . $value;
+        }
 
-        return strtolower($value[0]) . substr($value, 1);
+        return $value;
+    }
+
+    private function isReserved(string $value): bool
+    {
+        return in_array(strtolower($value), self::PHP_RESERVED, true);
+    }
+
+    private function uniqueName(string $base, array &$used): string
+    {
+        $candidate = $base;
+        $suffix = 2;
+        while (isset($used[strtolower($candidate)])) {
+            $candidate = $base . $suffix++;
+        }
+        $used[strtolower($candidate)] = true;
+
+        return $candidate;
     }
 }

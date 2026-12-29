@@ -54,7 +54,8 @@ The application can then pass a transport closure and call the generated API:
 use Example\HttpClient\Remote\ApiClient;
 
 $remote = new ApiClient(
-    static fn (string $method, string $uri, array $headers, ?string $body): array =>
+    'http://127.0.0.1:8080',
+    static fn (string $method, string $uri, array $headers, mixed $body): array =>
         remoteTransport($method, $uri, $headers, $body),
 );
 

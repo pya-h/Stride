@@ -19,7 +19,7 @@ test('contract-first: loader accepts JSON and the YAML subset', function (): voi
     assertSame('3.1.0', $document['openapi']);
 
     $yaml = $root . '/contract.yaml';
-    file_put_contents($yaml, "openapi: 3.1.0\npaths:\n  /users:\n    get:\n      responses:\n        '200':\n          description: ok\n");
+    file_put_contents($yaml, "---\nopenapi: 3.1.0 # contract version\npaths:\n  /users:\n    get:\n      responses:\n        '200':\n          description: ok\n...\n");
     $document = (new ContractDocumentLoader())->load($yaml);
     assertSame('3.1.0', $document['openapi']);
     assertSame('ok', $document['paths']['/users']['get']['responses']['200']['description']);
@@ -37,8 +37,9 @@ test('contract-first: generator emits DTO and controller scaffolds', function ()
     ];
     $files = (new ContractGenerator())->generate($document, 'App\\Contract');
     assertContains('final class User', $files['Dtos/User.php']);
-    assertContains('#[Get(\'/users/{id}\')]', $files['ContractController.php']);
-    assertContains('public function showUser(int $id): array', $files['ContractController.php']);
+    assertContains("#[Get('/users/{id:int}')]", $files['ContractController.php']);
+    assertContains('public function showUser(', $files['ContractController.php']);
+    assertContains('int $id,', $files['ContractController.php']);
     assertContains('final class ContractModule', $files['ContractModule.php']);
 });
 
@@ -76,7 +77,7 @@ test('contract-first: generator keeps DTO constructor parameters valid and binds
 
     $controller = $files['ContractController.php'];
     assertContains('#[Query(\'verbose\')]', $controller);
-    assertContains('#[Body] mixed $body', $controller);
+    assertContains('Request $request', $controller);
     assertContains('string $id', $controller);
 });
 

@@ -35,7 +35,8 @@ final class ContractFirstCommandProvider implements CommandProvider
 
             return 1;
         }
-        if (($document['openapi'] ?? null) !== '3.0.3' && ($document['openapi'] ?? null) !== '3.1.0') {
+        $version = $document['openapi'] ?? null;
+        if (!is_string($version) || preg_match('/^3\.(?:0|1)\.[0-9]+$/', $version) !== 1) {
             fwrite(STDERR, "error: {$contract} is not an OpenAPI 3 contract\n");
 
             return 1;
@@ -62,9 +63,12 @@ final class ContractFirstCommandProvider implements CommandProvider
         $out = str_starts_with($out, '/') ? rtrim($out, '/') : $root . '/' . rtrim($out, '/');
 
         $written = 0;
+        $kept = 0;
         foreach ((new ContractGenerator())->generate($document, $namespace) as $relative => $source) {
             $path = $out . '/' . $relative;
             if (is_file($path)) {
+                $kept++;
+
                 continue;
             }
             if (!is_dir(dirname($path)) && !mkdir(dirname($path), 0777, true) && !is_dir(dirname($path))) {
@@ -80,7 +84,7 @@ final class ContractFirstCommandProvider implements CommandProvider
             $written++;
         }
 
-        echo "generated {$written} contract scaffold files in {$out}\n";
+        echo "generated {$written} contract scaffold files in {$out} ({$kept} already present)\n";
 
         return 0;
     }
@@ -207,23 +211,25 @@ final class ContractFirstCommandProvider implements CommandProvider
         $implementationRequest = $this->requestSchema($implementationOperation, $implementation);
         if ($contractRequest !== null && $implementationRequest === null) {
             $drift[] = "{$route}: missing implementation request body";
+        } elseif ($contractRequest === null && $implementationRequest !== null) {
+            $drift[] = "{$route}: implementation request body is absent from contract";
         } elseif ($contractRequest !== null && $implementationRequest !== null && $contractRequest !== $implementationRequest) {
             $drift[] = "{$route}: request body schema differs";
         }
 
         $contractResponses = is_array($contractOperation['responses'] ?? null) ? $contractOperation['responses'] : [];
         $implementationResponses = is_array($implementationOperation['responses'] ?? null) ? $implementationOperation['responses'] : [];
-        foreach (array_diff(array_map('strval', array_keys($contractResponses)), array_map('strval', array_keys($implementationResponses))) as $status) {
+        $contractStatusMap = $this->statusMap($contractResponses);
+        $implementationStatusMap = $this->statusMap($implementationResponses);
+        foreach (array_diff(array_keys($contractStatusMap), array_keys($implementationStatusMap)) as $status) {
             $drift[] = "{$route}: missing implementation response status {$status}";
         }
-        foreach (array_keys($contractResponses) as $status) {
-            if (!array_key_exists((string) $status, $implementationResponses) && !array_key_exists((int) $status, $implementationResponses)) {
-                continue;
-            }
-            $implementationStatus = $implementationResponses[(string) $status] ?? $implementationResponses[(int) $status] ?? null;
-            $contractResponse = $contractResponses[$status] ?? null;
-            $contractResponse = $this->resolveResponseReference($contractResponse, $contract);
-            $implementationStatus = $this->resolveResponseReference($implementationStatus, $implementation);
+        foreach (array_diff(array_keys($implementationStatusMap), array_keys($contractStatusMap)) as $status) {
+            $drift[] = "{$route}: implementation response status {$status} is absent from contract";
+        }
+        foreach (array_intersect(array_keys($contractStatusMap), array_keys($implementationStatusMap)) as $status) {
+            $contractResponse = $this->resolveResponseReference($contractStatusMap[$status], $contract);
+            $implementationStatus = $this->resolveResponseReference($implementationStatusMap[$status], $implementation);
             if (!is_array($contractResponse) || !is_array($implementationStatus)) {
                 continue;
             }
@@ -231,6 +237,8 @@ final class ContractFirstCommandProvider implements CommandProvider
             $implementationResponseSchema = $this->responseSchema($implementationStatus, $implementation);
             if ($contractResponseSchema !== null && $implementationResponseSchema === null) {
                 $drift[] = "{$route}: missing implementation response {$status} schema";
+            } elseif ($contractResponseSchema === null && $implementationResponseSchema !== null) {
+                $drift[] = "{$route}: implementation response {$status} schema is absent from contract";
             } elseif ($contractResponseSchema !== null && $implementationResponseSchema !== null && $contractResponseSchema !== $implementationResponseSchema) {
                 $drift[] = "{$route}: response {$status} schema differs";
             }
@@ -239,19 +247,38 @@ final class ContractFirstCommandProvider implements CommandProvider
         return $drift;
     }
 
+    /**
+     * @param array<string|int, mixed> $responses
+     * @return array<string, mixed>
+     */
+    private function statusMap(array $responses): array
+    {
+        $map = [];
+        foreach ($responses as $status => $response) {
+            $map[(string) $status] = $response;
+        }
+
+        return $map;
+    }
+
     private function resolveResponseReference(mixed $response, array $document): mixed
     {
-        if (!is_array($response) || !is_string($response['$ref'] ?? null)) {
-            return $response;
+        $seen = [];
+        while (is_array($response) && is_string($response['$ref'] ?? null)) {
+            $ref = $response['$ref'];
+            if (!str_starts_with($ref, '#/components/responses/') || isset($seen[$ref])) {
+                return $response;
+            }
+            $seen[$ref] = true;
+            $name = substr($ref, strlen('#/components/responses/'));
+            $target = $document['components']['responses'][$name] ?? null;
+            if (!is_array($target)) {
+                return $response;
+            }
+            $response = $target;
         }
-        $ref = $response['$ref'];
-        if (!str_starts_with($ref, '#/components/responses/')) {
-            return $response;
-        }
-        $name = substr($ref, strlen('#/components/responses/'));
-        $target = $document['components']['responses'][$name] ?? null;
 
-        return is_array($target) ? $target : $response;
+        return $response;
     }
 
     /** @return array<string, string> */
@@ -295,10 +322,19 @@ final class ContractFirstCommandProvider implements CommandProvider
         if (!is_array($requestBody)) {
             return null;
         }
-        if (is_string($requestBody['$ref'] ?? null) && str_starts_with($requestBody['$ref'], '#/components/requestBodies/')) {
-            $name = substr($requestBody['$ref'], strlen('#/components/requestBodies/'));
+        $seen = [];
+        while (is_array($requestBody) && is_string($requestBody['$ref'] ?? null)) {
+            $ref = $requestBody['$ref'];
+            if (!str_starts_with($ref, '#/components/requestBodies/') || isset($seen[$ref])) {
+                return null;
+            }
+            $seen[$ref] = true;
+            $name = substr($ref, strlen('#/components/requestBodies/'));
             $target = $document['components']['requestBodies'][$name] ?? null;
-            $requestBody = is_array($target) ? $target : $requestBody;
+            if (!is_array($target)) {
+                return null;
+            }
+            $requestBody = $target;
         }
         $content = $requestBody['content'] ?? null;
         if (!is_array($content)) {
@@ -354,6 +390,10 @@ final class ContractFirstCommandProvider implements CommandProvider
         );
         ksort($schema);
         foreach ($schema as $key => $value) {
+            if (is_array($value) && in_array($key, ['required', 'enum', 'type'], true)) {
+                $schema[$key] = array_values(array_unique($value));
+                sort($schema[$key], SORT_REGULAR);
+            }
             if (is_array($value) && in_array($key, ['items', 'not', 'additionalProperties'], true)) {
                 $schema[$key] = $this->canonicalSchema($value, $document, $seenReferences);
             } elseif (is_array($value) && in_array($key, ['allOf', 'oneOf', 'anyOf'], true)) {

@@ -108,6 +108,48 @@ test('http client: TypeScript generator emits fetch and axios operation clients'
     assertContains('createAxiosTransport', $axios);
 });
 
+test('http client: generator binds DTO request bodies and optional query/header parameters', function (): void {
+    $document = [
+        'openapi' => '3.1.0',
+        'paths' => [
+            '/things' => [
+                'post' => [
+                    'operationId' => 'createThing',
+                    'requestBody' => [
+                        'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/User']]],
+                    ],
+                    'responses' => ['200' => ['description' => 'ok']],
+                ],
+            ],
+            '/things/{id}' => [
+                'get' => [
+                    'operationId' => 'getThing',
+                    'parameters' => [
+                        ['name' => 'id', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'integer']],
+                        ['name' => 'verbose', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'boolean']],
+                        ['name' => 'X-Trace', 'in' => 'header', 'required' => false, 'schema' => ['type' => 'string']],
+                    ],
+                    'responses' => ['200' => ['description' => 'ok']],
+                ],
+            ],
+        ],
+        'components' => [
+            'schemas' => [
+                'User' => [
+                    'type' => 'object',
+                    'required' => ['id'],
+                    'properties' => ['id' => ['type' => 'integer']],
+                ],
+            ],
+        ],
+    ];
+    $files = (new HttpClientGenerator())->generate($document, 'App\\Generated');
+    $client = implode("\n", $files);
+    assertContains('public function createThing(?User $body = null): mixed', $client);
+    assertContains('public function getThing(int $id, ?bool $verbose = null, ?string $x_Trace = null): mixed', $client);
+});
+
+
 test('http client: TypeScript generator rejects unsupported schemas', function (): void {
     $document = [
         'openapi' => '3.1.0',

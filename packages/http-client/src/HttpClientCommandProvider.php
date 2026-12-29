@@ -34,8 +34,9 @@ final class HttpClientCommandProvider implements CommandProvider
             return 2;
         }
         if ($target === 'ts') {
-            $mode = is_string($mode) ? $mode : 'fetch';
-            if (!in_array($mode, ['fetch', 'axios'], true)) {
+            if ($mode === null) {
+                $mode = 'fetch';
+            } elseif (!is_string($mode) || !in_array($mode, ['fetch', 'axios'], true)) {
                 fwrite(STDERR, "error: --mode must be fetch or axios\n");
 
                 return 2;
@@ -54,8 +55,20 @@ final class HttpClientCommandProvider implements CommandProvider
             return 1;
         }
 
-        $document = json_decode((string) file_get_contents($openApi), true);
-        if (!is_array($document) || ($document['openapi'] ?? null) !== '3.1.0') {
+        $raw = @file_get_contents($openApi);
+        if ($raw === false) {
+            fwrite(STDERR, "error: cannot read OpenAPI document: {$openApi}\n");
+
+            return 1;
+        }
+        $document = json_decode($raw, true);
+        if (!is_array($document)) {
+            fwrite(STDERR, "error: {$openApi} is not valid JSON\n");
+
+            return 1;
+        }
+        $version = $document['openapi'] ?? null;
+        if (!is_string($version) || preg_match('/^3\.1(?:\.\d+)?$/', $version) !== 1) {
             fwrite(STDERR, "error: {$openApi} is not an OpenAPI 3.1 document\n");
 
             return 1;
@@ -68,26 +81,20 @@ final class HttpClientCommandProvider implements CommandProvider
         $namespace = trim($namespace, '\\');
         $out = $options['output'] ?? null;
         if (!is_string($out) || $out === '') {
-            $out = 'generated/http-client';
+            $out = $target === 'ts' ? 'generated/http-client-ts' : 'generated/http-client';
         }
-        $out = str_starts_with($out, '/') ? $out : $root . '/' . $out;
+        if (!str_starts_with($out, '/') && !preg_match('/^[A-Za-z]:[\\\\\/]/', $out)) {
+            $out = $root . '/' . $out;
+        }
 
-        if ($target === 'ts') {
-            try {
-                $files = (new TypeScriptHttpClientGenerator())->generate($document, $mode);
-            } catch (\InvalidArgumentException $exception) {
-                fwrite(STDERR, 'error: ' . $exception->getMessage() . "\n");
+        try {
+            $files = $target === 'ts'
+                ? (new TypeScriptHttpClientGenerator())->generate($document, $mode)
+                : (new HttpClientGenerator())->generate($document, $namespace);
+        } catch (\InvalidArgumentException $exception) {
+            fwrite(STDERR, 'error: ' . $exception->getMessage() . "\n");
 
-                return 1;
-            }
-            $out = $options['output'] ?? null;
-            if (!is_string($out) || $out === '') {
-                $out = 'generated/http-client-ts';
-            }
-            $out = str_starts_with($out, '/') ? $out : $root . '/' . $out;
-        } else {
-            $generator = new HttpClientGenerator();
-            $files = $generator->generate($document, $namespace);
+            return 1;
         }
         foreach ($files as $relative => $source) {
             $path = rtrim($out, '/') . '/' . $relative;
@@ -96,7 +103,7 @@ final class HttpClientCommandProvider implements CommandProvider
 
                 return 1;
             }
-            if (file_put_contents($path, $source) === false) {
+            if (@file_put_contents($path, $source) === false) {
                 fwrite(STDERR, "error: cannot write {$path}\n");
 
                 return 1;

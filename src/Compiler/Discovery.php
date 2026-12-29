@@ -6,17 +6,24 @@ namespace Stride\Compiler;
 
 final class Discovery
 {
+    private const CACHE_SCHEMA = 2;
+
     /**
      * @param list<string> $paths absolute directories
      * @return list<DiscoveredClass>
      */
-    public function scan(array $paths, ?string $cacheFile = null, ?string $compilerVersion = null): array
-    {
+    public function scan(
+        array $paths,
+        ?string $cacheFile = null,
+        ?string $compilerVersion = null,
+        ?string $root = null,
+    ): array {
         $found = [];
         $cache = $this->loadCache($cacheFile);
-        $cacheValid = ($cache['schema'] ?? null) === 1
+        $cacheValid = ($cache['schema'] ?? null) === self::CACHE_SCHEMA
             && ($cache['compiler'] ?? null) === $compilerVersion;
         $cachedFiles = $cacheValid && is_array($cache['files'] ?? null) ? $cache['files'] : [];
+        $basePath = $this->basePath($cacheFile, $root);
         $nextFiles = [];
         foreach ($paths as $path) {
             if (!is_dir($path)) {
@@ -30,8 +37,12 @@ final class Discovery
                     continue;
                 }
                 $filePath = $file->getPathname();
-                $hash = sha1_file($filePath) ?: '';
-                $entry = $cachedFiles[$filePath] ?? null;
+                $hash = @sha1_file($filePath);
+                if ($hash === false) {
+                    continue;
+                }
+                $cacheKey = $this->cacheKey($filePath, $basePath);
+                $entry = $cachedFiles[$cacheKey] ?? null;
                 if (is_array($entry)
                     && ($entry['hash'] ?? null) === $hash
                     && is_array($entry['classes'] ?? null)) {
@@ -54,7 +65,7 @@ final class Discovery
                 } else {
                     $classes = $this->classesInFile($filePath);
                 }
-                $nextFiles[$filePath] = [
+                $nextFiles[$cacheKey] = [
                     'hash' => $hash,
                     'classes' => array_map(
                         static fn (DiscoveredClass $class): array => [
@@ -72,9 +83,40 @@ final class Discovery
         }
 
         ksort($found);
-        $this->saveCache($cacheFile, $compilerVersion, $nextFiles);
+        $this->saveCache($cacheFile, $compilerVersion, $nextFiles, $cacheValid ? $cachedFiles : null);
 
         return array_values($found);
+    }
+
+    private function basePath(?string $cacheFile, ?string $root): ?string
+    {
+        if ($root === null && $cacheFile !== null && basename(dirname($cacheFile)) === '.stride') {
+            $root = dirname($cacheFile, 2);
+        }
+        if ($root === null) {
+            return null;
+        }
+        $base = realpath($root);
+
+        return rtrim(is_string($base) ? $base : $root, '/\\');
+    }
+
+    private function cacheKey(string $file, ?string $basePath): string
+    {
+        if ($basePath === null) {
+            return $file;
+        }
+        $normalized = $file;
+        $real = realpath($file);
+        if (is_string($real)) {
+            $normalized = $real;
+        }
+        $prefix = rtrim($basePath, '/\\') . DIRECTORY_SEPARATOR;
+        if (str_starts_with($normalized, $prefix)) {
+            return str_replace(DIRECTORY_SEPARATOR, '/', substr($normalized, strlen($prefix)));
+        }
+
+        return str_replace(DIRECTORY_SEPARATOR, '/', $normalized);
     }
 
     /** @return array<string, mixed> */
@@ -83,37 +125,70 @@ final class Discovery
         if ($cacheFile === null || !is_file($cacheFile)) {
             return [];
         }
-
-        $decoded = json_decode((string) file_get_contents($cacheFile), true);
+        $raw = @file_get_contents($cacheFile);
+        if ($raw === false) {
+            return [];
+        }
+        $decoded = json_decode($raw, true);
 
         return is_array($decoded) ? $decoded : [];
     }
 
-    /** @param array<string, mixed> $files */
-    private function saveCache(?string $cacheFile, ?string $compilerVersion, array $files): void
-    {
+    /**
+     * @param array<string, mixed> $files
+     * @param array<string, mixed>|null $previousFiles
+     */
+    private function saveCache(
+        ?string $cacheFile,
+        ?string $compilerVersion,
+        array $files,
+        ?array $previousFiles,
+    ): void {
         if ($cacheFile === null) {
+            return;
+        }
+        ksort($files);
+        if ($previousFiles !== null && $previousFiles === $files) {
+            return;
+        }
+
+        $json = json_encode([
+            'schema' => self::CACHE_SCHEMA,
+            'compiler' => $compilerVersion,
+            'files' => $files,
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
+        if (!is_string($json)) {
+            return;
+        }
+        $json .= "\n";
+        $existing = @file_get_contents($cacheFile);
+        if ($existing === $json) {
             return;
         }
 
         $directory = dirname($cacheFile);
-        if (!is_dir($directory) && !mkdir($directory, 0777, true) && !is_dir($directory)) {
+        if (!is_dir($directory) && !@mkdir($directory, 0777, true) && !is_dir($directory)) {
             return;
         }
+        $temporary = @tempnam($directory, '.graph-');
+        if ($temporary === false) {
+            return;
+        }
+        if (@file_put_contents($temporary, $json) !== strlen($json)) {
+            @unlink($temporary);
 
-        ksort($files);
-        $json = json_encode([
-            'schema' => 1,
-            'compiler' => $compilerVersion,
-            'files' => $files,
-        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-        @file_put_contents($cacheFile, $json . "\n");
+            return;
+        }
+        @chmod($temporary, 0666 & ~umask());
+        if (!@rename($temporary, $cacheFile)) {
+            @unlink($temporary);
+        }
     }
 
     /** @return list<DiscoveredClass> */
     private function classesInFile(string $file): array
     {
-        $source = file_get_contents($file);
+        $source = @file_get_contents($file);
         if ($source === false) {
             return [];
         }
