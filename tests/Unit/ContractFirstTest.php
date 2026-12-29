@@ -42,6 +42,44 @@ test('contract-first: generator emits DTO and controller scaffolds', function ()
     assertContains('final class ContractModule', $files['ContractModule.php']);
 });
 
+test('contract-first: generator keeps DTO constructor parameters valid and binds request locations', function (): void {
+    $document = [
+        'openapi' => '3.1.0',
+        'paths' => ['/users/{id}' => [
+            'parameters' => [['name' => 'id', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'string']]],
+            'get' => [
+                'operationId' => 'showUser',
+                'parameters' => [['name' => 'verbose', 'in' => 'query', 'schema' => ['type' => 'boolean']]],
+                'requestBody' => ['content' => ['application/json' => ['schema' => ['type' => 'object']]]],
+                'responses' => ['200' => ['description' => 'ok']],
+            ],
+        ]],
+        'components' => ['schemas' => ['User' => [
+            'type' => 'object',
+            'properties' => [
+                'nickname' => ['type' => 'string'],
+                'id' => ['type' => 'integer'],
+            ],
+            'required' => ['id'],
+        ]]],
+    ];
+    $files = (new ContractGenerator())->generate($document, 'App\\Contract');
+    $dto = $files['Dtos/User.php'];
+    assertContains('public int $id,', $dto);
+    assertContains('?string $nickname = null', $dto);
+
+    $dtoPath = tempnam(sys_get_temp_dir(), 'stride-contract-');
+    file_put_contents($dtoPath, $dto);
+    exec('php -l ' . escapeshellarg($dtoPath) . ' 2>&1', $output, $status);
+    unlink($dtoPath);
+    assertSame(0, $status);
+
+    $controller = $files['ContractController.php'];
+    assertContains('#[Query(\'verbose\')]', $controller);
+    assertContains('#[Body] mixed $body', $controller);
+    assertContains('string $id', $controller);
+});
+
 test('contract-first: verifier reports parameter and response drift', function (): void {
     $contract = [
         'openapi' => '3.1.0',
@@ -76,6 +114,29 @@ test('contract-first: verifier reports parameter and response drift', function (
                 ]],
             ]],
         ],
+    ];
+
+    $provider = new ContractFirstCommandProvider();
+    $method = new ReflectionMethod($provider, 'contractDrift');
+    $drift = $method->invoke($provider, $contract, $implementation['paths'], $implementation);
+
+    assertContains('parameter id:path differs', implode("\n", $drift));
+});
+
+test('contract-first: verifier includes path-level parameters', function (): void {
+    $contract = [
+        'openapi' => '3.1.0',
+        'paths' => ['/users/{id}' => [
+            'parameters' => [['name' => 'id', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'integer']]],
+            'get' => ['responses' => ['200' => ['description' => 'ok']]],
+        ]],
+    ];
+    $implementation = [
+        'openapi' => '3.1.0',
+        'paths' => ['/users/{id}' => [
+            'parameters' => [['name' => 'id', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'string']]],
+            'get' => ['responses' => ['200' => ['description' => 'ok']]],
+        ]],
     ];
 
     $provider = new ContractFirstCommandProvider();

@@ -118,8 +118,8 @@ final class ContractFirstCommandProvider implements CommandProvider
     {
         $drift = [];
         $contractPaths = is_array($contract['paths'] ?? null) ? $contract['paths'] : [];
-        $contractRoutes = $this->routeOperations($contractPaths);
-        $implementationRoutes = $this->routeOperations($implementationPaths);
+        $contractRoutes = $this->routeOperations($contractPaths, $contract);
+        $implementationRoutes = $this->routeOperations($implementationPaths, $implementation);
         foreach (array_diff(array_keys($contractRoutes), array_keys($implementationRoutes)) as $route) {
             $drift[] = "missing implementation route {$route}";
         }
@@ -143,15 +143,31 @@ final class ContractFirstCommandProvider implements CommandProvider
     }
 
     /** @return array<string, array<string, mixed>> */
-    private function routeOperations(array $paths): array
+    private function routeOperations(array $paths, array $document): array
     {
         $routes = [];
         foreach ($paths as $path => $operations) {
             if (!is_string($path) || !is_array($operations)) {
                 continue;
             }
+            $pathParameters = is_array($operations['parameters'] ?? null) ? $operations['parameters'] : [];
             foreach ($operations as $method => $operation) {
                 if (is_string($method) && is_array($operation) && in_array(strtolower($method), ['get', 'post', 'put', 'patch', 'delete'], true)) {
+                    $operationParameters = is_array($operation['parameters'] ?? null) ? $operation['parameters'] : [];
+                    $merged = [];
+                    foreach ($pathParameters as $parameter) {
+                        $parameter = $this->resolveParameterReference($parameter, $document);
+                        if (is_array($parameter) && is_string($parameter['name'] ?? null) && is_string($parameter['in'] ?? null)) {
+                            $merged[$parameter['name'] . ':' . $parameter['in']] = $parameter;
+                        }
+                    }
+                    foreach ($operationParameters as $parameter) {
+                        $parameter = $this->resolveParameterReference($parameter, $document);
+                        if (is_array($parameter) && is_string($parameter['name'] ?? null) && is_string($parameter['in'] ?? null)) {
+                            $merged[$parameter['name'] . ':' . $parameter['in']] = $parameter;
+                        }
+                    }
+                    $operation['parameters'] = array_values($merged);
                     $routes[strtolower($method) . ' ' . $this->normalizedPath((string) $path)] = $operation;
                 }
             }
@@ -206,6 +222,8 @@ final class ContractFirstCommandProvider implements CommandProvider
             }
             $implementationStatus = $implementationResponses[(string) $status] ?? $implementationResponses[(int) $status] ?? null;
             $contractResponse = $contractResponses[$status] ?? null;
+            $contractResponse = $this->resolveResponseReference($contractResponse, $contract);
+            $implementationStatus = $this->resolveResponseReference($implementationStatus, $implementation);
             if (!is_array($contractResponse) || !is_array($implementationStatus)) {
                 continue;
             }
@@ -221,11 +239,27 @@ final class ContractFirstCommandProvider implements CommandProvider
         return $drift;
     }
 
+    private function resolveResponseReference(mixed $response, array $document): mixed
+    {
+        if (!is_array($response) || !is_string($response['$ref'] ?? null)) {
+            return $response;
+        }
+        $ref = $response['$ref'];
+        if (!str_starts_with($ref, '#/components/responses/')) {
+            return $response;
+        }
+        $name = substr($ref, strlen('#/components/responses/'));
+        $target = $document['components']['responses'][$name] ?? null;
+
+        return is_array($target) ? $target : $response;
+    }
+
     /** @return array<string, string> */
     private function parameterSignatures(array $operation, array $document): array
     {
         $parameters = [];
         foreach (is_array($operation['parameters'] ?? null) ? $operation['parameters'] : [] as $parameter) {
+            $parameter = $this->resolveParameterReference($parameter, $document);
             if (!is_array($parameter) || !is_string($parameter['name'] ?? null) || !is_string($parameter['in'] ?? null)) {
                 continue;
             }
@@ -240,11 +274,31 @@ final class ContractFirstCommandProvider implements CommandProvider
         return $parameters;
     }
 
+    private function resolveParameterReference(mixed $parameter, array $document): mixed
+    {
+        if (!is_array($parameter) || !is_string($parameter['$ref'] ?? null)) {
+            return $parameter;
+        }
+        $ref = $parameter['$ref'];
+        if (!str_starts_with($ref, '#/components/parameters/')) {
+            return $parameter;
+        }
+        $name = substr($ref, strlen('#/components/parameters/'));
+        $target = $document['components']['parameters'][$name] ?? null;
+
+        return is_array($target) ? $target : $parameter;
+    }
+
     private function requestSchema(array $operation, array $document): ?array
     {
         $requestBody = $operation['requestBody'] ?? null;
         if (!is_array($requestBody)) {
             return null;
+        }
+        if (is_string($requestBody['$ref'] ?? null) && str_starts_with($requestBody['$ref'], '#/components/requestBodies/')) {
+            $name = substr($requestBody['$ref'], strlen('#/components/requestBodies/'));
+            $target = $document['components']['requestBodies'][$name] ?? null;
+            $requestBody = is_array($target) ? $target : $requestBody;
         }
         $content = $requestBody['content'] ?? null;
         if (!is_array($content)) {
@@ -274,15 +328,20 @@ final class ContractFirstCommandProvider implements CommandProvider
     }
 
     /** @return array<string, mixed> */
-    private function canonicalSchema(array $schema, array $document): array
+    private function canonicalSchema(array $schema, array $document, array $seenReferences = []): array
     {
         $ref = $schema['$ref'] ?? null;
         if (is_string($ref) && str_starts_with($ref, '#/components/schemas/')) {
+            if (isset($seenReferences[$ref])) {
+                return ['$ref' => $ref];
+            }
             $name = substr($ref, strlen('#/components/schemas/'));
             $components = is_array($document['components']['schemas'] ?? null) ? $document['components']['schemas'] : [];
             $target = $components[$name] ?? null;
             if (is_array($target)) {
-                return $this->canonicalSchema($target, $document);
+                $seenReferences[$ref] = true;
+                $schema = array_replace($this->canonicalSchema($target, $document, $seenReferences), $schema);
+                unset($schema['$ref']);
             }
         }
 
@@ -296,11 +355,13 @@ final class ContractFirstCommandProvider implements CommandProvider
         ksort($schema);
         foreach ($schema as $key => $value) {
             if (is_array($value) && in_array($key, ['items', 'not', 'additionalProperties'], true)) {
-                $schema[$key] = $this->canonicalSchema($value, $document);
+                $schema[$key] = $this->canonicalSchema($value, $document, $seenReferences);
+            } elseif (is_array($value) && in_array($key, ['allOf', 'oneOf', 'anyOf'], true)) {
+                $schema[$key] = array_map(fn (mixed $item): mixed => is_array($item) ? $this->canonicalSchema($item, $document, $seenReferences) : $item, $value);
             } elseif (is_array($value) && in_array($key, ['properties'], true)) {
                 $properties = [];
                 foreach ($value as $propertyName => $propertySchema) {
-                    $properties[$propertyName] = is_array($propertySchema) ? $this->canonicalSchema($propertySchema, $document) : $propertySchema;
+                    $properties[$propertyName] = is_array($propertySchema) ? $this->canonicalSchema($propertySchema, $document, $seenReferences) : $propertySchema;
                 }
                 ksort($properties);
                 $schema[$key] = $properties;
