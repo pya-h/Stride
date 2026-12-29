@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Stride\Events;
 
+use InvalidArgumentException;
+
 final class EventBus
 {
     /** @var array<class-string, list<array{listener: callable, priority: int}>> */
@@ -29,9 +31,10 @@ final class EventBus
 
                     continue;
                 }
-                if (is_callable($listener)) {
-                    $this->subscribe($event, $listener);
+                if (!is_callable($listener)) {
+                    throw new InvalidArgumentException('Event listeners must be callable.');
                 }
+                $this->subscribe($event, $listener);
             }
         }
     }

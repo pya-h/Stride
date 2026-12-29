@@ -9,6 +9,9 @@ final class ArrayOutboxStore implements OutboxStore
     /** @var array<string, OutboxMessage> */
     private array $messages = [];
 
+    /** @var array<string, int> */
+    private array $leases = [];
+
     public function add(OutboxMessage $message): string
     {
         $id = $message->id ?? bin2hex(random_bytes(16));
@@ -27,13 +30,24 @@ final class ArrayOutboxStore implements OutboxStore
 
     public function claim(string $owner, int $limit, int $leaseSeconds): array
     {
+        if ($owner === '') {
+            throw new \InvalidArgumentException('Outbox owner cannot be empty.');
+        }
+        if ($limit < 1) {
+            throw new \InvalidArgumentException('Outbox batch limit must be at least 1.');
+        }
+        if ($leaseSeconds < 1) {
+            throw new \InvalidArgumentException('Outbox lease seconds must be at least 1.');
+        }
+
         $now = time();
         $claimed = [];
         foreach ($this->messages as $id => $message) {
-            if ($message->availableAt > $now) {
+            if ($message->availableAt > $now || ($this->leases[$id] ?? 0) > $now) {
                 continue;
             }
             $claimed[] = $message;
+            $this->leases[$id] = $now + $leaseSeconds;
             if (count($claimed) >= $limit) {
                 break;
             }
@@ -53,6 +67,7 @@ final class ArrayOutboxStore implements OutboxStore
         if ($message === null) {
             return;
         }
+        unset($this->leases[$id]);
         $this->messages[$id] = new OutboxMessage(
             eventClass: $message->eventClass,
             payload: $message->payload,
@@ -66,6 +81,6 @@ final class ArrayOutboxStore implements OutboxStore
 
     public function fail(string $id, int $attempts, string $error): void
     {
-        unset($this->messages[$id]);
+        unset($this->messages[$id], $this->leases[$id]);
     }
 }

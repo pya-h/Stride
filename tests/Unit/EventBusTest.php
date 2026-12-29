@@ -77,6 +77,14 @@ test('event bus dispatches exact event listeners in priority order', function ()
     assertSame(['high', 'low', 'high', 'low'], $calls);
 });
 
+test('event bus rejects invalid listener registrations', function (): void {
+    /** @var mixed $listeners */
+    $listeners = [EventBusTestEvent::class => [false]];
+    assertThrows(\InvalidArgumentException::class, static function () use ($listeners): EventBus {
+        return new EventBus($listeners);
+    });
+});
+
 test('event bus middleware wraps dispatch and stoppable events stop propagation', function (): void {
     $calls = [];
     $middleware = new EventBusTestMiddleware();

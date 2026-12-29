@@ -140,12 +140,18 @@ work; meeting them where they are broadens adoption.
 
 ## 4. First-class event bus and CQRS primitives
 
-**Status: Implemented.** Core provides compile-time discovered event listeners,
+**Status: Implemented in core.** Compile-time discovered event listeners,
 typed command/query handlers, exact-class generated wiring, priority ordering,
 middleware, stoppable events, transactional database outbox storage, retries,
-poison-message handling and an optional Redis Streams broker adapter. The
-in-process path has no runtime reflection or discovery scan; only configured
-middleware introduces per-dispatch pipeline allocations.
+poison-message handling and an optional Redis Streams broker adapter are
+implemented. The in-process path has no runtime reflection or discovery scan;
+only configured middleware introduces per-dispatch pipeline allocations.
+
+**Deferred.** Concrete AMQP/RabbitMQ and Amazon SQS adapters are deferred
+until verified broker runtimes and production semantics are available. The
+future implementation plan and installation guide are in
+`.stuff/future/event-broker-adapters.md`. Redis Streams is the implemented
+external broker adapter.
 
 **Problem.** Stride has no events. Real apps either call services directly or
 bolt on a third-party dispatcher, losing compile-time wiring.
@@ -155,7 +161,8 @@ bolt on a third-party dispatcher, losing compile-time wiring.
 - **In-process (default):** generated listeners, no runtime reflection.
 - **Database outbox:** events written in the same transaction as state changes;
   a worker drains them.
-- **External broker adapter (optional package):** Redis Streams, AMQP, SQS.
+- **External broker adapter (optional package):** Redis Streams implemented;
+  AMQP and SQS deferred.
 
 **Shape.**
 
@@ -167,8 +174,9 @@ final readonly class UserCreated { public function __construct(public int $id) {
 final class SendWelcomeEmail { public function __invoke(UserCreated $event): void {} }
 ```
 
-The compiler knows the listener graph and can order/parallelise in-process
-listeners. The outbox adds `outbox` migrations and an `events:work` command.
+The compiler knows the listener graph and orders in-process listeners.
+The outbox adds a database-backed `stride_outbox` table and an `events:work`
+command. AMQP and SQS adapters remain future optional packages.
 
 **Hard parts.** Exactly-once vs at-least-once semantics, ordering, retries,
 poison messages, and keeping the in-process path allocation-free.

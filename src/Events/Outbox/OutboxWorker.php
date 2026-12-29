@@ -15,10 +15,24 @@ final readonly class OutboxWorker
         private EventBus $events,
         private int $maxAttempts = 5,
         private int $retryBaseSeconds = 1,
-    ) {}
+    ) {
+        if ($maxAttempts < 1) {
+            throw new \InvalidArgumentException('Outbox max attempts must be at least 1.');
+        }
+        if ($retryBaseSeconds < 0) {
+            throw new \InvalidArgumentException('Outbox retry base seconds cannot be negative.');
+        }
+    }
 
     public function runOnce(string $owner, int $limit = 100): int
     {
+        if ($owner === '') {
+            throw new \InvalidArgumentException('Outbox owner cannot be empty.');
+        }
+        if ($limit < 1) {
+            throw new \InvalidArgumentException('Outbox batch limit must be at least 1.');
+        }
+
         $processed = 0;
         foreach ($this->store->claim($owner, $limit, 60) as $message) {
             $processed++;

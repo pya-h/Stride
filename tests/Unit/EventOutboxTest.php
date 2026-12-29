@@ -12,6 +12,7 @@ use Stride\Events\Outbox\OutboxWorker;
 use Stride\Events\Outbox\RedisStreamsBroker;
 
 use function Stride\Tests\assertSame;
+use function Stride\Tests\assertThrows;
 use function Stride\Tests\test;
 
 final readonly class EventOutboxTestEvent
@@ -65,4 +66,15 @@ test('redis streams broker publishes outbox envelopes', function (): void {
     assertSame('stride-events', $client->entry[0]);
     assertSame('*', $client->entry[1]);
     assertSame(true, is_string($client->entry[2]['payload'] ?? null));
+});
+
+test('outbox stores enforce valid worker configuration', function (): void {
+    assertThrows(\InvalidArgumentException::class, static fn (): \Stride\Events\Outbox\OutboxWorker => new \Stride\Events\Outbox\OutboxWorker(
+        new ArrayOutboxStore(),
+        new JsonEventSerializer(),
+        new EventBus(),
+        maxAttempts: 0,
+    ));
+
+    assertThrows(\InvalidArgumentException::class, static fn (): mixed => (new ArrayOutboxStore())->claim('worker', 0, 60));
 });

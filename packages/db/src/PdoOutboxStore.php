@@ -38,6 +38,16 @@ final class PdoOutboxStore implements OutboxStore
 
     public function claim(string $owner, int $limit, int $leaseSeconds): array
     {
+        if ($owner === '') {
+            throw new \InvalidArgumentException('Outbox owner cannot be empty.');
+        }
+        if ($limit < 1) {
+            throw new \InvalidArgumentException('Outbox batch limit must be at least 1.');
+        }
+        if ($leaseSeconds < 1) {
+            throw new \InvalidArgumentException('Outbox lease seconds must be at least 1.');
+        }
+
         $this->ensureSchema();
         $limit = max(1, $limit);
         $now = time();
