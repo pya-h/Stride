@@ -280,14 +280,16 @@ default for small product backends.
 
 ## 5-2. Service scheduling with `#[Every]`
 
-**Status: implemented for a dedicated single-process PHP CLI worker.**
+**Status: implemented for a dedicated PHP CLI worker, with optional database
+coordination and durable run history.**
 `#[Every]` methods are compile-time validated and emitted into the generated
 application, then invoked through the existing worker-scoped provider graph by
 `stride schedule:work`. Duration and calendar expressions, timezone selection,
 run context, serial execution and graceful stop handling are implemented.
-Distributed leases, persistent run history/retries and hosting from the Rust
-native HTTP loop remain deferred; deployment and correctness boundaries are
-documented in `docs/SCHEDULING.md`.
+`stride/db` adds durable attempts, opt-in retries, and per-schedule MySQL or
+PostgreSQL session advisory locks. SQLite remains host-local. Missed-run replay,
+configurable shutdown grace, and hosting scheduled PHP methods from the Rust
+HTTP loop remain deferred; see `docs/SCHEDULING.md` for guarantees and limits.
 
 **Problem.** A framework should be able to run periodic application work
 without making every job a shell command, an external cron entry or a separate
@@ -337,13 +339,12 @@ The normal execution model is a dedicated schedule worker:
 stride schedule:work
 ```
 
-The native worker may host the same scheduler as an opt-in deployment mode.
-FPM request workers must never start their own scheduler, since that would create
-one timer per request worker and cause duplicate runs. Multiple schedule-worker
-processes need a distributed leader/election or per-job lease for the jobs that
-must have only one active executor. A scheduler that only sees "cron" as a shell
-or CLI concern is not enough: scheduler state, provider resolution and invocation
-must belong to the framework runtime.
+FPM request workers must never start their own scheduler, since that would
+create one timer per request worker and cause duplicate runs. Multiple
+schedule-worker processes can use the optional database store for per-schedule
+session locks and persistent attempts. A scheduler that only sees "cron" as a
+shell concern is not enough: scheduler state, provider resolution and invocation
+belong to the framework runtime.
 
 ### Duration grammar
 
@@ -440,23 +441,28 @@ Implemented safety behavior:
 - **Same-host singleton guard.** A non-blocking file lock prevents a second
   worker using the same application root on that host. It is not a
   cross-host lease and is not treated as one.
+- **Optional cross-host coordination.** The `stride/db` PDO store uses
+  per-schedule session advisory locks on MySQL/PostgreSQL. SQLite and the local
+  scheduler mode remain single-host only.
 - **Stable schedule identity.** The compiled schedule ID is based on provider
   class and method, not a mutable source line number.
-- **Run context.** Pass a run ID, scheduled time, actual start time and timezone
-  to handlers. Handler failures are written to STDERR while the worker remains
-  alive.
+- **Persistent run context and retries.** Database mode records the scheduled
+  occurrence, attempt count and final status. Retries are opt-in, use stable
+  run IDs and require idempotent handlers; local mode logs failures and
+  continues without durable history.
 - **Shutdown behaviour.** SIGINT/SIGTERM stop new ticks and allow the current
   synchronous handler to finish when `ext-pcntl` is available. There is no
   configurable grace period; forced termination can interrupt work.
 - **Clock/timezone validation.** Calendar timezone configuration accepts named
   timezone identifiers and records the selected timezone in run context.
 
-**Deferred safety capabilities.** There is no cross-host or cross-replica
-lease yet. Until a verified lease backend exists, deployments must enable the
-schedule worker on only one replica. There is also no persistent run ledger,
-automatic retry, missed-run replay, native-loop integration or configurable shutdown grace.
-These limits matter: a process-local serial loop cannot prevent duplicate work
-across replicas.
+**Deferred safety capabilities.** The database lock is a session advisory lock,
+not a time-bounded lease or exactly-once guarantee. A lost database connection
+can release the lock while a handler is still running; application effects
+must remain idempotent. There is no missed-run replay or configurable shutdown
+grace. Rust native-loop integration is deferred because invoking PHP handlers
+on its synchronous request loop would block requests, while invoking Zend from
+another Rust thread is unsafe.
 
 Developers still own application-level correctness. The framework cannot make
 every database operation safe:
@@ -478,13 +484,14 @@ every database operation safe:
 
 - Process lifetime and PHP-FPM separation; a scheduler must not start in every
   request worker.
-- Multiple application instances, leader election and lease renewal.
+- Multiple application instances and lock behavior during database/network
+  failures.
 - DST, leap years, timezone changes and "31st of the month" semantics.
 - Millisecond precision and timer drift.
 - Catching up missed runs after downtime without flooding the application.
-- Overlap policies, cancellation, shutdown and at-least-once retry semantics.
-- Native/Rust timer and signal integration while still invoking the same PHP
-  provider method and dependency graph.
+- Overlap policies, cancellation and configurable shutdown grace.
+- Native hosting that invokes the same PHP provider graph on Zend's calling
+  thread without blocking requests, including timer and shutdown integration.
 
 **Size:** M/L. **Why it matters:** periodic application work becomes a
 framework primitive with compile-time validation, normal DI/provider behavior

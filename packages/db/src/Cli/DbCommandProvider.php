@@ -11,6 +11,7 @@ use Stride\Db\DatabaseConfig;
 use Stride\Db\Migration\Migrator;
 use Stride\Db\PdoDatabase;
 use Stride\Db\PdoOutboxStore;
+use Stride\Db\PdoScheduleStore;
 use Stride\Events\Outbox\JsonEventSerializer;
 use Stride\Events\Outbox\OutboxWorker;
 use Throwable;
@@ -26,6 +27,7 @@ final class DbCommandProvider implements CommandProvider
             ['name' => 'db:make', 'description' => 'Create a PHP migration (argument: name)'],
             ['name' => 'db:make-sql', 'description' => 'Create a SQL migration file (argument: name)'],
             ['name' => 'events:work', 'description' => 'Process one batch of database outbox events'],
+            ['name' => 'schedule:install', 'description' => 'Create scheduler run-history and retry tables'],
         ];
     }
 
@@ -43,6 +45,7 @@ final class DbCommandProvider implements CommandProvider
                 'db:make' => $this->make($root, $config, $options),
                 'db:make-sql' => $this->makeSql($root, $config, $options),
                 'events:work' => $this->workEvents($root, $config, $options),
+                'schedule:install' => $this->installSchedules($config),
                 default => 2,
             };
         } catch (Throwable $e) {
@@ -82,6 +85,18 @@ final class DbCommandProvider implements CommandProvider
         );
         $processed = $worker->runOnce('cli-' . getmypid() . '-' . bin2hex(random_bytes(4)), max(1, $limit));
         echo 'processed: ' . $processed . "\n";
+
+        return 0;
+    }
+
+    /** @param array<string, mixed> $config */
+    private function installSchedules(array $config): int
+    {
+        $cfg = new Config($config);
+        DatabaseConfig::fromConfig($cfg);
+        $store = new PdoScheduleStore(new PdoDatabase($cfg), $cfg);
+        $store->install();
+        echo "scheduler storage ready\n";
 
         return 0;
     }

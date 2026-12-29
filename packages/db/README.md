@@ -129,9 +129,15 @@ php bin/stride db:make-sql create_notes --root . # SQL migration
 php bin/stride db:migrate --root .
 php bin/stride db:status --root .
 php bin/stride db:rollback --root .   # optional argument: number of migrations to roll back (default 1)
+php bin/stride schedule:install --root . # scheduler run history/retry table
 ```
 
 Migrations are recorded in `stride_migrations` and run inside a transaction per migration.
+`schedule:install` creates the optional `PdoScheduleStore` table used for durable
+scheduler attempts and retries. MySQL and PostgreSQL additionally provide
+cross-host per-schedule session locks; SQLite only uses the scheduler's
+same-host lock. See [Service scheduling](../../docs/SCHEDULING.md) for binding,
+configuration and delivery semantics.
 
 ## ORM
 

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Stride\Cli;
 
+use DateTimeImmutable;
 use InvalidArgumentException;
 use Stride\Application;
 use Stride\Compiler\CompilationResult;
@@ -20,6 +21,7 @@ use Stride\Config\EnvFile;
 use Stride\Engine\Engines;
 use Stride\Engine\NativeEngine;
 use Stride\Scheduler\Scheduler;
+use Stride\Scheduler\ScheduleStore;
 use Stride\Version\Version;
 use Throwable;
 
@@ -1446,6 +1448,37 @@ final class Console
 
             return 2;
         }
+        $persistence = $schedulerConfig['persistence'] ?? 'local';
+        if (!is_string($persistence) || !in_array($persistence, ['local', 'database'], true)) {
+            fwrite(STDERR, "error: scheduler.persistence must be 'local' or 'database'\n");
+
+            return 2;
+        }
+        $maxRetries = $schedulerConfig['retries'] ?? 0;
+        if (!is_int($maxRetries) || $maxRetries < 0 || $maxRetries > 100) {
+            fwrite(STDERR, "error: scheduler.retries must be an integer between 0 and 100\n");
+
+            return 2;
+        }
+        $backoffSeconds = $schedulerConfig['backoff'] ?? [5, 30, 300];
+        if (!is_array($backoffSeconds) || !array_is_list($backoffSeconds)) {
+            fwrite(STDERR, "error: scheduler.backoff must be a list of non-negative integer seconds\n");
+
+            return 2;
+        }
+        foreach ($backoffSeconds as $delay) {
+            if (!is_int($delay) || $delay < 0) {
+                fwrite(STDERR, "error: scheduler.backoff must be a list of non-negative integer seconds\n");
+
+                return 2;
+            }
+        }
+        $historyDays = $schedulerConfig['history_days'] ?? 90;
+        if (!is_int($historyDays) || $historyDays < 1) {
+            fwrite(STDERR, "error: scheduler.history_days must be a positive integer\n");
+
+            return 2;
+        }
 
         try {
             $timezone = Scheduler::timezone($timezoneName);
@@ -1470,10 +1503,26 @@ final class Console
 
                     return 1;
                 }
+                $store = null;
+                if ($persistence === 'database') {
+                    $resolvedStore = $application->resolveService(ScheduleStore::class);
+                    if (!$resolvedStore instanceof ScheduleStore) {
+                        throw new \RuntimeException(
+                            'scheduler.persistence is database, but the compiled application does not provide '
+                            . ScheduleStore::class . '. Bind it to Stride\\Db\\PdoScheduleStore and run schedule:install.',
+                        );
+                    }
+                    $store = $resolvedStore;
+                    $store->pruneCompletedBefore(
+                        new DateTimeImmutable('-' . $historyDays . ' days', new \DateTimeZone('UTC')),
+                    );
+                } elseif ($maxRetries > 0) {
+                    throw new \InvalidArgumentException('scheduler.retries requires scheduler.persistence = database.');
+                }
                 echo 'schedule worker started: ' . count($tasks) . ' tasks timezone=' . $timezone->getName() . " (Ctrl-C to stop)\n";
                 (new Scheduler())->run($tasks, $timezone, static function () use (&$running): bool {
                     return $running;
-                });
+                }, $store, $maxRetries, $backoffSeconds);
                 echo "schedule worker stopped\n";
                 return 0;
             } finally {

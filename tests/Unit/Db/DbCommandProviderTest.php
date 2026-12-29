@@ -110,3 +110,32 @@ PHP,
     assertTrue(str_contains($out, '.php'));
     assertTrue(str_contains($out, '.sql'));
 });
+
+test('db cli: schedule:install creates scheduler storage', function (): void {
+    $root = tempDirectory('schedule-install');
+    writeFiles($root, [
+        'config/app.php' => <<<'PHP'
+<?php
+return [
+    'database' => [
+        'default' => 'app',
+        'connections' => ['app' => ['dsn' => 'sqlite:' . __DIR__ . '/../var/app.sqlite']],
+    ],
+    'cli' => [
+        'providers' => [\Stride\Db\Cli\DbCommandProvider::class],
+    ],
+];
+PHP,
+        'var/.gitkeep' => '',
+    ]);
+
+    ob_start();
+    $code = Console::main(['stride', 'schedule:install', '--root', $root]);
+    $out = (string) ob_get_clean();
+    assertSame(0, $code, $out);
+    assertTrue(str_contains($out, 'scheduler storage ready'));
+
+    $pdo = new PDO('sqlite:' . $root . '/var/app.sqlite');
+    $statement = $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'stride_schedule_runs'");
+    assertTrue($statement !== false && $statement->fetchColumn() === 'stride_schedule_runs');
+});

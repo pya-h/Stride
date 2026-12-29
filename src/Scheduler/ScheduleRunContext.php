@@ -14,5 +14,6 @@ final readonly class ScheduleRunContext
         public DateTimeImmutable $scheduledAt,
         public DateTimeImmutable $startedAt,
         public string $timezone,
+        public int $attempt = 1,
     ) {}
 }

@@ -7,6 +7,9 @@ namespace Stride\Tests\Unit;
 use DateTimeImmutable;
 use DateTimeZone;
 use Stride\Application;
+use Stride\Config\Config;
+use Stride\Db\PdoDatabase;
+use Stride\Db\PdoScheduleStore;
 use Stride\Scheduler\ScheduleExpression;
 use Stride\Scheduler\Scheduler;
 use Stride\Scheduler\ScheduleRunContext;
@@ -237,6 +240,45 @@ test('scheduler runs interval tasks serially and stops cleanly after the current
     ob_end_clean();
 
     assertSame(1, $calls);
+});
+
+test('scheduler persists an occurrence and retries it with a stable run ID', function (): void {
+    if (!extension_loaded('pdo_sqlite')) {
+        return;
+    }
+
+    $database = PdoDatabase::fromDsn('sqlite::memory:');
+    $store = new PdoScheduleStore($database, new Config(['scheduler' => ['table' => 'scheduler_retry_test']]));
+    $store->install();
+    $contexts = [];
+    $task = new ScheduleTask('Probe::persist', '1ms', static function (ScheduleRunContext $context) use (&$contexts): void {
+        $contexts[] = $context;
+        if ($context->attempt === 1) {
+            throw new \RuntimeException('retry me');
+        }
+    });
+
+    ob_start();
+    (new Scheduler())->run(
+        [$task],
+        new DateTimeZone('UTC'),
+        static function () use (&$contexts): bool {
+            return count($contexts) < 2;
+        },
+        $store,
+        1,
+        [0],
+    );
+    ob_end_clean();
+
+    assertSame(2, count($contexts));
+    assertSame(1, $contexts[0]->attempt);
+    assertSame(2, $contexts[1]->attempt);
+    assertSame($contexts[0]->runId, $contexts[1]->runId);
+    assertSame('000', substr($contexts[0]->scheduledAt->format('u'), 3));
+    $row = $database->fetchOne('SELECT status, attempts FROM scheduler_retry_test');
+    assertSame('succeeded', $row['status'] ?? null);
+    assertSame(2, (int) ($row['attempts'] ?? 0));
 });
 
 test('schedule:work reports an app with no compiled scheduled methods', function (): void {

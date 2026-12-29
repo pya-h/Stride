@@ -25,11 +25,32 @@ final class Scheduler
      *
      * @param list<ScheduleTask> $tasks
      * @param \Closure(): bool $shouldContinue
+     * @param list<int> $backoffSeconds
      */
-    public function run(array $tasks, DateTimeZone $timezone, \Closure $shouldContinue): void
-    {
+    public function run(
+        array $tasks,
+        DateTimeZone $timezone,
+        \Closure $shouldContinue,
+        ?ScheduleStore $store = null,
+        int $maxRetries = 0,
+        array $backoffSeconds = [5, 30, 300],
+    ): void {
         if ($tasks === []) {
             throw new \InvalidArgumentException('Scheduler requires at least one compiled task.');
+        }
+        if ($maxRetries < 0 || $maxRetries > 100) {
+            throw new \InvalidArgumentException('Scheduler retry count must be between 0 and 100.');
+        }
+        if ($store === null && $maxRetries > 0) {
+            throw new \InvalidArgumentException('Scheduler retries require a persistent schedule store.');
+        }
+        if (!array_is_list($backoffSeconds)) {
+            throw new \InvalidArgumentException('Scheduler retry backoff must be a list.');
+        }
+        foreach ($backoffSeconds as $delay) {
+            if (!is_int($delay) || $delay < 0) {
+                throw new \InvalidArgumentException('Scheduler retry backoff values must be non-negative integers.');
+            }
         }
         $states = [];
         $nowMonotonic = hrtime(true);
@@ -43,14 +64,23 @@ final class Scheduler
             $nextMonotonic = null;
             $nextWall = null;
             if ($expression->kind === 'interval') {
-                if ($expression->intervalNanoseconds > PHP_INT_MAX - $nowMonotonic) {
+                $firstDelay = $expression->intervalNanoseconds;
+                if ($store !== null) {
+                    $epochNanoseconds = ((int) $nowWall->format('U') * 1_000_000_000)
+                        + ((int) $nowWall->format('u') * 1_000);
+                    $firstDelay -= $epochNanoseconds % $expression->intervalNanoseconds;
+                    if ($firstDelay === 0) {
+                        $firstDelay = $expression->intervalNanoseconds;
+                    }
+                }
+                if ($firstDelay > PHP_INT_MAX - $nowMonotonic) {
                     throw new \InvalidArgumentException('Schedule interval is too large for the monotonic timer: ' . $task->id);
                 }
-                $nextMonotonic = $nowMonotonic + $expression->intervalNanoseconds;
+                $nextMonotonic = $nowMonotonic + $firstDelay;
                 if (!is_int($nextMonotonic)) {
                     throw new \InvalidArgumentException('Schedule interval is too large for the monotonic timer: ' . $task->id);
                 }
-                $nextWall = self::addNanoseconds($nowWall, $expression->intervalNanoseconds, $timezone);
+                $nextWall = self::addNanoseconds($nowWall, $firstDelay, $timezone);
             } else {
                 $hasCalendar = true;
             }
@@ -66,6 +96,17 @@ final class Scheduler
         while (true) {
             if (!$this->continueRunning($shouldContinue)) {
                 return;
+            }
+            if ($store !== null) {
+                $this->runStoredDueTasks(
+                    $store,
+                    $states,
+                    new DateTimeImmutable('now', $timezone),
+                    $timezone,
+                    $maxRetries,
+                    $backoffSeconds,
+                    $shouldContinue,
+                );
             }
             foreach ($states as $id => &$state) {
                 if (!$this->continueRunning($shouldContinue)) {
@@ -98,21 +139,18 @@ final class Scheduler
                     );
                 }
 
-                $startedAt = new DateTimeImmutable('now', $timezone);
-                $context = new ScheduleRunContext(
-                    scheduleId: $id,
-                    runId: bin2hex(random_bytes(16)),
-                    scheduledAt: $scheduledAt,
-                    startedAt: $startedAt,
-                    timezone: $timezone->getName(),
-                );
-                echo 'schedule started: ' . $id . ' run=' . $context->runId . "\n";
-                try {
-                    $task->run($context);
-                    echo 'schedule completed: ' . $id . ' run=' . $context->runId . "\n";
-                } catch (Throwable $error) {
-                    fwrite(STDERR, 'schedule failed: ' . $id . ' run=' . $context->runId . ' '
-                        . $error::class . ': ' . $error->getMessage() . "\n");
+                if ($store === null) {
+                    $this->runWithoutStore($task, $scheduledAt, $timezone);
+                } else {
+                    $this->runStoredTask(
+                        $store,
+                        $task,
+                        $scheduledAt,
+                        new DateTimeImmutable('now', $timezone),
+                        $timezone,
+                        $maxRetries,
+                        $backoffSeconds,
+                    );
                 }
 
                 if ($expression->kind === 'interval') {
@@ -145,7 +183,139 @@ final class Scheduler
             if (!$this->continueRunning($shouldContinue)) {
                 return;
             }
-            $this->sleepUntilNext($states, $timezone, $hasCalendar);
+            $this->sleepUntilNext($states, $timezone, $hasCalendar, $store !== null);
+        }
+    }
+
+    /**
+     * @param array<string, array{
+     *     task: ScheduleTask,
+     *     expression: ScheduleExpression,
+     *     next_monotonic: int|null,
+     *     next_wall: DateTimeImmutable|null,
+     *     last_calendar_second: int|null
+     * }> $states
+     * @param list<int> $backoffSeconds
+     */
+    private function runStoredDueTasks(
+        ScheduleStore $store,
+        array $states,
+        DateTimeImmutable $now,
+        DateTimeZone $timezone,
+        int $maxRetries,
+        array $backoffSeconds,
+        \Closure $shouldContinue,
+    ): void {
+        foreach ($store->due($now) as $record) {
+            if (!$this->continueRunning($shouldContinue)) {
+                return;
+            }
+            $state = $states[$record->scheduleId] ?? null;
+            if (!is_array($state)) {
+                if (!$store->acquire($record->scheduleId)) {
+                    continue;
+                }
+                try {
+                    $store->discard(
+                        $record,
+                        new DateTimeImmutable('now', $timezone),
+                        'Scheduled method is not present in the compiled application.',
+                    );
+                    fwrite(STDERR, 'schedule discarded: ' . $record->scheduleId . ' run=' . $record->runId
+                        . ' (not in compiled application)' . "\n");
+                } finally {
+                    $store->release($record->scheduleId);
+                }
+
+                continue;
+            }
+            $this->runStoredTask(
+                $store,
+                $state['task'],
+                $record->scheduledAt,
+                new DateTimeImmutable('now', $timezone),
+                $timezone,
+                $maxRetries,
+                $backoffSeconds,
+            );
+        }
+    }
+
+    /** @param list<int> $backoffSeconds */
+    private function runStoredTask(
+        ScheduleStore $store,
+        ScheduleTask $task,
+        DateTimeImmutable $scheduledAt,
+        DateTimeImmutable $now,
+        DateTimeZone $timezone,
+        int $maxRetries,
+        array $backoffSeconds,
+    ): void {
+        if (!$store->acquire($task->id)) {
+            return;
+        }
+        try {
+            $attempt = $store->claim($task->id, $scheduledAt, $now, $maxRetries);
+            if ($attempt === null) {
+                return;
+            }
+            $startedAt = new DateTimeImmutable('now', $timezone);
+            $context = new ScheduleRunContext(
+                scheduleId: $task->id,
+                runId: $attempt->runId,
+                scheduledAt: $attempt->scheduledAt,
+                startedAt: $startedAt,
+                timezone: $timezone->getName(),
+                attempt: $attempt->attempt,
+            );
+            echo 'schedule started: ' . $task->id . ' run=' . $context->runId . ' attempt=' . $attempt->attempt . "\n";
+            try {
+                $task->run($context);
+            } catch (Throwable $error) {
+                $failedAt = new DateTimeImmutable('now', $timezone);
+                $retryAt = null;
+                if ($attempt->attempt <= $maxRetries) {
+                    $delaySeconds = $backoffSeconds === []
+                        ? 0
+                        : $backoffSeconds[min($attempt->attempt - 1, count($backoffSeconds) - 1)];
+                    $retryAt = $failedAt->modify('+' . $delaySeconds . ' seconds');
+                    if (!$retryAt instanceof DateTimeImmutable) {
+                        throw new \RuntimeException('Unable to calculate scheduler retry time.');
+                    }
+                }
+                $store->fail($attempt, $failedAt, self::errorMessage($error), $retryAt);
+                $retryMessage = $retryAt === null ? '' : ' retry_at=' . $retryAt->format('c');
+                fwrite(STDERR, 'schedule failed: ' . $task->id . ' run=' . $context->runId . ' attempt='
+                    . $attempt->attempt . ' ' . $error::class . ': ' . $error->getMessage() . $retryMessage . "\n");
+
+                return;
+            }
+            $store->complete($attempt, new DateTimeImmutable('now', $timezone));
+            echo 'schedule completed: ' . $task->id . ' run=' . $context->runId . "\n";
+        } finally {
+            $store->release($task->id);
+        }
+    }
+
+    private function runWithoutStore(
+        ScheduleTask $task,
+        DateTimeImmutable $scheduledAt,
+        DateTimeZone $timezone,
+    ): void {
+        $context = new ScheduleRunContext(
+            scheduleId: $task->id,
+            runId: bin2hex(random_bytes(16)),
+            scheduledAt: $scheduledAt,
+            startedAt: new DateTimeImmutable('now', $timezone),
+            timezone: $timezone->getName(),
+        );
+        echo 'schedule started: ' . $task->id . ' run=' . $context->runId . "\n";
+        try {
+            $task->run($context);
+            echo 'schedule completed: ' . $task->id . ' run=' . $context->runId . "\n";
+        } catch (Throwable $error) {
+            fwrite(STDERR, 'schedule failed: ' . $task->id . ' run=' . $context->runId . ' '
+                . $error::class . ': ' . $error->getMessage() . "\n");
         }
     }
 
@@ -158,8 +328,12 @@ final class Scheduler
      *     last_calendar_second: int|null
      * }> $states
      */
-    private function sleepUntilNext(array $states, DateTimeZone $timezone, bool $hasCalendar): void
-    {
+    private function sleepUntilNext(
+        array $states,
+        DateTimeZone $timezone,
+        bool $hasCalendar,
+        bool $pollStoredRuns,
+    ): void {
         $nowMonotonic = hrtime(true);
         $waitNanoseconds = $hasCalendar ? 1_000_000_000 : PHP_INT_MAX;
         foreach ($states as $state) {
@@ -173,6 +347,9 @@ final class Scheduler
             $microseconds = (int) $nowWall->format('u');
             $untilSecond = (1_000_000 - $microseconds) * 1_000;
             $waitNanoseconds = min($waitNanoseconds, $untilSecond);
+        }
+        if ($pollStoredRuns) {
+            $waitNanoseconds = min($waitNanoseconds, 1_000_000_000);
         }
 
         $seconds = intdiv($waitNanoseconds, 1_000_000_000);
@@ -211,5 +388,10 @@ final class Scheduler
         }
 
         return $utc->setTimezone($timezone);
+    }
+
+    private static function errorMessage(Throwable $error): string
+    {
+        return substr($error::class . ': ' . $error->getMessage(), 0, 4096);
     }
 }
