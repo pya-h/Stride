@@ -445,12 +445,13 @@ test('a response shape must match the declared return type', function (): void {
 test('a bodyless response cannot declare a shape or a body', function (): void {
     $result = compileFixture('response-bodyless', [
         'app/AppModule.php' => moduleSource('controllers: [C::class]'),
-        'app/C.php' => controllerSource('/', "#[Get('/one')]\n    #[Response(204, Dto::class)]\n    public function one(): null\n    {\n        return null;\n    }\n\n    #[Get('/two')]\n    #[Response(204)]\n    public function two(): array\n    {\n        return [];\n    }"),
+        'app/C.php' => controllerSource('/', "#[Get('/one')]\n    #[Response(204, Dto::class)]\n    public function one(): null\n    {\n        return null;\n    }\n\n    #[Get('/two')]\n    #[Response(204)]\n    public function two(): array\n    {\n        return [];\n    }\n\n    #[Get('/three')]\n    #[Response(204, contentType: 'application/json')]\n    public function three(): null\n    {\n        return null;\n    }"),
         'app/Dto.php' => "<?php\n\ndeclare(strict_types=1);\n\nnamespace {{NS}};\n\nfinal readonly class Dto\n{\n    public function __construct(public int \$id) {}\n}\n",
     ]);
 
     assertDiagnostic($result, 'cannot declare a response shape');
     assertDiagnostic($result, 'has no body but the handler declares array');
+    assertDiagnostic($result, 'cannot declare a content type');
 });
 
 test('an array return type is accepted for a response shape and explicit Response', function (): void {

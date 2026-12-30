@@ -49,6 +49,10 @@ final class ContractFirstCommandProvider implements CommandProvider
         return $this->verify($root, $config, $document);
     }
 
+    /**
+     * @param array<string, mixed> $document
+     * @param array<string, mixed> $options
+     */
     private function generate(string $root, array $document, array $options): int
     {
         $namespace = $options['namespace'] ?? null;
@@ -62,9 +66,17 @@ final class ContractFirstCommandProvider implements CommandProvider
         }
         $out = str_starts_with($out, '/') ? rtrim($out, '/') : $root . '/' . rtrim($out, '/');
 
+        try {
+            $files = (new ContractGenerator())->generate($document, $namespace);
+        } catch (\InvalidArgumentException $exception) {
+            fwrite(STDERR, 'error: ' . $exception->getMessage() . "\n");
+
+            return 1;
+        }
+
         $written = 0;
         $kept = 0;
-        foreach ((new ContractGenerator())->generate($document, $namespace) as $relative => $source) {
+        foreach ($files as $relative => $source) {
             $path = $out . '/' . $relative;
             if (is_file($path)) {
                 $kept++;
@@ -89,6 +101,10 @@ final class ContractFirstCommandProvider implements CommandProvider
         return 0;
     }
 
+    /**
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $contract
+     */
     private function verify(string $root, array $config, array $contract): int
     {
         $result = (new Compiler($root, $config))->compile();
@@ -117,7 +133,12 @@ final class ContractFirstCommandProvider implements CommandProvider
         return 1;
     }
 
-    /** @return list<string> */
+    /**
+     * @param array<string, mixed> $contract
+     * @param array<string, mixed> $implementationPaths
+     * @param array<string, mixed> $implementation
+     * @return list<string>
+     */
     private function contractDrift(array $contract, array $implementationPaths, array $implementation): array
     {
         $drift = [];
@@ -134,19 +155,25 @@ final class ContractFirstCommandProvider implements CommandProvider
         foreach (array_intersect(array_keys($contractRoutes), array_keys($implementationRoutes)) as $route) {
             $contractOperation = $contractRoutes[$route];
             $implementationOperation = $implementationRoutes[$route];
-            $drift = array_merge($drift, $this->operationDrift(
+            foreach ($this->operationDrift(
                 $route,
                 $contractOperation,
                 $implementationOperation,
                 $contract,
                 $implementation,
-            ));
+            ) as $message) {
+                $drift[] = $message;
+            }
         }
 
         return $drift;
     }
 
-    /** @return array<string, array<string, mixed>> */
+    /**
+     * @param array<string, mixed> $paths
+     * @param array<string, mixed> $document
+     * @return array<string, array<string, mixed>>
+     */
     private function routeOperations(array $paths, array $document): array
     {
         $routes = [];
@@ -182,6 +209,8 @@ final class ContractFirstCommandProvider implements CommandProvider
 
     /** @param array<string, mixed> $contractOperation
      *  @param array<string, mixed> $implementationOperation
+     *  @param array<string, mixed> $contract
+     *  @param array<string, mixed> $implementation
      *  @return list<string>
      */
     private function operationDrift(
@@ -219,28 +248,127 @@ final class ContractFirstCommandProvider implements CommandProvider
 
         $contractResponses = is_array($contractOperation['responses'] ?? null) ? $contractOperation['responses'] : [];
         $implementationResponses = is_array($implementationOperation['responses'] ?? null) ? $implementationOperation['responses'] : [];
-        $contractStatusMap = $this->statusMap($contractResponses);
-        $implementationStatusMap = $this->statusMap($implementationResponses);
-        foreach (array_diff(array_keys($contractStatusMap), array_keys($implementationStatusMap)) as $status) {
-            $drift[] = "{$route}: missing implementation response status {$status}";
+        foreach ($this->responseDrift(
+            $route,
+            $contractResponses,
+            $implementationResponses,
+            $contract,
+            $implementation,
+        ) as $message) {
+            $drift[] = $message;
         }
-        foreach (array_diff(array_keys($implementationStatusMap), array_keys($contractStatusMap)) as $status) {
-            $drift[] = "{$route}: implementation response status {$status} is absent from contract";
+
+        return $drift;
+    }
+
+    /**
+     * @param array<string|int, mixed> $contractResponses
+     * @param array<string|int, mixed> $implementationResponses
+     * @param array<string, mixed> $contract
+     * @param array<string, mixed> $implementation
+     * @return list<string>
+     */
+    private function responseDrift(
+        string $route,
+        array $contractResponses,
+        array $implementationResponses,
+        array $contract,
+        array $implementation,
+    ): array {
+        $contractStatuses = [];
+        foreach ($contractResponses as $status => $response) {
+            $contractStatuses[strtoupper((string) $status)] = $response;
         }
-        foreach (array_intersect(array_keys($contractStatusMap), array_keys($implementationStatusMap)) as $status) {
-            $contractResponse = $this->resolveResponseReference($contractStatusMap[$status], $contract);
-            $implementationStatus = $this->resolveResponseReference($implementationStatusMap[$status], $implementation);
-            if (!is_array($contractResponse) || !is_array($implementationStatus)) {
+        $implementationStatuses = [];
+        foreach ($implementationResponses as $status => $response) {
+            $implementationStatuses[strtoupper((string) $status)] = $response;
+        }
+
+        $drift = [];
+        $claimed = [];
+        foreach ($contractStatuses as $status => $response) {
+            $status = (string) $status;
+            if (!$this->isExactStatus($status)) {
                 continue;
             }
-            $contractResponseSchema = $this->responseSchema($contractResponse, $contract);
-            $implementationResponseSchema = $this->responseSchema($implementationStatus, $implementation);
-            if ($contractResponseSchema !== null && $implementationResponseSchema === null) {
-                $drift[] = "{$route}: missing implementation response {$status} schema";
-            } elseif ($contractResponseSchema === null && $implementationResponseSchema !== null) {
-                $drift[] = "{$route}: implementation response {$status} schema is absent from contract";
-            } elseif ($contractResponseSchema !== null && $implementationResponseSchema !== null && $contractResponseSchema !== $implementationResponseSchema) {
-                $drift[] = "{$route}: response {$status} schema differs";
+            if (!array_key_exists($status, $implementationStatuses)) {
+                $drift[] = "{$route}: missing implementation response status {$status}";
+                continue;
+            }
+            $claimed[$status] = true;
+            foreach ($this->responseSchemaDrift(
+                $route,
+                $status,
+                $response,
+                $implementationStatuses[$status],
+                $contract,
+                $implementation,
+                $status,
+            ) as $message) {
+                $drift[] = $message;
+            }
+        }
+
+        foreach ($contractStatuses as $status => $response) {
+            $status = (string) $status;
+            if ($this->isExactStatus($status)) {
+                continue;
+            }
+            $matched = [];
+            if (preg_match('/^([1-5])XX$/', $status) === 1) {
+                $prefix = $status[0];
+                $inRange = [];
+                foreach (array_keys($implementationStatuses) as $implementationStatus) {
+                    $implementationStatus = (string) $implementationStatus;
+                    if ($this->isExactStatus($implementationStatus) && $implementationStatus[0] === $prefix) {
+                        $inRange[] = $implementationStatus;
+                    }
+                }
+                if ($inRange === []) {
+                    $drift[] = "{$route}: missing implementation response status {$status}";
+                    continue;
+                }
+                foreach ($inRange as $implementationStatus) {
+                    if (!isset($claimed[$implementationStatus])) {
+                        $matched[] = $implementationStatus;
+                    }
+                }
+            } elseif ($status === 'DEFAULT') {
+                foreach (array_keys($implementationStatuses) as $implementationStatus) {
+                    $implementationStatus = (string) $implementationStatus;
+                    if (!isset($claimed[$implementationStatus])) {
+                        $matched[] = $implementationStatus;
+                    }
+                }
+            } elseif (array_key_exists($status, $implementationStatuses) && !isset($claimed[$status])) {
+                $matched[] = $status;
+            }
+            if ($matched === [] && !array_key_exists($status, $implementationStatuses)
+                && preg_match('/^[1-5]XX$/', $status) !== 1 && $status !== 'DEFAULT') {
+                $drift[] = "{$route}: missing implementation response status {$status}";
+                continue;
+            }
+            foreach ($matched as $implementationStatus) {
+                $claimed[$implementationStatus] = true;
+                $label = $implementationStatus === $status ? $status : "{$status} ({$implementationStatus})";
+                foreach ($this->responseSchemaDrift(
+                    $route,
+                    $label,
+                    $response,
+                    $implementationStatuses[$implementationStatus],
+                    $contract,
+                    $implementation,
+                    $implementationStatus,
+                ) as $message) {
+                    $drift[] = $message;
+                }
+            }
+        }
+
+        foreach (array_keys($implementationStatuses) as $implementationStatus) {
+            $implementationStatus = (string) $implementationStatus;
+            if (!isset($claimed[$implementationStatus])) {
+                $drift[] = "{$route}: implementation response status {$implementationStatus} is absent from contract";
             }
         }
 
@@ -248,19 +376,52 @@ final class ContractFirstCommandProvider implements CommandProvider
     }
 
     /**
-     * @param array<string|int, mixed> $responses
-     * @return array<string, mixed>
+     * @param array<string, mixed> $contract
+     * @param array<string, mixed> $implementation
+     * @return list<string>
      */
-    private function statusMap(array $responses): array
-    {
-        $map = [];
-        foreach ($responses as $status => $response) {
-            $map[(string) $status] = $response;
+    private function responseSchemaDrift(
+        string $route,
+        string $label,
+        mixed $contractResponse,
+        mixed $implementationResponse,
+        array $contract,
+        array $implementation,
+        string $implementationStatus,
+    ): array {
+        $contractResponse = $this->resolveResponseReference($contractResponse, $contract);
+        $implementationResponse = $this->resolveResponseReference($implementationResponse, $implementation);
+        if (!is_array($contractResponse) || !is_array($implementationResponse)) {
+            return [];
+        }
+        if ($this->isExactStatus($implementationStatus)
+            && in_array((int) $implementationStatus, [204, 205, 304], true)) {
+            return [];
+        }
+        $contractResponseSchema = $this->responseSchema($contractResponse, $contract);
+        $implementationResponseSchema = $this->responseSchema($implementationResponse, $implementation);
+        if ($contractResponseSchema !== null && $implementationResponseSchema === null) {
+            return ["{$route}: missing implementation response {$label} schema"];
+        }
+        if ($contractResponseSchema === null && $implementationResponseSchema !== null) {
+            return ["{$route}: implementation response {$label} schema is absent from contract"];
+        }
+        if ($contractResponseSchema !== null && $implementationResponseSchema !== null
+            && $contractResponseSchema !== $implementationResponseSchema) {
+            return ["{$route}: response {$label} schema differs"];
         }
 
-        return $map;
+        return [];
     }
 
+    private function isExactStatus(string $status): bool
+    {
+        return preg_match('/^[1-5][0-9]{2}$/', $status) === 1;
+    }
+
+    /**
+     * @param array<string, mixed> $document
+     */
     private function resolveResponseReference(mixed $response, array $document): mixed
     {
         $seen = [];
@@ -281,7 +442,11 @@ final class ContractFirstCommandProvider implements CommandProvider
         return $response;
     }
 
-    /** @return array<string, string> */
+    /**
+     * @param array<string, mixed> $operation
+     * @param array<string, mixed> $document
+     * @return array<string, string|false>
+     */
     private function parameterSignatures(array $operation, array $document): array
     {
         $parameters = [];
@@ -301,6 +466,9 @@ final class ContractFirstCommandProvider implements CommandProvider
         return $parameters;
     }
 
+    /**
+     * @param array<string, mixed> $document
+     */
     private function resolveParameterReference(mixed $parameter, array $document): mixed
     {
         if (!is_array($parameter) || !is_string($parameter['$ref'] ?? null)) {
@@ -316,6 +484,11 @@ final class ContractFirstCommandProvider implements CommandProvider
         return is_array($target) ? $target : $parameter;
     }
 
+    /**
+     * @param array<string, mixed> $operation
+     * @param array<string, mixed> $document
+     * @return array<string, mixed>|null
+     */
     private function requestSchema(array $operation, array $document): ?array
     {
         $requestBody = $operation['requestBody'] ?? null;
@@ -323,7 +496,7 @@ final class ContractFirstCommandProvider implements CommandProvider
             return null;
         }
         $seen = [];
-        while (is_array($requestBody) && is_string($requestBody['$ref'] ?? null)) {
+        while (is_string($requestBody['$ref'] ?? null)) {
             $ref = $requestBody['$ref'];
             if (!str_starts_with($ref, '#/components/requestBodies/') || isset($seen[$ref])) {
                 return null;
@@ -340,30 +513,62 @@ final class ContractFirstCommandProvider implements CommandProvider
         if (!is_array($content)) {
             return null;
         }
-        $media = $content['application/json'] ?? $content['application/*+json'] ?? null;
-        if (!is_array($media) || !is_array($media['schema'] ?? null)) {
-            return null;
-        }
+        $schema = $this->jsonSchema($content);
 
-        return $this->canonicalSchema($media['schema'], $document);
+        return $schema === null ? null : $this->canonicalSchema($schema, $document);
     }
 
-    /** @param array<string, mixed> $response */
+    /**
+     * @param array<string, mixed> $response
+     * @param array<string, mixed> $document
+     * @return array<string, mixed>|null
+     */
     private function responseSchema(array $response, array $document): ?array
     {
         $content = $response['content'] ?? null;
         if (!is_array($content)) {
             return null;
         }
-        $media = $content['application/json'] ?? $content['application/*+json'] ?? null;
-        if (!is_array($media) || !is_array($media['schema'] ?? null)) {
+        $schema = $this->jsonSchema($content);
+
+        return $schema === null ? null : $this->canonicalSchema($schema, $document);
+    }
+
+    /**
+     * @param array<string, mixed> $content
+     * @return array<string, mixed>|null
+     */
+    private function jsonSchema(array $content): ?array
+    {
+        $selected = null;
+        if (array_key_exists('application/json', $content)) {
+            $selected = $content['application/json'];
+        } else {
+            foreach ($content as $mediaType => $media) {
+                if (!is_string($mediaType)) {
+                    continue;
+                }
+                $base = strtolower(trim(explode(';', $mediaType, 2)[0]));
+                if ($base !== 'application/json' && !str_ends_with($base, '+json')) {
+                    continue;
+                }
+                $selected = $media;
+                break;
+            }
+        }
+        if (!is_array($selected) || !is_array($selected['schema'] ?? null)) {
             return null;
         }
 
-        return $this->canonicalSchema($media['schema'], $document);
+        return $selected['schema'];
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $document
+     * @param array<string, bool> $seenReferences
+     * @return array<string, mixed>
+     */
     private function canonicalSchema(array $schema, array $document, array $seenReferences = []): array
     {
         $ref = $schema['$ref'] ?? null;
@@ -416,6 +621,9 @@ final class ContractFirstCommandProvider implements CommandProvider
         return preg_replace('/\{[^}]+\}/', '{param}', $path) ?? $path;
     }
 
+    /**
+     * @param array<string, mixed> $options
+     */
     private function contractPath(string $root, array $options): ?string
     {
         $contract = $options['openapi'] ?? null;

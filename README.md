@@ -63,6 +63,7 @@ app), `tasks` (a multi-module REST API), `testing` (a `TestClient` suite), `stre
 | `stride events:work [limit]` | Process one database-outbox batch through the generated event bus (requires `stride/db`) |
 | `stride queue:install` | Create the optional database queue table and ready-job index |
 | `stride queue:work` | Run queued jobs (`--queue`, `--once`, `--max-jobs`, `--sleep`, `--lease`) |
+| `stride schedule:install` | Create the optional scheduler run-history and retry tables (requires `stride/db`) |
 | `stride schedule:work` | Run compiled `#[Every]` methods in a dedicated PHP CLI process |
 
 Run `stride --help` for the full option list, including `--engine php|auto|native`.
@@ -116,8 +117,11 @@ Run `stride --help` for the full option list, including `--engine php|auto|nativ
 - **Service scheduling**: compile-time validated `#[Every]` duration and
   calendar schedules invoke worker-scoped providers through the generated app
   graph. `stride schedule:work` runs serially with monotonic interval timers,
-  timezone-aware calendar matching and `ScheduleRunContext`; distributed leases
-  and persistent retries/history are not included yet.
+  timezone-aware calendar matching and `ScheduleRunContext`. The optional
+  `stride/db` adds per-schedule advisory locks (MySQL/PostgreSQL), durable run
+  history and opt-in retries; SQLite remains host-local. Missed-run replay,
+  configurable shutdown grace and hosting scheduled PHP methods from the Rust
+  HTTP loop are not included yet.
 
 ### Events and CQRS usage
 

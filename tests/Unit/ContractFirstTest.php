@@ -7,7 +7,9 @@ use Stride\ContractFirst\ContractFirstCommandProvider;
 use Stride\ContractFirst\ContractGenerator;
 
 use function Stride\Tests\assertContains;
+use function Stride\Tests\assertMatches;
 use function Stride\Tests\assertSame;
+use function Stride\Tests\assertTrue;
 use function Stride\Tests\tempDirectory;
 use function Stride\Tests\test;
 
@@ -172,4 +174,202 @@ test('contract-first: verifier includes path-level parameters', function (): voi
     $drift = $method->invoke($provider, $contract, $implementation['paths'], $implementation);
 
     assertContains('parameter id:path differs', implode("\n", $drift));
+});
+
+test('contract-first: generated DTO fromArray tolerates omitted optional fields', function (): void {
+    $document = [
+        'openapi' => '3.1.0',
+        'paths' => [],
+        'components' => ['schemas' => ['User' => [
+            'type' => 'object',
+            'required' => ['id'],
+            'properties' => [
+                'id' => ['type' => 'integer'],
+                'email' => ['type' => 'string'],
+            ],
+        ]]],
+    ];
+
+    $files = (new ContractGenerator())->generate($document, 'Stride\\Tests\\Fixture\\ContractOptional');
+    assertContains("(\$data['email'] ?? null)", $files['Dtos/User.php']);
+
+    $root = tempDirectory('contract-optional');
+    $path = $root . '/User.php';
+    file_put_contents($path, $files['Dtos/User.php']);
+    require_once $path;
+    $class = 'Stride\\Tests\\Fixture\\ContractOptional\\User';
+
+    set_error_handler(static function (int $severity, string $message, string $file, int $line): bool {
+        throw new \ErrorException($message, 0, $severity, $file, $line);
+    });
+    try {
+        $user = $class::fromArray(['id' => 7]);
+        assertSame(7, $user->id);
+        assertSame(null, $user->email);
+    } finally {
+        restore_error_handler();
+    }
+});
+
+test('contract-first: generated scaffolds avoid reserved and imported class name collisions', function (): void {
+    $document = [
+        'openapi' => '3.1.0',
+        'paths' => [
+            '/requests' => ['get' => [
+                'operationId' => 'getRequest',
+                'responses' => ['200' => [
+                    'description' => 'ok',
+                    'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/Request']]],
+                ]],
+            ]],
+        ],
+        'components' => ['schemas' => [
+            'Request' => [
+                'type' => 'object',
+                'required' => ['id'],
+                'properties' => ['id' => ['type' => 'integer']],
+            ],
+            'ContractController' => [
+                'type' => 'object',
+                'required' => ['id'],
+                'properties' => ['id' => ['type' => 'integer']],
+            ],
+            'Get' => [
+                'type' => 'object',
+                'required' => ['id'],
+                'properties' => ['id' => ['type' => 'integer']],
+            ],
+        ]],
+    ];
+
+    $namespace = 'Stride\\Tests\\Fixture\\ContractReserved';
+    $files = (new ContractGenerator())->generate($document, $namespace);
+    assertContains('final class Request2', $files['Dtos/Request2.php']);
+    assertContains('final class ContractController2', $files['Dtos/ContractController2.php']);
+    assertContains('final class Get2', $files['Dtos/Get2.php']);
+    assertContains('): Request2', $files['ContractController.php']);
+
+    $root = tempDirectory('contract-reserved');
+    foreach ($files as $relative => $source) {
+        if (!str_ends_with($relative, '.php')) {
+            continue;
+        }
+        $path = $root . '/' . $relative;
+        if (!is_dir(dirname($path))) {
+            mkdir(dirname($path), 0777, true);
+        }
+        file_put_contents($path, $source);
+        exec(escapeshellarg(PHP_BINARY) . ' -l ' . escapeshellarg($path) . ' 2>&1', $output, $status);
+        assertSame(0, $status, implode("\n", $output));
+        $output = [];
+    }
+    require_once $root . '/Dtos/Request2.php';
+    require_once $root . '/ContractController.php';
+    assertTrue(class_exists($namespace . '\\Request2', false));
+});
+
+test('contract-first: verifier matches JSON media types with parameters and vendor suffixes', function (): void {
+    $contract = [
+        'openapi' => '3.1.0',
+        'paths' => ['/things' => ['post' => [
+            'requestBody' => ['content' => [
+                'Application/Json; charset=UTF-8' => ['schema' => ['type' => 'object']],
+            ]],
+            'responses' => ['200' => [
+                'description' => 'ok',
+                'content' => [
+                    'application/vnd.api+json; charset=utf-8' => ['schema' => ['type' => 'object']],
+                ],
+            ]],
+        ]]],
+    ];
+    $implementation = [
+        'openapi' => '3.1.0',
+        'paths' => ['/things' => ['post' => [
+            'requestBody' => ['content' => [
+                'application/json' => ['schema' => ['type' => 'object']],
+            ]],
+            'responses' => ['200' => [
+                'description' => 'ok',
+                'content' => ['application/json' => ['schema' => ['type' => 'object']]],
+            ]],
+        ]]],
+    ];
+
+    $provider = new ContractFirstCommandProvider();
+    $method = new ReflectionMethod($provider, 'contractDrift');
+    $drift = $method->invoke($provider, $contract, $implementation['paths'], $implementation);
+    assertSame([], $drift);
+});
+
+test('contract-first: wildcard 2XX responses round-trip with concrete generated responses', function (): void {
+    $user = [
+        'type' => 'object',
+        'required' => ['id'],
+        'properties' => ['id' => ['type' => 'integer']],
+    ];
+    $responses = ['2XX' => [
+        'description' => 'ok',
+        'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/User']]],
+    ]];
+    $document = [
+        'openapi' => '3.1.0',
+        'paths' => ['/users' => ['get' => ['operationId' => 'listUsers', 'responses' => $responses]]],
+        'components' => ['schemas' => ['User' => $user]],
+    ];
+    $controller = (new ContractGenerator())->generate($document, 'App\\Contract')['ContractController.php'];
+    assertContains('#[Returns(200)]', $controller);
+
+    $implementation = [
+        'openapi' => '3.1.0',
+        'paths' => ['/users' => ['get' => [
+            'responses' => ['200' => [
+                'description' => 'OK',
+                'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/User']]],
+            ]],
+        ]]],
+        'components' => ['schemas' => ['User' => $user]],
+    ];
+    $provider = new ContractFirstCommandProvider();
+    $method = new ReflectionMethod($provider, 'contractDrift');
+    $drift = $method->invoke($provider, $document, $implementation['paths'], $implementation);
+    assertSame([], $drift);
+
+    $implementation['paths']['/users']['get']['responses']['200']['content']['application/json']['schema'] = ['type' => 'object'];
+    $drift = $method->invoke($provider, $document, $implementation['paths'], $implementation);
+    assertContains('2XX (200) schema differs', implode("\n", $drift));
+});
+
+test('contract-first: bodyless response statuses generate void handlers and ignore response content', function (): void {
+    $document = [
+        'openapi' => '3.1.0',
+        'paths' => [
+            '/gone' => ['delete' => ['operationId' => 'gone', 'responses' => ['204' => [
+                'description' => 'gone',
+                'content' => ['application/json' => ['schema' => ['type' => 'object']]],
+            ]]]],
+            '/reset' => ['post' => ['operationId' => 'reset', 'responses' => ['205' => [
+                'description' => 'reset',
+                'content' => ['application/json' => ['schema' => ['type' => 'string']]],
+            ]]]],
+        ],
+    ];
+    $controller = (new ContractGenerator())->generate($document, 'App\\Contract')['ContractController.php'];
+    assertMatches('/public function gone\\(\\): void/', $controller);
+    assertMatches('/public function reset\\(\\): void/', $controller);
+
+    $implementation = [
+        'openapi' => '3.1.0',
+        'paths' => ['/gone' => ['delete' => ['responses' => ['204' => ['description' => 'No Content']]]]],
+    ];
+    $contract = [
+        'openapi' => '3.1.0',
+        'paths' => ['/gone' => ['delete' => ['responses' => ['204' => [
+            'description' => 'gone',
+            'content' => ['application/json' => ['schema' => ['type' => 'object']]],
+        ]]]]],
+    ];
+    $provider = new ContractFirstCommandProvider();
+    $method = new ReflectionMethod($provider, 'contractDrift');
+    assertSame([], $method->invoke($provider, $contract, $implementation['paths'], $implementation));
 });

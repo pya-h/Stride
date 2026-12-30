@@ -31,7 +31,7 @@ jobs:
         run: composer install --no-interaction --prefer-dist
       - name: Lint PHP sources
         run: |
-          find src tests bench phpunit -name '*.php' -print0 | xargs -0 -n1 php -l
+          find src tests bench phpunit packages -name '*.php' -print0 | xargs -0 -n1 php -l
           php -l bin/stride
       - name: PHPStan
         run: vendor/bin/phpstan analyse --no-progress

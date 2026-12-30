@@ -39,9 +39,10 @@ final class QueueWorker
         $definition = $this->catalog->definition($message->job);
         if ($definition === null) {
             $error = 'Job is not registered in the compiled queue catalog: ' . $message->job;
-            $this->driver->fail($message->id, $worker, time(), $error);
 
-            return new QueueWorkResult($message->id, 'failed', $error);
+            return $this->complete($message->id, 'failed', $error, function () use ($message, $worker, $error): void {
+                $this->driver->fail($message->id, $worker, time(), $error);
+            });
         }
 
         try {
@@ -58,23 +59,41 @@ final class QueueWorker
         } catch (Throwable $error) {
             $messageText = self::errorMessage($error);
             if ($message->attempts >= $definition['tries']) {
-                $this->driver->fail($message->id, $worker, time(), $messageText);
-
-                return new QueueWorkResult($message->id, 'failed', $messageText);
+                return $this->complete($message->id, 'failed', $messageText, function () use ($message, $worker, $messageText): void {
+                    $this->driver->fail($message->id, $worker, time(), $messageText);
+                });
             }
 
             $delayIndex = max(0, min($message->attempts - 1, count($definition['backoff']) - 1));
             $delay = $definition['backoff'][$delayIndex] ?? 0;
             $now = time();
             $availableAt = $delay > PHP_INT_MAX - $now ? PHP_INT_MAX : $now + $delay;
-            $this->driver->release($message->id, $worker, $availableAt, $messageText);
 
-            return new QueueWorkResult($message->id, 'released', $messageText);
+            return $this->complete(
+                $message->id,
+                'released',
+                $messageText,
+                function () use ($message, $worker, $availableAt, $messageText): void {
+                    $this->driver->release($message->id, $worker, $availableAt, $messageText);
+                },
+            );
         }
 
-        $this->driver->acknowledge($message->id, $worker);
+        return $this->complete($message->id, 'processed', null, function () use ($message, $worker): void {
+            $this->driver->acknowledge($message->id, $worker);
+        });
+    }
 
-        return new QueueWorkResult($message->id, 'processed');
+    /** @param callable(): void $operation */
+    private function complete(string $id, string $outcome, ?string $error, callable $operation): QueueWorkResult
+    {
+        try {
+            $operation();
+        } catch (QueueLeaseException $lease) {
+            return new QueueWorkResult($id, 'stale', self::errorMessage($lease));
+        }
+
+        return new QueueWorkResult($id, $outcome, $error);
     }
 
     private static function errorMessage(Throwable $error): string

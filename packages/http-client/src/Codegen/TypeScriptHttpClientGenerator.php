@@ -25,7 +25,21 @@ final class TypeScriptHttpClientGenerator
         }
 
         $namedSchemas = [];
-        $usedTypeNames = [];
+        $usedTypeNames = [
+            'TransportRequest' => true,
+            'TransportResponse' => true,
+            'HttpTransport' => true,
+            'ApiClientOptions' => true,
+            'Record' => true,
+            'Promise' => true,
+            'AbortSignal' => true,
+            'Error' => true,
+            'URLSearchParams' => true,
+            'Array' => true,
+            'Object' => true,
+            'JSON' => true,
+            'String' => true,
+        ];
         foreach ($schemas as $name => $schema) {
             if (!is_string($name) || !is_array($schema)) {
                 continue;
@@ -54,6 +68,9 @@ final class TypeScriptHttpClientGenerator
                     $hasRequired = true;
                 }
             }
+            $paramsType = $hasParams
+                ? $this->uniqueTypeName($this->identifier($operation['name']) . 'Params', $usedTypeNames)
+                : null;
             $entry = [
                 'name' => $operation['name'],
                 'method' => $operation['method'],
@@ -63,6 +80,7 @@ final class TypeScriptHttpClientGenerator
                 'returnType' => $returnType,
                 'hasParams' => $hasParams,
                 'paramsOptional' => !$hasRequired,
+                'paramsType' => $paramsType,
             ];
             $operationEntries[] = $entry;
             if ($hasParams) {
@@ -75,7 +93,7 @@ final class TypeScriptHttpClientGenerator
                     $lines[] = '  body' . ($body['required'] ? '' : '?') . ': '
                         . $this->schemaTsType($body['schema'], $document) . ';';
                 }
-                $types[] = "export interface {$this->identifier($operation['name'])}Params {\n"
+                $types[] = "export interface {$paramsType} {\n"
                     . implode("\n", $lines) . "\n}";
             }
             $operationSource[] = $this->operationSource($entry, $document);
@@ -257,7 +275,7 @@ final class TypeScriptHttpClientGenerator
         }
 
         $parameter = $hasParams
-            ? ($entry['paramsOptional'] ? 'params: ' . $this->identifier($name) . 'Params = {}' : 'params: ' . $this->identifier($name) . 'Params')
+            ? ($entry['paramsOptional'] ? 'params: ' . (string) $entry['paramsType'] . ' = {}' : 'params: ' . (string) $entry['paramsType'])
             : '';
         $source = '    ' . $name . ': async (' . $parameter . '): Promise<' . $returnType . "> => {\n"
             . '      let url = options.baseUrl.replace(/\\/+$/, \'\') + ' . json_encode($path, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ";\n"
@@ -333,8 +351,8 @@ final class TypeScriptHttpClientGenerator
             return '(): Promise<' . $returnType . '>';
         }
 
-        return '(params' . ($entry['paramsOptional'] ? '?' : '') . ': ' . $this->identifier((string) $entry['name'])
-            . 'Params): Promise<' . $returnType . '>';
+        return '(params' . ($entry['paramsOptional'] ? '?' : '') . ': ' . (string) $entry['paramsType']
+            . '): Promise<' . $returnType . '>';
     }
 
     /**
@@ -363,11 +381,34 @@ final class TypeScriptHttpClientGenerator
             if ($schema === null) {
                 $schema = ['type' => 'string'];
             }
+            $kind = $this->parameterSchemaKind($schema, $document, $context, $parameter['name']);
+            if ($parameter['in'] !== 'query' && $kind !== 'scalar') {
+                throw new InvalidArgumentException(
+                    "unsupported schema for {$parameter['in']} parameter {$parameter['name']} in {$context}",
+                );
+            }
+            if ($parameter['in'] === 'query') {
+                if (!in_array($kind, ['scalar', 'array'], true)) {
+                    throw new InvalidArgumentException(
+                        "unsupported schema for query parameter {$parameter['name']} in {$context}",
+                    );
+                }
+                if ($kind === 'array') {
+                    $resolved = $this->resolveSchemaAlias($schema, $document, $context);
+                    $items = $resolved['items'] ?? null;
+                    if (!is_array($items)
+                        || $this->parameterSchemaKind($items, $document, $context . ' items', $parameter['name']) !== 'scalar') {
+                        throw new InvalidArgumentException(
+                            "unsupported query parameter item schema for {$parameter['name']} in {$context}",
+                        );
+                    }
+                }
+            }
             $tsName = $this->uniqueIdentifier($parameter['name'], $used, true);
             $parameters[] = [
                 'tsName' => $tsName,
                 'wireName' => $parameter['name'],
-                'required' => (bool) ($parameter['required'] ?? false),
+                'required' => $parameter['in'] === 'path' || (bool) ($parameter['required'] ?? false),
                 'in' => $parameter['in'],
                 'schema' => $schema,
                 'style' => $parameter['style'] ?? null,
@@ -751,6 +792,13 @@ final class TypeScriptHttpClientGenerator
     private function uniqueIdentifier(string $name, array &$used, bool $camel = false): string
     {
         $base = $camel ? $this->propertyIdentifier($name) : $this->identifier($name);
+
+        return $this->uniqueTypeName($base, $used);
+    }
+
+    /** @param array<string, true> $used */
+    private function uniqueTypeName(string $base, array &$used): string
+    {
         $candidate = $base;
         $suffix = 2;
         while (isset($used[$candidate])) {
@@ -759,5 +807,66 @@ final class TypeScriptHttpClientGenerator
         $used[$candidate] = true;
 
         return $candidate;
+    }
+
+    /** @param array<string, mixed> $schema @return array<string, mixed> */
+    private function resolveSchemaAlias(array $schema, array $document, string $context): array
+    {
+        $seen = [];
+        while (is_string($schema['$ref'] ?? null)) {
+            $ref = $schema['$ref'];
+            if (!str_starts_with($ref, '#/components/schemas/')) {
+                throw new InvalidArgumentException("unsupported schema reference: {$ref}");
+            }
+            if (isset($seen[$ref])) {
+                throw new InvalidArgumentException("cyclic schema reference: {$ref}");
+            }
+            $seen[$ref] = true;
+            $name = substr($ref, strlen('#/components/schemas/'));
+            $schemas = is_array($document['components']['schemas'] ?? null) ? $document['components']['schemas'] : [];
+            $target = $schemas[$name] ?? null;
+            if (!is_array($target)) {
+                throw new InvalidArgumentException("unknown schema reference: {$ref}");
+            }
+            $schema = $target;
+        }
+
+        return $schema;
+    }
+
+    /** @param array<string, mixed> $schema */
+    private function parameterSchemaKind(array $schema, array $document, string $context, string $name): string
+    {
+        $resolved = $this->resolveSchemaAlias($schema, $document, $context);
+        if (array_key_exists('enum', $resolved)) {
+            if (!is_array($resolved['enum'])) {
+                throw new InvalidArgumentException("invalid enum schema for parameter {$name} in {$context}");
+            }
+
+            return 'scalar';
+        }
+        $types = array_values(array_unique(array_filter(
+            $this->schemaTypes($resolved),
+            static fn (string $type): bool => $type !== 'null',
+        )));
+        if ($types === []) {
+            return 'unknown';
+        }
+        if ($types === ['string'] || $types === ['integer'] || $types === ['number'] || $types === ['boolean']) {
+            return 'scalar';
+        }
+        if ($types === ['array']) {
+            return 'array';
+        }
+        if ($types === ['object']) {
+            return 'object';
+        }
+        foreach ($types as $type) {
+            if (!in_array($type, ['string', 'integer', 'number', 'boolean'], true)) {
+                return 'mixed';
+            }
+        }
+
+        return 'scalar';
     }
 }

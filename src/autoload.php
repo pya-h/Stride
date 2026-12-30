@@ -30,7 +30,7 @@ spl_autoload_register(static function (string $class): void {
                 if ($entry === '.' || $entry === '..') {
                     continue;
                 }
-                if (str_replace('-', '', $entry) === str_replace('-', '', $package)) {
+                if (str_replace('-', '', strtolower($entry)) === str_replace('-', '', $package)) {
                     $packageDir = $packagesRoot . '/' . $entry;
 
                     break;

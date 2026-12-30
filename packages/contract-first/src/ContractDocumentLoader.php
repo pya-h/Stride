@@ -8,6 +8,9 @@ use InvalidArgumentException;
 
 final class ContractDocumentLoader
 {
+    /**
+     * @return array<string, mixed>
+     */
     public function load(string $path): array
     {
         if (!is_file($path)) {

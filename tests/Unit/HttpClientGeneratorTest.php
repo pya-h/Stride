@@ -6,6 +6,7 @@ use Stride\HttpClient\Codegen\HttpClientGenerator;
 use Stride\HttpClient\Codegen\TypeScriptHttpClientGenerator;
 
 use function Stride\Tests\assertContains;
+use function Stride\Tests\assertNotContains;
 use function Stride\Tests\assertSame;
 use function Stride\Tests\assertThrows;
 use function Stride\Tests\tempDirectory;
@@ -203,4 +204,112 @@ test('http client: TypeScript generator rejects unsupported schemas', function (
         $failed = true;
     }
     assertSame(true, $failed);
+});
+
+test('http client: generated PHP DTO fromArray tolerates omitted optional fields', function (): void {
+    $document = [
+        'openapi' => '3.1.0',
+        'paths' => [],
+        'components' => ['schemas' => ['User' => [
+            'type' => 'object',
+            'required' => ['id'],
+            'properties' => [
+                'id' => ['type' => 'integer'],
+                'email' => ['type' => 'string'],
+            ],
+        ]]],
+    ];
+    $files = (new HttpClientGenerator())->generate($document, 'Stride\\Tests\\Fixture\\HttpClientOptional');
+    assertContains("(\$data['email'] ?? null)", $files['Dtos/User.php']);
+
+    $root = tempDirectory('http-client-optional');
+    $path = $root . '/User.php';
+    file_put_contents($path, $files['Dtos/User.php']);
+    require_once $path;
+    $class = 'Stride\\Tests\\Fixture\\HttpClientOptional\\User';
+
+    set_error_handler(static function (int $severity, string $message, string $file, int $line): bool {
+        throw new \ErrorException($message, 0, $severity, $file, $line);
+    });
+    try {
+        $user = $class::fromArray(['id' => 9]);
+        assertSame(9, $user->id);
+        assertSame(null, $user->email);
+    } finally {
+        restore_error_handler();
+    }
+});
+
+test('http client: TypeScript generator forces path parameters required and avoids helper type names', function (): void {
+    $document = [
+        'openapi' => '3.1.0',
+        'paths' => ['/things/{id}' => ['get' => [
+            'operationId' => 'show',
+            'parameters' => [
+                ['name' => 'id', 'in' => 'path', 'required' => false, 'schema' => ['type' => 'integer']],
+                ['name' => 'q', 'in' => 'query', 'schema' => ['type' => 'string']],
+            ],
+            'responses' => ['204' => ['description' => 'ok']],
+        ]]],
+        'components' => ['schemas' => [
+            'TransportRequest' => [
+                'type' => 'object',
+                'required' => ['id'],
+                'properties' => ['id' => ['type' => 'integer']],
+            ],
+            'ShowParams' => [
+                'type' => 'object',
+                'required' => ['id'],
+                'properties' => ['id' => ['type' => 'integer']],
+            ],
+            'Record' => [
+                'type' => 'object',
+                'required' => ['id'],
+                'properties' => ['id' => ['type' => 'integer']],
+            ],
+        ]],
+    ];
+
+    $source = (new TypeScriptHttpClientGenerator())->generate($document)['api.ts'];
+    assertContains('export interface TransportRequest {', $source);
+    assertContains('export interface TransportRequest2', $source);
+    assertContains('export interface ShowParams', $source);
+    assertContains('export interface ShowParams2', $source);
+    assertContains('export interface Record2', $source);
+    assertContains('  id: number;', $source);
+    assertNotContains('id?: number', $source);
+    assertContains('show: async (params: ShowParams2)', $source);
+});
+
+test('http client: TypeScript generator rejects unsupported path, header and query parameter schemas', function (): void {
+    $base = [
+        'openapi' => '3.1.0',
+        'paths' => ['/things' => ['get' => [
+            'operationId' => 'getThing',
+            'parameters' => [],
+            'responses' => ['200' => ['description' => 'ok']],
+        ]]],
+        'components' => ['schemas' => [
+            'ObjectAlias' => [
+                'type' => 'object',
+                'properties' => ['id' => ['type' => 'integer']],
+            ],
+        ]],
+    ];
+    $cases = [
+        [['name' => 'id', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'array', 'items' => ['type' => 'string']]], 'path'],
+        [['name' => 'X-Data', 'in' => 'header', 'schema' => ['type' => 'object', 'properties' => ['id' => ['type' => 'integer']]]], 'header'],
+        [['name' => 'filter', 'in' => 'query', 'schema' => ['type' => 'object', 'properties' => ['id' => ['type' => 'integer']]]], 'query'],
+        [['name' => 'filter', 'in' => 'query', 'schema' => ['$ref' => '#/components/schemas/ObjectAlias']], 'query'],
+        [['name' => 'tags', 'in' => 'query', 'schema' => ['type' => 'array', 'items' => ['type' => 'array', 'items' => ['type' => 'string']]]], 'query'],
+        [['name' => 'tags', 'in' => 'query', 'schema' => ['type' => 'array']], 'query'],
+    ];
+    foreach ($cases as [$parameter, $location]) {
+        $document = $base;
+        $document['paths']['/things']['get']['parameters'] = [$parameter];
+        $error = assertThrows(\InvalidArgumentException::class, static function () use ($document): void {
+            (new TypeScriptHttpClientGenerator())->generate($document);
+        });
+        assertContains($location, $error->getMessage());
+    }
 });

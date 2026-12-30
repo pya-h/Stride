@@ -1,0 +1,34 @@
+{
+    "name": "stride/example-queue",
+    "description": "Optional stride/queue package with a PDO database queue driver",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "stride/framework": "^1.0",
+        "stride/queue": "^1.0",
+        "stride/db": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Example\\Queue\\": "app/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "repositories": [
+        {
+            "type": "path",
+            "url": "../../"
+        },
+        {
+            "type": "path",
+            "url": "../../packages/db"
+        },
+        {
+            "type": "path",
+            "url": "../../packages/queue"
+        }
+    ]
+}

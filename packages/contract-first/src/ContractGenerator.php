@@ -42,6 +42,12 @@ final class ContractGenerator
         /** @var array<string, string> $classMap component schema name => DTO class */
         $classMap = [];
         $usedClasses = [];
+        foreach ([
+            'ContractController', 'ContractModule',
+            'Body', 'Controller', 'Delete', 'Get', 'Header', 'Patch', 'Post', 'Put', 'Query', 'Returns', 'Request',
+        ] as $reservedClass) {
+            $usedClasses[strtolower($reservedClass)] = true;
+        }
         foreach ($namedSchemas as $name => $schema) {
             if (isset($schema['$ref']) || !$this->isDtoSchema($schema)) {
                 continue;
@@ -123,7 +129,9 @@ final class ContractGenerator
         $toArray = [];
         foreach ($entries as $entry) {
             /** @var array{json: string, php: string, info: array<string, mixed>, required: bool} $entry */
-            $raw = '$data[' . var_export($entry['json'], true) . ']';
+            $raw = $entry['required']
+                ? '$data[' . var_export($entry['json'], true) . ']'
+                : '($data[' . var_export($entry['json'], true) . '] ?? null)';
             $nullable = !$entry['required'] || (bool) $entry['info']['nullable'];
             $fromArray[] = '            ' . $entry['php'] . ': '
                 . $this->fromArrayExpression($entry['info'], $raw, $nullable) . ',';
@@ -506,6 +514,16 @@ final class ContractGenerator
                 : null;
             if ($schema !== null) {
                 $this->validateSchema($schema, $document, $context . ' response ' . $statusText);
+            }
+            if (in_array($statusCode, [204, 205, 304], true)) {
+                return [
+                    'status' => $statusCode,
+                    'annotate' => true,
+                    'php' => 'void',
+                    'body' => '',
+                ];
+            }
+            if ($schema !== null) {
                 $info = $this->typeInfo($schema, $document, $classMap);
                 if ($info['kind'] === 'dto') {
                     return [
@@ -528,15 +546,6 @@ final class ContractGenerator
                     'annotate' => true,
                     'php' => $this->declarationType($info, (bool) $info['nullable']),
                     'body' => $this->placeholderReturn($info, $this->declarationType($info, (bool) $info['nullable'])),
-                ];
-            }
-            $statusCode = $statusCode === 200 ? 200 : $statusCode;
-            if ($statusCode === 204) {
-                return [
-                    'status' => 204,
-                    'annotate' => true,
-                    'php' => 'void',
-                    'body' => '',
                 ];
             }
 

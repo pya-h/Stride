@@ -1309,6 +1309,14 @@ final class Compiler
                     'a bodyless response has no JSON contract',
                 );
             }
+            if ($contract->contentType !== null) {
+                $this->diagnostics->error(
+                    'response status ' . $contract->status . ' cannot declare a content type',
+                    $file,
+                    $line,
+                    'a bodyless response has no content',
+                );
+            }
             if ($declared !== null && !in_array($declared, ['null', 'void', 'never'], true) && !is_a($declared, \Stride\Http\Response::class, true)) {
                 $this->diagnostics->error(
                     'response status ' . $contract->status . ' has no body but the handler declares ' . $route->returnType,

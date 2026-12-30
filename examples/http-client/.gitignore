@@ -1,3 +1,5 @@
 /var/
 /.stride/
 /generated/
+/frontend-typescript/generated/
+/frontend-typescript/dist/generated/

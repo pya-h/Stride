@@ -118,7 +118,9 @@ final class HttpClientGenerator
         $array = [];
         foreach ($entries as $entry) {
             /** @var array{json: string, php: string, info: array<string, mixed>, required: bool} $entry */
-            $raw = '$data[' . var_export($entry['json'], true) . ']';
+            $raw = $entry['required']
+                ? '$data[' . var_export($entry['json'], true) . ']'
+                : '($data[' . var_export($entry['json'], true) . '] ?? null)';
             $nullable = !$entry['required'] || (bool) $entry['info']['nullable'];
             $converted = $this->fromArrayExpression($entry['info'], $raw, $nullable);
             $assignments[] = '            ' . $entry['php'] . ': ' . $converted . ',';

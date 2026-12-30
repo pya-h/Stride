@@ -15,6 +15,9 @@ use Stride\Queue\Drivers\DatabaseQueueDriver;
 use Stride\Queue\Drivers\InMemoryQueueDriver;
 use Stride\Queue\JobCatalog;
 use Stride\Queue\Queue;
+use Stride\Queue\QueueDriver;
+use Stride\Queue\QueueLeaseException;
+use Stride\Queue\QueueMessage;
 use Stride\Queue\QueuePayloadException;
 use Stride\Queue\QueueWorker;
 use Stride\Queue\QueueWorkResult;
@@ -98,6 +101,34 @@ final readonly class QueueTestUnregisteredDependency
     public function __construct() {}
 
     public function handle(QueueTestMailer $mailer): void {}
+}
+
+
+final class QueueTestLeaseDriver implements QueueDriver
+{
+    public function __construct(private readonly QueueMessage $message) {}
+
+    public function enqueue(string $id, string $queue, string $job, string $payload, int $availableAt): void {}
+
+    public function reserve(string $queue, string $worker, int $leaseSeconds): QueueMessage
+    {
+        return $this->message;
+    }
+
+    public function acknowledge(string $id, string $worker): void
+    {
+        throw new QueueLeaseException('queue lease was stolen');
+    }
+
+    public function release(string $id, string $worker, int $availableAt, string $error): void
+    {
+        throw new QueueLeaseException('queue lease was stolen');
+    }
+
+    public function fail(string $id, string $worker, int $failedAt, string $error): void
+    {
+        throw new QueueLeaseException('queue lease was stolen');
+    }
 }
 
 function queueTestCatalog(): JobCatalog
@@ -298,4 +329,41 @@ PHP,
     assertSame($service, $app->resolveService($service)::class);
     assertTrue($app->resolveService(\Stride\Config\Config::class) instanceof \Stride\Config\Config);
     assertThrows(\InvalidArgumentException::class, static fn () => $app->resolveService('Unknown\\Service'));
+});
+
+test('queue worker reports stale leases from acknowledge, release and fail without throwing', function (): void {
+    $catalog = queueTestCatalog();
+
+    $processed = new QueueWorker(
+        new QueueTestLeaseDriver(new QueueMessage('job-ack', 'mail', QueueTestEmpty::class, '{}', 1)),
+        $catalog,
+        static fn (string $type): object => throw new \InvalidArgumentException('unexpected service'),
+    )->runOnce('mail', 'worker-a');
+    assertSame('stale', $processed?->outcome);
+    assertSame('job-ack', $processed?->id);
+    assertTrue(str_contains((string) $processed?->error, 'queue lease was stolen'));
+
+    $mailer = new QueueTestMailer();
+    $mailer->failuresRemaining = 1;
+    $released = new QueueWorker(
+        new QueueTestLeaseDriver(new QueueMessage(
+            'job-release',
+            'mail',
+            QueueTestSendMail::class,
+            '{"userId":7,"details":{"region":"us-east"},"status":"ready","sendAt":{"__stride_datetime":1,"value":"2026-01-02T03:04:05.000000+00:00","timezone":"UTC"},"labels":[]}',
+            1,
+        )),
+        $catalog,
+        static fn (string $type): object => $mailer,
+    )->runOnce('mail', 'worker-a');
+    assertSame('stale', $released?->outcome);
+    assertSame('job-release', $released?->id);
+
+    $failed = new QueueWorker(
+        new QueueTestLeaseDriver(new QueueMessage('job-fail', 'mail', 'App\\UnknownJob', '{}', 1)),
+        $catalog,
+        static fn (string $type): object => throw new \InvalidArgumentException('unexpected service'),
+    )->runOnce('mail', 'worker-a');
+    assertSame('stale', $failed?->outcome);
+    assertSame('job-fail', $failed?->id);
 });

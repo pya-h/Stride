@@ -577,3 +577,18 @@ test('stride new resolves symlinked target directories', function (): void {
     assertTrue(!str_starts_with($repositoryUrl, '/'), 'path repository must be relative, got: ' . $repositoryUrl);
     assertSame(realpath(repositoryRoot()), realpath($target . '/' . $repositoryUrl));
 });
+
+test('stride contract:generate reports generator validation errors cleanly', function (): void {
+    $root = project('cli-contract-generate', [], [
+        'cli' => ['providers' => [\Stride\ContractFirst\ContractFirstCommandProvider::class]],
+    ]);
+    writeFiles($root, [
+        'contract.json' => '{"openapi":"3.1.0","paths":{},"components":{"schemas":{"Bad":{"oneOf":[{"type":"string"},{"type":"integer"}]}}}}',
+    ]);
+
+    $result = stride(['contract:generate', '--root', $root, '--openapi', 'contract.json', '--namespace', 'App\\Contract']);
+    assertSame(1, $result['code']);
+    assertContains("error: unsupported contract schema construct 'oneOf'", $result['stderr']);
+    assertFalse(str_contains($result['stderr'], 'Stack trace'));
+    assertFalse(is_dir($root . '/app/Contract'));
+});

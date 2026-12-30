@@ -1143,6 +1143,16 @@ stride queue:work --queue mail --once</code></pre>
           </article>
           <article class="idea">
             <div class="idea__head">
+              <h3><span class="idea__num">05-2</span> Service scheduling with #[Every]</h3>
+              <span class="pill">Size L</span>
+              <span class="pill pill--accent">Implemented: PHP CLI worker + database store</span>
+            </div>
+            <p><strong>Status.</strong> Compile-time validated <code>#[Every]</code> duration and calendar schedules are emitted into the generated application and invoked through the worker-scoped provider graph by <code>stride schedule:work</code>. Duration and calendar expressions, timezone selection, run context, serial execution and graceful stop handling are implemented. The optional <code>stride/db</code> store adds per-schedule session advisory locks (MySQL/PostgreSQL), durable run history and opt-in retries; SQLite remains host-local.</p>
+            <p><strong>Remaining.</strong> Missed-run replay, configurable shutdown grace and hosting scheduled PHP methods from the Rust HTTP loop are not implemented.</p>
+            <p><strong>Effect.</strong> Periodic application work runs without cron entries or separate worker processes.</p>
+          </article>
+          <article class="idea">
+            <div class="idea__head">
               <h3><span class="idea__num">06</span> Auth and session package with a compiled policy graph</h3>
               <span class="pill">Size L</span>
               <span class="pill">Planned</span>

@@ -104,8 +104,8 @@ final class DatabaseQueueDriver implements QueueDriver
 
             $message = $this->database->fetchOne(
                 'SELECT id, queue_name, job_type, payload, attempts FROM ' . $this->tableSql()
-                . ' WHERE id = ? AND reserved_by = ?',
-                [$id, $worker],
+                . ' WHERE id = ? AND reserved_by = ? AND reserved_until = ?',
+                [$id, $worker, $reservedUntil],
             );
             if ($message === null) {
                 throw new RuntimeException('Claimed queue message could not be read: ' . $id);

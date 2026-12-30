@@ -8,6 +8,9 @@ parameters:
         - packages/cache/src
         - packages/log/src
         - packages/orm/src
+        - packages/queue/src
+        - packages/http-client/src
+        - packages/contract-first/src
     excludePaths:
         analyse:
             - tests/Fixtures
