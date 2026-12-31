@@ -9,6 +9,7 @@ use Stride\ContractFirst\ContractGenerator;
 use function Stride\Tests\assertContains;
 use function Stride\Tests\assertMatches;
 use function Stride\Tests\assertSame;
+use function Stride\Tests\assertThrows;
 use function Stride\Tests\assertTrue;
 use function Stride\Tests\tempDirectory;
 use function Stride\Tests\test;
@@ -302,6 +303,39 @@ test('contract-first: verifier matches JSON media types with parameters and vend
     assertSame([], $drift);
 });
 
+test('contract-first: verifier compares request-body requiredness and JSON media support', function (): void {
+    $schema = ['type' => 'object'];
+    $contract = [
+        'openapi' => '3.1.0',
+        'paths' => ['/things' => ['post' => [
+            'requestBody' => [
+                'required' => true,
+                'content' => ['application/json' => ['schema' => $schema]],
+            ],
+        ]]],
+    ];
+    $implementation = [
+        'openapi' => '3.1.0',
+        'paths' => ['/things' => ['post' => [
+            'requestBody' => [
+                'required' => false,
+                'content' => ['application/json' => ['schema' => $schema]],
+            ],
+        ]]],
+    ];
+
+    $provider = new ContractFirstCommandProvider();
+    $method = new ReflectionMethod($provider, 'contractDrift');
+    $drift = $method->invoke($provider, $contract, $implementation['paths'], $implementation);
+    assertContains('request body requiredness differs', implode("\n", $drift));
+
+    $implementation['paths']['/things']['post']['requestBody']['content'] = [
+        'application/xml' => ['schema' => $schema],
+    ];
+    $drift = $method->invoke($provider, $contract, $implementation['paths'], $implementation);
+    assertContains('request body media type differs', implode("\n", $drift));
+});
+
 test('contract-first: wildcard 2XX responses round-trip with concrete generated responses', function (): void {
     $user = [
         'type' => 'object',
@@ -372,4 +406,21 @@ test('contract-first: bodyless response statuses generate void handlers and igno
     $provider = new ContractFirstCommandProvider();
     $method = new ReflectionMethod($provider, 'contractDrift');
     assertSame([], $method->invoke($provider, $contract, $implementation['paths'], $implementation));
+});
+
+test('contract-first: generator rejects operations with multiple successful responses', function (): void {
+    $document = [
+        'openapi' => '3.1.0',
+        'paths' => ['/users' => ['get' => [
+            'responses' => [
+                '204' => ['description' => 'no content'],
+                '200' => ['description' => 'users', 'content' => ['application/json' => ['schema' => ['type' => 'object']]]],
+            ],
+        ]]],
+    ];
+
+    $error = assertThrows(\InvalidArgumentException::class, static function () use ($document): void {
+        (new ContractGenerator())->generate($document, 'App\\Contract');
+    });
+    assertContains('multiple successful responses', $error->getMessage());
 });

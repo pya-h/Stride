@@ -21,23 +21,24 @@ spl_autoload_register(static function (string $class): void {
         return;
     }
     $package = strtolower((string) array_shift($parts));
-    $packageDir = null;
-    $packagesRoot = dirname(__DIR__) . '/packages';
-    if (is_dir($packagesRoot)) {
-        $entries = @scandir($packagesRoot);
-        if ($entries !== false) {
-            foreach ($entries as $entry) {
-                if ($entry === '.' || $entry === '..') {
-                    continue;
-                }
-                if (str_replace('-', '', strtolower($entry)) === str_replace('-', '', $package)) {
-                    $packageDir = $packagesRoot . '/' . $entry;
-
-                    break;
+    static $packageDirectories = null;
+    if ($packageDirectories === null) {
+        $packageDirectories = [];
+        $packagesRoot = dirname(__DIR__) . '/packages';
+        if (is_dir($packagesRoot)) {
+            $entries = @scandir($packagesRoot);
+            if ($entries !== false) {
+                foreach ($entries as $entry) {
+                    if ($entry === '.' || $entry === '..') {
+                        continue;
+                    }
+                    $key = str_replace('-', '', strtolower($entry));
+                    $packageDirectories[$key] ??= $packagesRoot . '/' . $entry;
                 }
             }
         }
     }
+    $packageDir = $packageDirectories[str_replace('-', '', $package)] ?? null;
     if ($packageDir !== null) {
         $packageFile = $packageDir . '/src/' . implode('/', $parts) . '.php';
         if (is_file($packageFile)) {

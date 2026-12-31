@@ -87,10 +87,10 @@ final class QueueMetadataGenerator implements Generator
             }
         }
 
-        $handle = $job->getMethod('handle');
-        if (!$handle instanceof \ReflectionMethod) {
+        if (!$job->hasMethod('handle')) {
             throw new RuntimeException('job class must define a handle() method');
         }
+        $handle = $job->getMethod('handle');
         $returnType = $handle->getReturnType();
         if (!$handle->isPublic() || $handle->isStatic() || $handle->isAbstract()
             || !$returnType instanceof ReflectionNamedType || $returnType->getName() !== 'void') {

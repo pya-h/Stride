@@ -236,14 +236,21 @@ final class ContractFirstCommandProvider implements CommandProvider
             }
         }
 
-        $contractRequest = $this->requestSchema($contractOperation, $contract);
-        $implementationRequest = $this->requestSchema($implementationOperation, $implementation);
+        $contractRequest = $this->requestBodySignature($contractOperation, $contract);
+        $implementationRequest = $this->requestBodySignature($implementationOperation, $implementation);
         if ($contractRequest !== null && $implementationRequest === null) {
             $drift[] = "{$route}: missing implementation request body";
         } elseif ($contractRequest === null && $implementationRequest !== null) {
             $drift[] = "{$route}: implementation request body is absent from contract";
-        } elseif ($contractRequest !== null && $implementationRequest !== null && $contractRequest !== $implementationRequest) {
-            $drift[] = "{$route}: request body schema differs";
+        } elseif ($contractRequest !== null && $implementationRequest !== null) {
+            if ($contractRequest['required'] !== $implementationRequest['required']) {
+                $drift[] = "{$route}: request body requiredness differs";
+            }
+            if ($contractRequest['json'] !== $implementationRequest['json']) {
+                $drift[] = "{$route}: request body media type differs";
+            } elseif ($contractRequest['json'] && $contractRequest['schema'] !== $implementationRequest['schema']) {
+                $drift[] = "{$route}: request body schema differs";
+            }
         }
 
         $contractResponses = is_array($contractOperation['responses'] ?? null) ? $contractOperation['responses'] : [];
@@ -487,9 +494,9 @@ final class ContractFirstCommandProvider implements CommandProvider
     /**
      * @param array<string, mixed> $operation
      * @param array<string, mixed> $document
-     * @return array<string, mixed>|null
+     * @return array{required: bool, json: bool, schema: array<string, mixed>|null}|null
      */
-    private function requestSchema(array $operation, array $document): ?array
+    private function requestBodySignature(array $operation, array $document): ?array
     {
         $requestBody = $operation['requestBody'] ?? null;
         if (!is_array($requestBody)) {
@@ -510,12 +517,15 @@ final class ContractFirstCommandProvider implements CommandProvider
             $requestBody = $target;
         }
         $content = $requestBody['content'] ?? null;
-        if (!is_array($content)) {
-            return null;
-        }
+        $content = is_array($content) ? $content : [];
         $schema = $this->jsonSchema($content);
+        $json = $this->hasJsonContent($content);
 
-        return $schema === null ? null : $this->canonicalSchema($schema, $document);
+        return [
+            'required' => (bool) ($requestBody['required'] ?? false),
+            'json' => $json,
+            'schema' => $schema === null ? null : $this->canonicalSchema($schema, $document),
+        ];
     }
 
     /**
@@ -561,6 +571,22 @@ final class ContractFirstCommandProvider implements CommandProvider
         }
 
         return $selected['schema'];
+    }
+
+    /** @param array<string, mixed> $content */
+    private function hasJsonContent(array $content): bool
+    {
+        foreach (array_keys($content) as $mediaType) {
+            if (!is_string($mediaType)) {
+                continue;
+            }
+            $base = strtolower(trim(explode(';', $mediaType, 2)[0]));
+            if ($base === 'application/json' || str_ends_with($base, '+json')) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

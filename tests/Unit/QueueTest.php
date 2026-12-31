@@ -103,6 +103,9 @@ final readonly class QueueTestUnregisteredDependency
     public function handle(QueueTestMailer $mailer): void {}
 }
 
+#[Job]
+final readonly class QueueTestMissingHandle {}
+
 
 final class QueueTestLeaseDriver implements QueueDriver
 {
@@ -216,6 +219,7 @@ test('queue metadata generator rejects unserialisable payload fields and unregis
         discovered: [
             new DiscoveredClass(QueueTestUnserialisable::class, __FILE__, __LINE__, 'class'),
             new DiscoveredClass(QueueTestUnregisteredDependency::class, __FILE__, __LINE__, 'class'),
+            new DiscoveredClass(QueueTestMissingHandle::class, __FILE__, __LINE__, 'class'),
         ],
         diagnostics: $diagnostics,
     ));
@@ -224,6 +228,7 @@ test('queue metadata generator rejects unserialisable payload fields and unregis
     $messages = array_map(static fn ($diagnostic): string => $diagnostic->message, $diagnostics->all());
     assertTrue(str_contains(implode("\n", $messages), 'closures cannot be serialized'));
     assertTrue(str_contains(implode("\n", $messages), 'dependency is not worker-scoped or registered'));
+    assertTrue(str_contains(implode("\n", $messages), 'job class must define a handle() method'));
 });
 
 test('queue worker retries failures and marks exhausted messages failed', function (): void {

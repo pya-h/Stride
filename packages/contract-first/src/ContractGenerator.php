@@ -486,6 +486,18 @@ final class ContractGenerator
     private function responseContract(array $operation, array $document, array $classMap, string $context): array
     {
         $responses = is_array($operation['responses'] ?? null) ? $operation['responses'] : [];
+        $successfulResponses = 0;
+        foreach (array_keys($responses) as $status) {
+            if (preg_match('/^2(?:[0-9]{2}|xx)$/i', (string) $status) === 1) {
+                $successfulResponses++;
+            }
+        }
+        if ($successfulResponses > 1) {
+            throw new InvalidArgumentException(
+                "multiple successful responses are not supported by generated controllers in {$context}",
+            );
+        }
+
         foreach ($responses as $status => $response) {
             $statusText = (string) $status;
             if (preg_match('/^2(?:[0-9]{2}|xx)$/i', $statusText) !== 1) {
