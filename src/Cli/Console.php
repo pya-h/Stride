@@ -26,7 +26,7 @@ use Stride\Version\Version;
 use Throwable;
 
 /**
- * @phpstan-type CliOptions array{command: ?string, argument: ?string, root: ?string, check: bool, json: bool, boot: bool, force: bool, incremental: bool, once: bool, engine: ?string, runtime: ?string, host: string, port: int, workers: int, task_workers: ?int, max_coroutines: ?int, max_requests: ?int, output: ?string, path: ?string, array: bool, openapi: ?string, namespace: ?string, target: ?string, mode: ?string, queue: string, sleep: int, max_jobs: ?int, lease: int, error: ?string}
+ * @phpstan-type CliOptions array{command: ?string, argument: ?string, root: ?string, check: bool, json: bool, boot: bool, force: bool, incremental: bool, once: bool, engine: ?string, runtime: ?string, host: string, port: int, workers: int, task_workers: ?int, max_coroutines: ?int, max_requests: ?int, output: ?string, path: ?string, array: bool, openapi: ?string, namespace: ?string, target: ?string, mode: ?string, queue: string, sleep: int, max_jobs: ?int, lease: int, concurrency: int, error: ?string}
  */
 final class Console
 {
@@ -158,6 +158,7 @@ final class Console
             'sleep' => 1,
             'max_jobs' => null,
             'lease' => 60,
+            'concurrency' => 1,
             'error' => null,
         ];
 
@@ -196,7 +197,7 @@ final class Console
                 $result['command'] = 'help';
                 continue;
             }
-            if ($arg === '--root' || $arg === '--engine' || $arg === '--runtime' || $arg === '--host' || $arg === '--port' || $arg === '--workers' || $arg === '--task-workers' || $arg === '--max-coroutines' || $arg === '--max-requests' || $arg === '--output' || $arg === '--out' || $arg === '--path' || $arg === '--openapi' || $arg === '--namespace' || $arg === '--target' || $arg === '--mode' || $arg === '--queue' || $arg === '--sleep' || $arg === '--max-jobs' || $arg === '--lease') {
+            if ($arg === '--root' || $arg === '--engine' || $arg === '--runtime' || $arg === '--host' || $arg === '--port' || $arg === '--workers' || $arg === '--task-workers' || $arg === '--max-coroutines' || $arg === '--max-requests' || $arg === '--output' || $arg === '--out' || $arg === '--path' || $arg === '--openapi' || $arg === '--namespace' || $arg === '--target' || $arg === '--mode' || $arg === '--queue' || $arg === '--sleep' || $arg === '--max-jobs' || $arg === '--lease' || $arg === '--concurrency') {
                 if (!isset($args[$i + 1])) {
                     $result['error'] = $arg . ' needs a value';
 
@@ -258,6 +259,9 @@ final class Console
         }
         if ($result['lease'] < 1) {
             $result['error'] = 'lease must be at least 1 second';
+        }
+        if ($result['concurrency'] < 1) {
+            $result['error'] = 'concurrency must be at least 1';
         }
 
         return $result;
@@ -326,6 +330,9 @@ final class Console
                 break;
             case 'lease':
                 $result['lease'] = (int) $value;
+                break;
+            case 'concurrency':
+                $result['concurrency'] = (int) $value;
                 break;
             default:
                 $result['error'] = 'unknown option --' . $name;
@@ -2056,6 +2063,7 @@ final class Console
           --once            With queue:work: process at most one available job
           --queue <name>    With queue:work: queue name (default: default)
           --max-jobs <n>    With queue:work: stop after n jobs
+          --concurrency <n> With queue:work: concurrent coroutine slots (default: 1)
           --sleep <seconds> With queue:work: idle polling delay (default: 1)
           --lease <seconds> With queue:work: job visibility lease (default: 60)
         TEXT;

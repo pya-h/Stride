@@ -90,10 +90,12 @@ final class QueueCommandProvider implements CommandProvider
         $sleep = $options['sleep'] ?? 1;
         $maxJobs = $options['max_jobs'] ?? null;
         $lease = $options['lease'] ?? 60;
+        $concurrency = $options['concurrency'] ?? 1;
         $once = ($options['once'] ?? false) === true;
         if (!is_string($queue) || $queue === '' || !is_int($sleep) || $sleep < 1
             || ($maxJobs !== null && (!is_int($maxJobs) || $maxJobs < 1))
-            || !is_int($lease) || $lease < 1) {
+            || !is_int($lease) || $lease < 1
+            || !is_int($concurrency) || $concurrency < 1) {
             fwrite(STDERR, "error: invalid queue worker options\n");
 
             return 2;
@@ -103,27 +105,86 @@ final class QueueCommandProvider implements CommandProvider
         $running = true;
         self::installSignalHandlers($running);
         $processed = 0;
-        while ($running) {
-            $result = $worker->runOnce($queue, $workerId, $lease);
-            if ($result === null) {
-                if ($once) {
+
+        $isAsync = class_exists(\Stride\Async\Async::class, false) && \Stride\Async\Async::isAsync();
+        if ($concurrency > 1 && !$isAsync) {
+            fwrite(STDERR, "warning: --concurrency={$concurrency} requires an active async runtime; running sequentially\n");
+            $concurrency = 1;
+        }
+
+        if ($concurrency > 1) {
+            $processed = self::runConcurrent($worker, $queue, $workerId, $lease, $sleep, $maxJobs, $once, $concurrency, $running);
+        } else {
+            while ($running) {
+                $result = $worker->runOnce($queue, $workerId, $lease);
+                if ($result === null) {
+                    if ($once) {
+                        break;
+                    }
+                    sleep($sleep);
+
+                    continue;
+                }
+                $processed++;
+                if ($result->outcome !== 'processed') {
+                    fwrite(STDERR, $result->outcome . ' job ' . $result->id . ': ' . $result->error . "\n");
+                }
+                if ($once || ($maxJobs !== null && $processed >= $maxJobs)) {
                     break;
                 }
-                sleep($sleep);
-
-                continue;
-            }
-            $processed++;
-            if ($result->outcome !== 'processed') {
-                fwrite(STDERR, $result->outcome . ' job ' . $result->id . ': ' . $result->error . "\n");
-            }
-            if ($once || ($maxJobs !== null && $processed >= $maxJobs)) {
-                break;
             }
         }
         echo 'processed: ' . $processed . "\n";
 
         return 0;
+    }
+
+    private static function runConcurrent(
+        QueueWorker $worker,
+        string $queue,
+        string $workerId,
+        int $lease,
+        int $sleep,
+        ?int $maxJobs,
+        bool $once,
+        int $concurrency,
+        bool &$running,
+    ): int {
+        $processed = 0;
+        $slots = [];
+        for ($slot = 0; $slot < $concurrency; $slot++) {
+            $slots[] = static function () use ($worker, $queue, $workerId, $slot, $lease, $sleep, $maxJobs, $once, &$running, &$processed): void {
+                $slotId = $workerId . '-c' . $slot;
+                try {
+                    while ($running) {
+                        if ($maxJobs !== null && $processed >= $maxJobs) {
+                            break;
+                        }
+                        $result = $worker->runOnce($queue, $slotId, $lease);
+                        if ($result === null) {
+                            if ($once) {
+                                break;
+                            }
+                            \Stride\Async\Async::sleep((float) $sleep);
+                            continue;
+                        }
+                        $processed++;
+                        if ($result->outcome !== 'processed') {
+                            fwrite(STDERR, $result->outcome . ' job ' . $result->id . ': ' . $result->error . "\n");
+                        }
+                        if ($once || ($maxJobs !== null && $processed >= $maxJobs)) {
+                            break;
+                        }
+                    }
+                } finally {
+                    \Stride\Async\Context::clear();
+                }
+            };
+        }
+
+        \Stride\Async\Async::all($slots);
+
+        return $processed;
     }
 
     private static function installSignalHandlers(bool &$running): void

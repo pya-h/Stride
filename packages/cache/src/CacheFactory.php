@@ -30,6 +30,14 @@ final class CacheFactory
                     throw new \RuntimeException('The redis extension is required for the redis cache driver.');
                 }
 
+                $poolEnabled = $config->get('cache.pool.enabled', true) !== false;
+                if ($poolEnabled
+                    && class_exists(\Stride\Async\Async::class, false)
+                    && \Stride\Async\Async::isAsync()
+                    && class_exists('Stride\\Async\\Cache\\PooledRedisCache')) {
+                    return \Stride\Async\Cache\PooledRedisCache::fromConfig($config);
+                }
+
                 return new RedisCache(self::redisClient($config), $config->string('cache.prefix', 'stride:'));
             default:
                 throw new \InvalidArgumentException("Unknown cache driver: {$driver}");

@@ -539,11 +539,38 @@ final class Repository
     private function loadRelations(array $entities, array $rows, array $with): void
     {
         $relations = $this->metadata['relations'] ?? [];
+        $resolved = [];
         foreach ($with as $name) {
             $relation = $relations[$name] ?? null;
             if (!is_array($relation)) {
                 throw new OrmException('Unknown relation \'' . $name . '\' on ' . $this->entityClass);
             }
+            $resolved[$name] = $relation;
+        }
+
+        $inTransaction = method_exists($this->db, 'inTransaction') && $this->db->inTransaction();
+        $canFanOut = count($resolved) > 1
+            && !$inTransaction
+            && class_exists(\Stride\Async\Async::class, false)
+            && \Stride\Async\Async::isAsync();
+
+        if ($canFanOut) {
+            $tasks = [];
+            foreach ($resolved as $name => $relation) {
+                $tasks[$name] = function () use ($entities, $rows, $name, $relation): void {
+                    if ($relation['kind'] === 'manyToOne') {
+                        $this->loadManyToOne($entities, $rows, $name, $relation);
+                    } elseif ($relation['kind'] === 'oneToMany') {
+                        $this->loadOneToMany($entities, $name, $relation);
+                    }
+                };
+            }
+            \Stride\Async\Async::all($tasks);
+
+            return;
+        }
+
+        foreach ($resolved as $name => $relation) {
             if ($relation['kind'] === 'manyToOne') {
                 $this->loadManyToOne($entities, $rows, $name, $relation);
             } elseif ($relation['kind'] === 'oneToMany') {
