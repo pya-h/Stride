@@ -63,6 +63,29 @@ final class PdoDatabase implements Database
         return $self;
     }
 
+    public function driverName(): string
+    {
+        if ($this->pdo instanceof PDO) {
+            $driver = $this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+
+            return is_string($driver) ? strtolower($driver) : '';
+        }
+
+        // parse the DSN scheme prefix so dialect selection never triggers a lazy connect
+        $dsn = $this->config->dsn;
+        $colon = strpos($dsn, ':');
+        if ($colon !== false && $colon > 0) {
+            $scheme = strtolower(trim(substr($dsn, 0, $colon)));
+            if ($scheme !== '' && $scheme !== 'uri') {
+                return $scheme;
+            }
+        }
+
+        $driver = $this->connection()->getAttribute(PDO::ATTR_DRIVER_NAME);
+
+        return is_string($driver) ? strtolower($driver) : '';
+    }
+
     public function connection(): PDO
     {
         if ($this->pdo instanceof PDO) {

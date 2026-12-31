@@ -244,6 +244,18 @@ final class Application
             $response = $this->kernel->renderError($error, $request);
         }
 
+        // avoid autoloading async classes on sync routes that never touch them
+        if (class_exists(\Stride\Async\SyncRuntime::class, false) && \Stride\Async\SyncRuntime::hasPendingDefers()) {
+            try {
+                \Stride\Async\SyncRuntime::flushPendingDefers();
+            } catch (Throwable $error) {
+                $response = $this->kernel->renderError($error, $request);
+            }
+        }
+        if (class_exists(\Stride\Async\Context::class, false) && \Stride\Async\Context::hasAny()) {
+            \Stride\Async\Context::clear();
+        }
+
         return $request->method === 'HEAD' ? $this->suppressHead($request, $response) : $response;
     }
 

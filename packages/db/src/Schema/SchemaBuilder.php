@@ -22,9 +22,7 @@ final class SchemaBuilder
 
     public static function forDatabase(Database $db): self
     {
-        $driver = (string) $db->connection()->getAttribute(\PDO::ATTR_DRIVER_NAME);
-
-        return new self($db, self::dialectForDriver($driver));
+        return new self($db, self::dialectForDriver($db->driverName()));
     }
 
     public static function dialectForDriver(string $driver): Dialect

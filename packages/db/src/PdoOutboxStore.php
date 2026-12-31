@@ -201,8 +201,7 @@ final class PdoOutboxStore implements OutboxStore
 
     private function ensureIndex(): void
     {
-        $driver = $this->database->connection()->getAttribute(\PDO::ATTR_DRIVER_NAME);
-        $driver = is_string($driver) ? $driver : '';
+        $driver = $this->database->driverName();
         $index = 'stride_outbox_claim_idx';
         $exists = match ($driver) {
             'sqlite' => $this->database->fetchOne(

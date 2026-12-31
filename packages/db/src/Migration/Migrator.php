@@ -113,8 +113,7 @@ final class Migrator
 
     private function ensureTable(): void
     {
-        $driver = $this->db->connection()->getAttribute(\PDO::ATTR_DRIVER_NAME);
-        $id = match (is_string($driver) ? $driver : '') {
+        $id = match ($this->db->driverName()) {
             'pgsql' => 'id SERIAL PRIMARY KEY',
             'mysql' => 'id INTEGER PRIMARY KEY AUTO_INCREMENT',
             default => 'id INTEGER PRIMARY KEY AUTOINCREMENT',

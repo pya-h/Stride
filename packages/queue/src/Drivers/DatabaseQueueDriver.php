@@ -211,12 +211,7 @@ final class DatabaseQueueDriver implements QueueDriver
 
     private function driverName(): string
     {
-        if ($this->driver === null) {
-            $driver = $this->database->connection()->getAttribute(PDO::ATTR_DRIVER_NAME);
-            $this->driver = is_string($driver) ? $driver : '';
-        }
-
-        return $this->driver;
+        return $this->driver ??= $this->database->driverName();
     }
 
     /** @param array<string, mixed> $row */

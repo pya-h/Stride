@@ -12,7 +12,7 @@ final class SchemaInspectors
 {
     public static function forDatabase(Database $db): SchemaInspector
     {
-        $driver = (string) $db->connection()->getAttribute(\PDO::ATTR_DRIVER_NAME);
+        $driver = $db->driverName();
 
         return match ($driver) {
             'sqlite' => new SqliteSchemaInspector(),
@@ -28,7 +28,7 @@ final class SchemaInspectors
     public static function dialectName(Database $db): string
     {
         return SchemaBuilder::dialectForDriver(
-            (string) $db->connection()->getAttribute(\PDO::ATTR_DRIVER_NAME),
+            $db->driverName(),
         )->name();
     }
 }

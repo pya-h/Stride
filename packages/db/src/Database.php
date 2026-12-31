@@ -53,6 +53,12 @@ interface Database
     public function transaction(callable $work): mixed;
 
     /**
+     * Normalized PDO driver name (for example "sqlite", "mysql", "pgsql")
+     * without forcing a lazy connection when derivable from configuration.
+     */
+    public function driverName(): string;
+
+    /**
      * The underlying PDO connection (lazy-connect). Escape hatch.
      */
     public function connection(): \PDO;

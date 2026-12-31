@@ -391,6 +391,11 @@ final class OrmZeroRowDatabase implements \Stride\Db\Database
         return $this->inner->transaction($work);
     }
 
+    public function driverName(): string
+    {
+        return $this->inner->driverName();
+    }
+
     public function connection(): \PDO
     {
         return $this->inner->connection();

@@ -71,7 +71,7 @@ final class Repository
     private function dialect(): Dialect
     {
         return $this->dialect ??= \Stride\Db\Schema\SchemaBuilder::dialectForDriver(
-            (string) $this->db->connection()->getAttribute(\PDO::ATTR_DRIVER_NAME),
+            $this->db->driverName(),
         );
     }
 

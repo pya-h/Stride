@@ -375,9 +375,7 @@ final class PdoScheduleStore implements ScheduleStore
 
     private function driverName(): string
     {
-        $driver = $this->database->connection()->getAttribute(PDO::ATTR_DRIVER_NAME);
-
-        return is_string($driver) ? $driver : '';
+        return $this->database->driverName();
     }
 
     private static function quoteIdentifier(string $identifier, string $driver): string
