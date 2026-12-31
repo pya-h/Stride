@@ -41,6 +41,7 @@ test('server: ServerOptions validates bounds and reads server/legacy worker keys
             'task_workers' => 4,
             'max_coroutines' => 5000,
             'max_requests' => 10_000,
+            'max_rss_bytes' => 256 * 1024 * 1024,
             'max_header_bytes' => 4096,
         ],
         'worker' => ['max_header_bytes' => 8192],
@@ -49,15 +50,18 @@ test('server: ServerOptions validates bounds and reads server/legacy worker keys
     assertSame(4, $modern->taskWorkers);
     assertSame(5000, $modern->maxCoroutines);
     assertSame(10_000, $modern->maxRequests);
+    assertSame(256 * 1024 * 1024, $modern->maxRssBytes);
     assertSame(4096, $modern->maxHeaderBytes);
     assertSame(PHP_INT_MAX, $modern->toNativeOptions()['max_body_bytes']);
     assertSame(10_000, $modern->toNativeOptions()['max_requests']);
+    assertSame(256 * 1024 * 1024, $modern->toNativeOptions()['max_rss_bytes']);
 
     assertThrows(InvalidArgumentException::class, static fn () => new ServerOptions(port: 70_000));
     assertThrows(InvalidArgumentException::class, static fn () => new ServerOptions(workers: 0));
     assertThrows(InvalidArgumentException::class, static fn () => new ServerOptions(taskWorkers: -1));
     assertThrows(InvalidArgumentException::class, static fn () => new ServerOptions(maxCoroutines: 0));
     assertThrows(InvalidArgumentException::class, static fn () => new ServerOptions(maxRequests: -1));
+    assertThrows(InvalidArgumentException::class, static fn () => new ServerOptions(maxRssBytes: -1));
 
     $missingRoot = sys_get_temp_dir() . '/stride_missing_serve_' . bin2hex(random_bytes(4));
     mkdir($missingRoot, 0777, true);

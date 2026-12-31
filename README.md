@@ -275,10 +275,12 @@ its raw wrk output and original summary remain available for audit.
   prebuilt extensions for Linux/macOS × PHP 8.3/8.4/8.5 as workflow artifacts; building
   from source needs `php-config` and the PHP headers (see `ext/README.md`). Without the
   extension the `auto` engine falls back to PHP.
-- Worker mode is experimental: chunked request bodies are rejected (501), streamed
-  responses are drained buffered before writing, duplicate request headers are joined
-  with `, `, there is no TLS (terminate at a proxy), and in-memory singletons are per
-  worker process because each worker is a fork.
+- Worker mode is experimental: chunked request bodies are decoded, streamed responses
+  are drained buffered before writing, duplicate request headers are joined with `, `,
+  there is no TLS (terminate at a proxy), and in-memory singletons are per worker
+  process because each worker is a fork. `--max-requests` and `--max-rss-bytes` recycle
+  a worker cleanly between responses; `max_rss_bytes` is enforced by the native loop
+  on Linux (`/proc/self/status`).
 - Streaming (`Response::stream`/`streamFile`), SSE (`Response::sse`), conditional GET
   (`#[Cache(etag: true)]`), OpenAPI emission (`stride openapi`), auto-lazy providers,
   lazy interface proxies, CORS (`Stride\Packages\Cors`) and PSR-7/PSR-15 adapters

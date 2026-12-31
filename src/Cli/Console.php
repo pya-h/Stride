@@ -26,7 +26,7 @@ use Stride\Version\Version;
 use Throwable;
 
 /**
- * @phpstan-type CliOptions array{command: ?string, argument: ?string, root: ?string, check: bool, json: bool, boot: bool, force: bool, incremental: bool, once: bool, engine: ?string, runtime: ?string, host: string, port: int, workers: int, task_workers: ?int, max_coroutines: ?int, max_requests: ?int, output: ?string, path: ?string, array: bool, openapi: ?string, namespace: ?string, target: ?string, mode: ?string, queue: string, sleep: int, max_jobs: ?int, lease: int, concurrency: int, error: ?string}
+ * @phpstan-type CliOptions array{command: ?string, argument: ?string, root: ?string, check: bool, json: bool, boot: bool, force: bool, incremental: bool, once: bool, engine: ?string, runtime: ?string, host: string, port: int, workers: int, task_workers: ?int, max_coroutines: ?int, max_requests: ?int, max_rss_bytes: ?int, output: ?string, path: ?string, array: bool, openapi: ?string, namespace: ?string, target: ?string, mode: ?string, queue: string, sleep: int, max_jobs: ?int, lease: int, concurrency: int, error: ?string}
  */
 final class Console
 {
@@ -147,6 +147,7 @@ final class Console
             'task_workers' => null,
             'max_coroutines' => null,
             'max_requests' => null,
+            'max_rss_bytes' => null,
             'output' => null,
             'path' => null,
             'array' => false,
@@ -197,7 +198,7 @@ final class Console
                 $result['command'] = 'help';
                 continue;
             }
-            if ($arg === '--root' || $arg === '--engine' || $arg === '--runtime' || $arg === '--host' || $arg === '--port' || $arg === '--workers' || $arg === '--task-workers' || $arg === '--max-coroutines' || $arg === '--max-requests' || $arg === '--output' || $arg === '--out' || $arg === '--path' || $arg === '--openapi' || $arg === '--namespace' || $arg === '--target' || $arg === '--mode' || $arg === '--queue' || $arg === '--sleep' || $arg === '--max-jobs' || $arg === '--lease' || $arg === '--concurrency') {
+            if ($arg === '--root' || $arg === '--engine' || $arg === '--runtime' || $arg === '--host' || $arg === '--port' || $arg === '--workers' || $arg === '--task-workers' || $arg === '--max-coroutines' || $arg === '--max-requests' || $arg === '--max-rss-bytes' || $arg === '--output' || $arg === '--out' || $arg === '--path' || $arg === '--openapi' || $arg === '--namespace' || $arg === '--target' || $arg === '--mode' || $arg === '--queue' || $arg === '--sleep' || $arg === '--max-jobs' || $arg === '--lease' || $arg === '--concurrency') {
                 if (!isset($args[$i + 1])) {
                     $result['error'] = $arg . ' needs a value';
 
@@ -248,6 +249,9 @@ final class Console
         if ($result['max_requests'] !== null && $result['max_requests'] < 0) {
             $result['error'] = 'max-requests must be zero or greater';
         }
+        if ($result['max_rss_bytes'] !== null && $result['max_rss_bytes'] < 0) {
+            $result['error'] = 'max-rss-bytes must be zero or greater';
+        }
         if ($result['runtime'] !== null && !in_array($result['runtime'], \Stride\Server\ServerRuntimes::VALID_NAMES, true)) {
             $result['error'] = '--runtime must be one of: ' . implode(', ', \Stride\Server\ServerRuntimes::VALID_NAMES);
         }
@@ -297,6 +301,9 @@ final class Console
                 break;
             case 'max-requests':
                 $result['max_requests'] = (int) $value;
+                break;
+            case 'max-rss-bytes':
+                $result['max_rss_bytes'] = (int) $value;
                 break;
             case 'output':
                 $result['output'] = $value;
@@ -1458,6 +1465,7 @@ final class Console
                 taskWorkers: is_int($options['task_workers'] ?? null) ? $options['task_workers'] : null,
                 maxCoroutines: is_int($options['max_coroutines'] ?? null) ? $options['max_coroutines'] : null,
                 maxRequests: is_int($options['max_requests'] ?? null) ? $options['max_requests'] : null,
+                maxRssBytes: is_int($options['max_rss_bytes'] ?? null) ? $options['max_rss_bytes'] : null,
             );
             $configuredRuntime = $appConfig->get('server.runtime', $appConfig->get('async.runtime', 'auto'));
             $runtimeName = $requestedRuntime ?? (is_string($configuredRuntime) ? $configuredRuntime : 'auto');
@@ -2052,6 +2060,7 @@ final class Console
           --task-workers <n> With serve: offload task worker count (default: 0)
           --max-coroutines <n> With serve: max concurrent coroutines (default: 10000)
           --max-requests <n> With serve: recycle worker after n requests (0 = unlimited)
+          --max-rss-bytes <n> With serve: recycle native worker after RSS reaches n bytes (0 = unlimited)
           --output <file>   With openapi: write to file instead of stdout
           --path <file>     With env:gen: env file (default: .env)
           --out <file>      With env:gen: output file (default: config/env.php; - for stdout)

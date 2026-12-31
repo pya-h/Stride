@@ -72,8 +72,10 @@ serves keep-alive HTTP/1.1 connections on the calling thread, and returns when
 SIGTERM/SIGINT arrives. The handler receives an assoc request array (`method`,
 `target`, `path`, `query_string`, `version`, `headers`, `body`, `remote_addr`)
 and returns `[status, [[name, value], ...], body]`; see the design notes
-for the full contract and limitations (chunked bodies rejected, buffered
-responses, no TLS).
+for the full contract and limitations (buffered responses, no TLS). Options
+include `max_requests` and `max_rss_bytes` (`0` = unlimited): reaching either
+finishes the current response, closes keep-alive connections, and returns so
+`NativeServerRuntime` can respawn the worker in its slot.
 
 ```bash
 php -d extension=$PWD/ext/target/release/libstride_ext.so bin/stride serve --root skeleton --host 127.0.0.1 --port 8080 --workers 2

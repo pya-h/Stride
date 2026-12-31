@@ -238,8 +238,14 @@ test('the worker serves the skeleton with forked workers and shuts down on SIGTE
         // malformed framing is answered by the loop; the worker stays alive
         [$status] = workerOnce($port, "NOPE\r\n\r\n");
         assertSame(400, $status);
-        [$status] = workerOnce($port, "POST /users HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n");
-        assertSame(501, $status, 'chunked request bodies must be rejected, not smuggled');
+        $chunkedPayload = '{"name":"Chunked","email":"chunked@example.com","age":31}';
+        [$status, , $body] = workerOnce(
+            $port,
+            "POST /users HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+            . dechex(strlen($chunkedPayload)) . "\r\n" . $chunkedPayload . "\r\n0\r\n\r\n",
+        );
+        assertSame(201, $status, 'chunked request bodies must be decoded and dispatched');
+        assertTrue(str_contains($body, '"name":"Chunked"'));
         [$status, $getHeaders, $body] = workerOnce($port, "GET /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
         assertSame(200, $status);
         assertSame('{"status":"ok"}', $body);
@@ -456,6 +462,99 @@ PHP,
     }
 
     assertSame(0, $exit);
+});
+
+test('native workers recycle after the RSS threshold and the supervisor respawns them', function (): void {
+    $extension = workerExtensionPath();
+    if ($extension === null || !function_exists('pcntl_fork')) {
+        return;
+    }
+    if (!is_readable('/proc/self/status')) {
+        return;
+    }
+
+    [$root, $result] = buildProject('worker-rss', [
+        'app/AppModule.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Attributes\Module;
+
+#[Module(controllers: [C::class])]
+final class AppModule
+{
+}
+PHP,
+        'app/C.php' => <<<'PHP'
+<?php
+
+declare(strict_types=1);
+
+namespace {{NS}};
+
+use Stride\Attributes\Controller;
+use Stride\Attributes\Get;
+
+#[Controller('')]
+final class C
+{
+    #[Get('/pid')]
+    public function pid(): array
+    {
+        return ['pid' => getmypid()];
+    }
+}
+PHP,
+    ]);
+    writeFiles($root, [
+        'server.php' => "<?php\n\ndeclare(strict_types=1);\n\nrequire " . var_export(repositoryRoot() . '/src/autoload.php', true) . ";\n"
+            . "\$port = (int) \$argv[1];\n"
+            . '\\Stride\\Application::create(' . var_export($result->graph->appModule, true) . ", root: __DIR__)\n"
+            . "    ->serve(host: '127.0.0.1', port: \$port, workers: 2, options: new \\Stride\\Server\\ServerOptions(\n"
+            . "        host: '127.0.0.1', port: \$port, workers: 2, maxRssBytes: 1,\n"
+            . "    ));\n",
+    ]);
+
+    $port = workerFreePort();
+    [$process, $stderrFile] = workerSpawn(
+        [PHP_BINARY, '-d', 'extension=' . $extension, $root . '/server.php', (string) $port],
+        getenv(),
+        $root,
+    );
+
+    try {
+        $pids = [];
+        for ($i = 0; $i < 4; $i++) {
+            $lastError = '';
+            for ($attempt = 0; $attempt < 100; $attempt++) {
+                try {
+                    [$status, , $body] = workerOnce($port, "GET /pid HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+                    assertSame(200, $status);
+                    $decoded = json_decode($body, true);
+                    assertTrue(is_array($decoded) && is_int($decoded['pid'] ?? null));
+                    $pids[] = $decoded['pid'];
+                    break;
+                } catch (\Throwable $error) {
+                    $lastError = $error->getMessage();
+                    usleep(20_000);
+                    if ($attempt === 99) {
+                        fail('recycled worker never respawned: ' . $lastError . ' ' . (string) @file_get_contents($stderrFile));
+                    }
+                }
+            }
+        }
+        assertTrue(
+            count(array_unique($pids)) >= 3,
+            'each recycled worker should respawn with a fresh process: ' . implode(',', $pids),
+        );
+    } finally {
+        $exit = workerStop($process);
+    }
+
+    assertSame(0, $exit, 'supervisor did not shut down cleanly: ' . (string) @file_get_contents($stderrFile));
 });
 
 test('serve explains the missing native extension', function (): void {

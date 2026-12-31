@@ -16,7 +16,7 @@ use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendCallable, Zval};
 use ext_php_rs::zend::ExecutorGlobals;
-use stride_http::server::{Incoming, Response, Timeouts, serve_with_max_requests};
+use stride_http::server::{Incoming, Response, Timeouts, serve_with_recycle_limits};
 use stride_http::{Limits, RequestHead};
 
 #[php_class]
@@ -47,12 +47,14 @@ struct Config {
     limits: Limits,
     timeouts: Timeouts,
     max_requests: usize,
+    max_rss_bytes: u64,
 }
 
 fn config_from(options: &HashMap<String, i64>) -> Result<Config, String> {
     let mut limits = Limits::default();
     let mut timeouts = Timeouts::default();
     let mut max_requests = 0usize;
+    let mut max_rss_bytes = 0u64;
 
     for (key, value) in options {
         match key.as_str() {
@@ -60,6 +62,10 @@ fn config_from(options: &HashMap<String, i64>) -> Result<Config, String> {
             "max_headers" => limits.max_headers = bounded(key, *value, 1, 10_000)?,
             "max_body_bytes" => limits.max_body_bytes = bounded(key, *value, 0, i64::MAX)?,
             "max_requests" => max_requests = bounded(key, *value, 0, i64::MAX)?,
+            "max_rss_bytes" => {
+                max_rss_bytes = u64::try_from(bounded(key, *value, 0, i64::MAX)?)
+                    .map_err(|_| format!("server option '{key}' is out of range"))?;
+            }
             "read_timeout_ms" => {
                 timeouts.read = Duration::from_millis(bounded(key, *value, 1, i64::MAX)? as u64)
             }
@@ -74,6 +80,7 @@ fn config_from(options: &HashMap<String, i64>) -> Result<Config, String> {
         limits,
         timeouts,
         max_requests,
+        max_rss_bytes,
     })
 }
 
@@ -107,12 +114,13 @@ impl Server {
         #[cfg(unix)]
         install_signal_handlers();
 
-        serve_with_max_requests(
+        serve_with_recycle_limits(
             listener,
             &config.limits,
             &config.timeouts,
             &SHUTDOWN,
             config.max_requests,
+            config.max_rss_bytes,
             |incoming| call_handler(&handler, incoming),
         );
 

@@ -86,7 +86,7 @@ final class NativeServerRuntime implements ServerRuntime
             unset($children[$pid]);
 
             $cleanRecycle = !$shutdown
-                && $options->maxRequests > 0
+                && ($options->maxRequests > 0 || $options->maxRssBytes > 0)
                 && pcntl_wifexited($status)
                 && pcntl_wexitstatus($status) === 0;
             if ($cleanRecycle) {

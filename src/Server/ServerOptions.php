@@ -15,6 +15,7 @@ final readonly class ServerOptions
     public const DEFAULT_TASK_WORKERS = 0;
     public const DEFAULT_MAX_COROUTINES = 10_000;
     public const DEFAULT_MAX_REQUESTS = 0;
+    public const DEFAULT_MAX_RSS_BYTES = 0;
     public const DEFAULT_MAX_HEADER_BYTES = 16_384;
     public const DEFAULT_MAX_HEADERS = 100;
     public const DEFAULT_MAX_BODY_BYTES = 1_048_576;
@@ -28,6 +29,7 @@ final readonly class ServerOptions
         public int $taskWorkers = self::DEFAULT_TASK_WORKERS,
         public int $maxCoroutines = self::DEFAULT_MAX_COROUTINES,
         public int $maxRequests = self::DEFAULT_MAX_REQUESTS,
+        public int $maxRssBytes = self::DEFAULT_MAX_RSS_BYTES,
         public int $maxHeaderBytes = self::DEFAULT_MAX_HEADER_BYTES,
         public int $maxHeaders = self::DEFAULT_MAX_HEADERS,
         public int $maxBodyBytes = self::DEFAULT_MAX_BODY_BYTES,
@@ -48,6 +50,9 @@ final readonly class ServerOptions
         }
         if ($maxRequests < 0) {
             throw new InvalidArgumentException('Max requests must be zero or greater.');
+        }
+        if ($maxRssBytes < 0) {
+            throw new InvalidArgumentException('Max RSS bytes must be zero or greater.');
         }
         if ($maxHeaderBytes < 1) {
             throw new InvalidArgumentException('Max header bytes must be at least 1.');
@@ -74,6 +79,7 @@ final readonly class ServerOptions
         ?int $taskWorkers = null,
         ?int $maxCoroutines = null,
         ?int $maxRequests = null,
+        ?int $maxRssBytes = null,
     ): self {
         $int = static function (string $key, int $default) use ($config): int {
             $value = $config->get($key, $default);
@@ -96,6 +102,7 @@ final readonly class ServerOptions
             taskWorkers: $taskWorkers ?? $int('server.task_workers', $int('async.task_workers', self::DEFAULT_TASK_WORKERS)),
             maxCoroutines: $maxCoroutines ?? $int('server.max_coroutines', $int('async.max_coroutines', self::DEFAULT_MAX_COROUTINES)),
             maxRequests: $maxRequests ?? $serverOrWorker('max_requests', self::DEFAULT_MAX_REQUESTS),
+            maxRssBytes: $maxRssBytes ?? $serverOrWorker('max_rss_bytes', self::DEFAULT_MAX_RSS_BYTES),
             maxHeaderBytes: $serverOrWorker('max_header_bytes', self::DEFAULT_MAX_HEADER_BYTES),
             maxHeaders: $serverOrWorker('max_headers', self::DEFAULT_MAX_HEADERS),
             maxBodyBytes: $int('http.max_body_bytes', self::DEFAULT_MAX_BODY_BYTES),
@@ -112,6 +119,7 @@ final readonly class ServerOptions
             'max_headers' => $this->maxHeaders,
             'max_body_bytes' => $this->maxBodyBytes > 0 ? $this->maxBodyBytes : PHP_INT_MAX,
             'max_requests' => $this->maxRequests,
+            'max_rss_bytes' => $this->maxRssBytes,
             'read_timeout_ms' => $this->readTimeoutMs,
             'write_timeout_ms' => $this->writeTimeoutMs,
         ];

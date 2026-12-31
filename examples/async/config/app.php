@@ -13,6 +13,7 @@ return [
         'task_workers' => 2,
         'max_coroutines' => 10_000,
         'max_requests' => 0,
+        'max_rss_bytes' => 0,
     ],
     'database' => [
         'default' => 'app',

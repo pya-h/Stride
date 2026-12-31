@@ -27,8 +27,16 @@ Or in `config/app.php`:
     'task_workers' => 2,
     'max_coroutines' => 10_000,
     'max_requests' => 0,
+    // Native worker only: recycle after a completed response once RSS >= this
+    // limit (bytes); 0 = unlimited. Swoole uses max_requests instead.
+    'max_rss_bytes' => 0,
 ],
 ```
+
+The native worker's `max_requests` and `max_rss_bytes` recycle thresholds
+finish the in-flight response (closing keep-alive connections) and exit `0`;
+the multi-worker supervisor then forks a fresh worker in that slot. `stride
+serve --max-rss-bytes=<n>` overrides the config value.
 
 ## Honest limitations
 

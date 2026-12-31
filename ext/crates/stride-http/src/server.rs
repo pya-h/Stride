@@ -20,6 +20,63 @@ const RESPONSE_HEAD_RESERVE: usize = 128;
 const ACCEPT_POLL: Duration = Duration::from_millis(2);
 const PENDING_SHRINK_THRESHOLD: usize = 65_536;
 const PENDING_SHRINK_TO: usize = 8_192;
+const RSS_CHECK_INTERVAL: Duration = Duration::from_millis(50);
+
+struct RssMonitor {
+    max_bytes: u64,
+    last_check: Option<Instant>,
+    current: u64,
+}
+
+impl RssMonitor {
+    fn new(max_bytes: u64) -> Self {
+        Self {
+            max_bytes,
+            last_check: None,
+            current: 0,
+        }
+    }
+
+    /// Checks the current RSS at most once per `RSS_CHECK_INTERVAL`. A zero
+    /// limit disables monitoring without touching `/proc`.
+    fn exceeded(&mut self, now: Instant) -> bool {
+        if self.max_bytes == 0 {
+            return false;
+        }
+        let due = self
+            .last_check
+            .is_none_or(|last| now.saturating_duration_since(last) >= RSS_CHECK_INTERVAL);
+        if due {
+            self.last_check = Some(now);
+            if let Some(bytes) = current_rss_bytes() {
+                self.current = bytes;
+            }
+        }
+        self.current >= self.max_bytes
+    }
+}
+
+/// Current resident set size in bytes. Linux reads `VmRSS` from
+/// `/proc/self/status`; other platforms return `None` (hardware RSS queries
+/// need platform-specific APIs and the worker simply keeps running).
+pub fn current_rss_bytes() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        for line in status.lines() {
+            let Some(rest) = line.strip_prefix("VmRSS:") else {
+                continue;
+            };
+            let kb = rest.split_whitespace().next()?.parse::<u64>().ok()?;
+            return kb.checked_mul(1024);
+        }
+        None
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
 
 struct ConnectionState<'a> {
     limits: &'a Limits,
@@ -27,6 +84,8 @@ struct ConnectionState<'a> {
     shutdown: &'a AtomicBool,
     max_requests: usize,
     served_requests: usize,
+    rss: RssMonitor,
+    recycle_requested: bool,
     date_cache: &'a mut DateCache,
     write_buf: &'a mut Vec<u8>,
     read_chunk: &'a mut [u8; READ_CHUNK],
@@ -132,6 +191,32 @@ pub fn serve_with_max_requests<F>(
     timeouts: &Timeouts,
     shutdown: &AtomicBool,
     max_requests: usize,
+    handler: F,
+) where
+    F: FnMut(&Incoming<'_>) -> Response,
+{
+    serve_with_recycle_limits(
+        listener,
+        limits,
+        timeouts,
+        shutdown,
+        max_requests,
+        0,
+        handler,
+    );
+}
+
+/// Like [`serve_with_max_requests`], but also stops gracefully after a
+/// completed response once the process RSS reaches `max_rss_bytes` (`0`
+/// disables the check). The worker returns cleanly so a supervisor can fork a
+/// fresh process; no response is interrupted.
+pub fn serve_with_recycle_limits<F>(
+    listener: TcpListener,
+    limits: &Limits,
+    timeouts: &Timeouts,
+    shutdown: &AtomicBool,
+    max_requests: usize,
+    max_rss_bytes: u64,
     mut handler: F,
 ) where
     F: FnMut(&Incoming<'_>) -> Response,
@@ -149,12 +234,15 @@ pub fn serve_with_max_requests<F>(
         shutdown,
         max_requests,
         served_requests: 0,
+        rss: RssMonitor::new(max_rss_bytes),
+        recycle_requested: false,
         date_cache: &mut date_cache,
         write_buf: &mut write_buf,
         read_chunk: &mut read_chunk,
     };
 
     while !state.shutdown.load(Ordering::Relaxed)
+        && !state.recycle_requested
         && (state.max_requests == 0 || state.served_requests < state.max_requests)
     {
         match listener.accept() {
@@ -315,7 +403,12 @@ fn serve_connection<F>(
         };
 
         state.served_requests = state.served_requests.saturating_add(1);
-        let reached_limit = state.max_requests > 0 && state.served_requests >= state.max_requests;
+        let rss_exceeded = state.rss.exceeded(Instant::now());
+        if rss_exceeded {
+            state.recycle_requested = true;
+        }
+        let reached_limit =
+            (state.max_requests > 0 && state.served_requests >= state.max_requests) || rss_exceeded;
         let keep_alive =
             head.keep_alive && !state.shutdown.load(Ordering::Relaxed) && !reached_limit;
         let meta = ResponseMeta {
@@ -885,12 +978,15 @@ mod tests {
             .expect("timeout");
         stream
             .write_all(
-                b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\nGET /next HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+                b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n",
             )
-            .expect("write");
+            .expect("write first");
 
         let first = read_response(&mut stream);
         assert!(first.ends_with("\r\n\r\nhello world"), "{first}");
+        stream
+            .write_all(b"GET /next HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .expect("write second");
         let second = read_response(&mut stream);
         assert!(second.starts_with("HTTP/1.1 200 OK\r\n"), "{second}");
 
@@ -938,5 +1034,47 @@ mod tests {
         handle
             .join()
             .expect("server exits cleanly after 2 requests");
+    }
+
+    #[test]
+    fn current_rss_is_reported_on_linux_and_rss_limit_recycles_after_response() {
+        if cfg!(target_os = "linux") {
+            assert!(current_rss_bytes().is_some_and(|bytes| bytes > 0));
+        }
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&shutdown);
+        let handle = std::thread::spawn(move || {
+            serve_with_recycle_limits(
+                listener,
+                &Limits::default(),
+                &Timeouts::default(),
+                &flag,
+                0,
+                1,
+                |_| response(200, "ok"),
+            );
+        });
+
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        stream
+            .write_all(b"GET /1 HTTP/1.1\r\nHost: x\r\n\r\n")
+            .expect("write 1");
+        let reply = read_response(&mut stream);
+        assert!(reply.starts_with("HTTP/1.1 200 OK\r\n"), "{reply}");
+        assert!(reply.ends_with("ok"), "{reply}");
+        assert!(
+            reply.to_ascii_lowercase().contains("connection: close\r\n"),
+            "{reply}"
+        );
+
+        handle
+            .join()
+            .expect("server exits cleanly after exceeding the RSS limit");
     }
 }

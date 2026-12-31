@@ -1035,7 +1035,7 @@ final class AppModule {}</code></pre>
           <li>No auth, sessions, mail or admin UI in core. Events/CQRS are built in; typed jobs are available through optional <code>stride/queue</code>.</li>
           <li>The ORM is intentionally small: two relation kinds in v1, no cascade or nested eager loading.</li>
           <li>The ecosystem is new. Laravel and Symfony have years of packages and hiring pools.</li>
-          <li>Native worker mode is experimental; FPM is the supported default.</li>
+          <li>Native worker mode is experimental (chunked request bodies are decoded, responses are buffered, no TLS); FPM is the supported default.</li>
         </ul>
       </section>
 
@@ -1195,7 +1195,7 @@ stride queue:work --queue mail --once</code></pre>
             </div>
             <p><strong>Problem.</strong> Worker mode is experimental and client-bound in benchmarks. It needs operational features before anyone should run it in production.</p>
             <p><strong>Idea.</strong> Graceful shutdown with in-flight draining on SIGTERM, worker lifecycle hooks (<code>onBoot</code>, <code>onRequest</code>, <code>onShutdown</code>) with strict "no request state in singletons" checks, health/readiness endpoints, max-request recycling, structured access logs, backpressure config and a <code>stride serve --check</code> mode that validates the app is worker-safe.</p>
-            <p><strong>Shipped today.</strong> An experimental native worker server (<code>stride serve</code>) exists behind the optional extension, with a PHP-engine fallback.</p>
+            <p><strong>Shipped today.</strong> An experimental native worker server (<code>stride serve</code>) exists behind the optional extension, with a PHP-engine fallback. It supports graceful SIGTERM shutdown, post-fork worker lifecycle hooks, and clean worker recycling via <code>--max-requests</code> or <code>--max-rss-bytes</code>.</p>
             <p><strong>Effect.</strong> Worker mode is Stride's answer to RoadRunner/Hyperf, but only if it is boring to operate.</p>
           </article>
           <article class="idea">
