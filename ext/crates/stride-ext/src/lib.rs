@@ -9,6 +9,7 @@ use ext_php_rs::prelude::*;
 use ext_php_rs::types::Zval;
 use stride_core::{RouteTable, Router as CoreRouter};
 
+mod pool;
 mod server;
 
 #[php_class]
@@ -87,4 +88,5 @@ pub fn get_module(module: ModuleBuilder) -> ModuleBuilder {
         .version(env!("CARGO_PKG_VERSION"))
         .class::<Router>()
         .class::<server::Server>()
+        .class::<pool::NativePool>()
 }

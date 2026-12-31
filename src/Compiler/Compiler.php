@@ -193,6 +193,7 @@ final class Compiler
         $this->applyAutoLazy();
         $this->resolveAllServices();
         $this->discoverScheduledMethods();
+        $this->validateParallelTasks();
         $this->buildUrls();
         $this->checkUrlCalls();
         $this->sortRoutes();
@@ -2547,6 +2548,141 @@ final class Compiler
             file: $reflection->getFileName() ?: $file,
             line: $reflection->getStartLine() ?: $line,
         );
+    }
+
+    private function validateParallelTasks(): void
+    {
+        foreach ($this->graph->discovered as $discovered) {
+            if (!$this->classExists($discovered->class)) {
+                continue;
+            }
+            $reflection = new ReflectionClass($discovered->class);
+            if ($reflection->getAttributes(\Stride\Attributes\ParallelTask::class) === []) {
+                continue;
+            }
+
+            if ($reflection->isAbstract() || $reflection->isInterface() || $reflection->isTrait() || $reflection->isEnum()) {
+                $this->diagnostics->error(
+                    '#[ParallelTask] class must be concrete: ' . $discovered->class,
+                    $discovered->file,
+                    $discovered->line,
+                );
+                continue;
+            }
+
+            if (!$reflection->hasMethod('__invoke')) {
+                $this->diagnostics->error(
+                    '#[ParallelTask] class must define a public __invoke() method: ' . $discovered->class,
+                    $discovered->file,
+                    $discovered->line,
+                );
+                continue;
+            }
+
+            $invoke = $reflection->getMethod('__invoke');
+            if (!$invoke->isPublic() || $invoke->isStatic() || $invoke->getNumberOfParameters() > 1) {
+                $this->diagnostics->error(
+                    '#[ParallelTask]::__invoke() must be public, non-static and accept at most one payload parameter: ' . $discovered->class,
+                    $discovered->file,
+                    $discovered->line,
+                );
+            }
+
+            $constructor = $reflection->getConstructor();
+            if ($constructor !== null) {
+                foreach ($constructor->getParameters() as $parameter) {
+                    if ($parameter->isOptional()) {
+                        continue;
+                    }
+                    $type = $parameter->getType();
+                    if (!$this->isTransferableType($type)) {
+                        $this->diagnostics->error(
+                            sprintf(
+                                '#[ParallelTask] %s has non-transferable required constructor parameter $%s',
+                                $discovered->class,
+                                $parameter->getName(),
+                            ),
+                            $discovered->file,
+                            $discovered->line,
+                            'remove request-scoped or stateful dependencies from parallel tasks',
+                        );
+                    }
+                }
+            }
+
+            foreach ($invoke->getParameters() as $parameter) {
+                $type = $parameter->getType();
+                if ($type !== null && !$this->isTransferableType($type)) {
+                    $this->diagnostics->error(
+                        sprintf(
+                            '#[ParallelTask] %s::__invoke() parameter $%s is not safely transferable across threads/processes',
+                            $discovered->class,
+                            $parameter->getName(),
+                        ),
+                        $discovered->file,
+                        $discovered->line,
+                        'use scalars, arrays, backed enums, DateTimeImmutable, or readonly DTOs',
+                    );
+                }
+            }
+
+            $returnType = $invoke->getReturnType();
+            if ($returnType !== null && !$this->isTransferableType($returnType, allowVoid: true)) {
+                $this->diagnostics->error(
+                    sprintf(
+                        '#[ParallelTask] %s::__invoke() return type is not safely transferable across threads/processes',
+                        $discovered->class,
+                    ),
+                    $discovered->file,
+                    $discovered->line,
+                    'return scalars, arrays, backed enums, DateTimeImmutable, or readonly DTOs',
+                );
+            }
+        }
+    }
+
+    private function isTransferableType(?\ReflectionType $type, bool $allowVoid = false): bool
+    {
+        if ($type === null) {
+            return true;
+        }
+        if ($type instanceof \ReflectionUnionType) {
+            foreach ($type->getTypes() as $member) {
+                if (!$this->isTransferableType($member, $allowVoid)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        if ($type instanceof \ReflectionIntersectionType) {
+            return false;
+        }
+        if (!$type instanceof \ReflectionNamedType) {
+            return false;
+        }
+
+        $name = $type->getName();
+        if ($type->isBuiltin()) {
+            return match ($name) {
+                'int', 'float', 'string', 'bool', 'array', 'null', 'false', 'true', 'mixed' => true,
+                'void' => $allowVoid,
+                default => false,
+            };
+        }
+
+        if ($name === \DateTimeImmutable::class || is_a($name, \BackedEnum::class, true)) {
+            return true;
+        }
+
+        if (class_exists($name)) {
+            $class = new ReflectionClass($name);
+            if ($class->isReadOnly()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function buildUrls(): void
