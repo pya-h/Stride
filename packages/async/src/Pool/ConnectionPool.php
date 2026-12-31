@@ -41,6 +41,8 @@ final class ConnectionPool
 
     private ?Channel $waitersSignal = null;
     private int $active = 0;
+    private int $creating = 0;
+    private int $checking = 0;
     private int $waiters = 0;
     private int $created = 0;
     private int $discarded = 0;
@@ -73,7 +75,12 @@ final class ConnectionPool
 
         while ($this->totalOpen() < $this->config->min) {
             $now = self::now();
-            $resource = ($this->factory)();
+            $this->creating++;
+            try {
+                $resource = ($this->factory)();
+            } finally {
+                $this->creating--;
+            }
             $this->created++;
             $this->createdAt[$resource] = $now;
             $this->idle->push([
@@ -126,12 +133,21 @@ final class ConnectionPool
             }
 
             if ($this->totalOpen() < $this->config->max) {
-                $resource = ($this->factory)();
-                $this->created++;
-                $this->createdAt[$resource] = self::now();
-                $this->active++;
+                // reserve the slot before factory() so concurrent coroutines cannot overshoot max
+                $this->creating++;
+                try {
+                    $resource = ($this->factory)();
+                    $this->created++;
+                    $this->createdAt[$resource] = self::now();
+                    $this->active++;
 
-                return $resource;
+                    return $resource;
+                } catch (Throwable $error) {
+                    $this->notifyWaiter();
+                    throw $error;
+                } finally {
+                    $this->creating--;
+                }
             }
 
             $remaining = $deadline - self::now();
@@ -235,9 +251,18 @@ final class ConnectionPool
                 continue;
             }
 
-            if ($this->healthCheck !== null && !($this->healthCheck)($resource)) {
-                $this->destroy($resource);
-                continue;
+            if ($this->healthCheck !== null) {
+                // keep the slot counted while a health check yields under coroutines
+                $this->checking++;
+                try {
+                    $healthy = ($this->healthCheck)($resource);
+                } finally {
+                    $this->checking--;
+                }
+                if (!$healthy) {
+                    $this->destroy($resource);
+                    continue;
+                }
             }
 
             return $resource;
@@ -261,7 +286,7 @@ final class ConnectionPool
 
     private function totalOpen(): int
     {
-        return $this->active + $this->idle->count();
+        return $this->active + $this->idle->count() + $this->creating + $this->checking;
     }
 
     private function signalChannel(): Channel

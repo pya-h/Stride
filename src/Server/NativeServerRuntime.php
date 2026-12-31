@@ -48,25 +48,17 @@ final class NativeServerRuntime implements ServerRuntime
             exit(0);
         }
 
+        /** @var array<int, int> $children pid => workerId */
         $children = [];
         for ($workerId = 0; $workerId < $options->workers; $workerId++) {
-            $pid = pcntl_fork();
+            $pid = self::forkWorker($nativeHandler, $options, $nativeOptions, $workerId, $lifecycle);
             if ($pid === -1) {
-                foreach ($children as $child) {
+                foreach (array_keys($children) as $child) {
                     posix_kill($child, SIGTERM);
                 }
                 throw new RuntimeException('pcntl_fork failed; worker mode cannot start.');
             }
-            if ($pid === 0) {
-                try {
-                    self::runWorker($nativeHandler, $options, $nativeOptions, $workerId, $lifecycle);
-                } catch (Throwable $error) {
-                    fwrite(STDERR, 'stride worker failed: ' . $error->getMessage() . "\n");
-                    exit(1);
-                }
-                exit(0);
-            }
-            $children[] = $pid;
+            $children[$pid] = $workerId;
         }
 
         $shutdown = false;
@@ -74,15 +66,14 @@ final class NativeServerRuntime implements ServerRuntime
         pcntl_async_signals(true);
         $forward = static function (int $signal) use (&$children, &$shutdown): void {
             $shutdown = true;
-            foreach ($children as $child) {
+            foreach (array_keys($children) as $child) {
                 posix_kill($child, $signal);
             }
         };
         pcntl_signal(SIGTERM, $forward);
         pcntl_signal(SIGINT, $forward);
 
-        $remaining = count($children);
-        while ($remaining > 0) {
+        while ($children !== []) {
             $status = 0;
             // WNOHANG poll: a blocking waitpid never dispatches the PHP signal
             // handler (the syscall is restarted), so SIGTERM would be lost
@@ -91,20 +82,59 @@ final class NativeServerRuntime implements ServerRuntime
                 usleep(self::SIGNAL_POLL_INTERVAL_US);
                 continue;
             }
-            $remaining--;
-            $children = array_values(array_filter($children, static fn (int $child): bool => $child !== $pid));
-            if (!$shutdown && (!pcntl_wifexited($status) || pcntl_wexitstatus($status) !== 0)) {
-                // a worker died on its own: stop the rest so an orchestrator
+            $exitedWorkerId = $children[$pid] ?? 0;
+            unset($children[$pid]);
+
+            $cleanRecycle = !$shutdown
+                && $options->maxRequests > 0
+                && pcntl_wifexited($status)
+                && pcntl_wexitstatus($status) === 0;
+            if ($cleanRecycle) {
+                $replacementPid = self::forkWorker($nativeHandler, $options, $nativeOptions, $exitedWorkerId, $lifecycle);
+                if ($replacementPid > 0) {
+                    $children[$replacementPid] = $exitedWorkerId;
+                    continue;
+                }
+                fwrite(STDERR, "stride worker respawn failed for slot {$exitedWorkerId}\n");
+            }
+
+            if (!$shutdown) {
+                // a worker died unexpectedly: stop the rest so an orchestrator
                 // restarts the whole service instead of a shrinking pool
                 $failed = true;
                 $shutdown = true;
-                foreach ($children as $child) {
+                foreach (array_keys($children) as $child) {
                     posix_kill($child, SIGTERM);
                 }
             }
         }
 
         exit($failed ? 1 : 0);
+    }
+
+    /**
+     * @param Closure(array<string, mixed>): array{0: int, 1: list<array{0: string, 1: string}>, 2: string} $nativeHandler
+     * @param array<string, int> $nativeOptions
+     */
+    private static function forkWorker(
+        Closure $nativeHandler,
+        ServerOptions $options,
+        array $nativeOptions,
+        int $workerId,
+        ?WorkerLifecycle $lifecycle,
+    ): int {
+        $pid = pcntl_fork();
+        if ($pid === 0) {
+            try {
+                self::runWorker($nativeHandler, $options, $nativeOptions, $workerId, $lifecycle);
+            } catch (Throwable $error) {
+                fwrite(STDERR, 'stride worker failed: ' . $error->getMessage() . "\n");
+                exit(1);
+            }
+            exit(0);
+        }
+
+        return $pid;
     }
 
     /**

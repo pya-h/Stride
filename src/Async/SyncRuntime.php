@@ -58,15 +58,18 @@ final class SyncRuntime implements AsyncRuntime
             return;
         }
 
-        $defers = self::$pendingDefers;
-        self::$pendingDefers = [];
         $firstError = null;
+        // loop until empty so defers registered inside another defer also run LIFO
+        while (self::$pendingDefers !== []) {
+            $defers = self::$pendingDefers;
+            self::$pendingDefers = [];
 
-        for ($i = count($defers) - 1; $i >= 0; $i--) {
-            try {
-                ($defers[$i])();
-            } catch (Throwable $error) {
-                $firstError ??= $error;
+            for ($i = count($defers) - 1; $i >= 0; $i--) {
+                try {
+                    ($defers[$i])();
+                } catch (Throwable $error) {
+                    $firstError ??= $error;
+                }
             }
         }
 

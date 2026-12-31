@@ -1449,9 +1449,9 @@ final class Console
         $requestedRuntime = is_string($options['runtime'] ?? null) ? $options['runtime'] : null;
 
         try {
-            $app = Application::create($module, root: $root);
+            $appConfig = new \Stride\Config\Config($config);
             $serverOptions = \Stride\Server\ServerOptions::fromConfig(
-                $app->config(),
+                $appConfig,
                 host: $host,
                 port: $port,
                 workers: $workers,
@@ -1459,12 +1459,14 @@ final class Console
                 maxCoroutines: is_int($options['max_coroutines'] ?? null) ? $options['max_coroutines'] : null,
                 maxRequests: is_int($options['max_requests'] ?? null) ? $options['max_requests'] : null,
             );
-            $configuredRuntime = $app->config()->get('server.runtime', $app->config()->get('async.runtime', 'auto'));
+            $configuredRuntime = $appConfig->get('server.runtime', $appConfig->get('async.runtime', 'auto'));
             $runtimeName = $requestedRuntime ?? (is_string($configuredRuntime) ? $configuredRuntime : 'auto');
             $runtime = \Stride\Server\ServerRuntimes::resolve($runtimeName);
             echo 'stride serve runtime=' . $runtime->name() . ' http://' . $host . ':' . $port . ' workers=' . $workers . " (Ctrl-C to stop)\n";
 
-            $app->serve(
+            Application::serveModule(
+                appModule: $module,
+                root: $root,
                 host: $host,
                 port: $port,
                 workers: $workers,

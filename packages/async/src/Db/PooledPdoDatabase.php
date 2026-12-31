@@ -63,7 +63,7 @@ final class PooledPdoDatabase implements Database
         }
 
         $this->statementCaches = new WeakMap();
-        $this->txContextKey = '__stride_tx_pdo_' . spl_object_id($this);
+        $this->txContextKey = 'tx_pdo_' . spl_object_id($this);
 
         $factory = $connector !== null
             ? ($connector instanceof Closure ? $connector : Closure::fromCallable($connector))
@@ -133,7 +133,7 @@ final class PooledPdoDatabase implements Database
 
     public function inTransaction(): bool
     {
-        return Context::get($this->txContextKey) instanceof PDO;
+        return Context::getLocal($this->txContextKey) instanceof PDO;
     }
 
     public function driverName(): string
@@ -205,7 +205,7 @@ final class PooledPdoDatabase implements Database
 
     public function transaction(callable $work): mixed
     {
-        if (Context::get($this->txContextKey) instanceof PDO) {
+        if (Context::getLocal($this->txContextKey) instanceof PDO) {
             throw new DatabaseException('Nested transactions are not supported by PooledPdoDatabase.');
         }
 
@@ -233,7 +233,8 @@ final class PooledPdoDatabase implements Database
                     throw new QueryException('Transaction failed: ' . $e->getMessage(), '<transaction>', [], $e);
                 }
 
-                Context::set($this->txContextKey, $pdo);
+                // coroutine-local so child coroutines never inherit a parent transaction socket
+                Context::setLocal($this->txContextKey, $pdo);
                 $result = $work($this);
                 // mysql DDL implicitly commits the active transaction
                 if ($pdo->inTransaction()) {
@@ -253,9 +254,18 @@ final class PooledPdoDatabase implements Database
                     $discard = $discard || self::isConnectionLost($e);
                     throw new QueryException('Transaction failed: ' . $e->getMessage(), '<transaction>', [], $e);
                 }
+                $previous = $e->getPrevious();
+                if ($previous instanceof PDOException && self::isConnectionLost($previous)) {
+                    $discard = true;
+                }
                 throw $e;
             } finally {
-                Context::forget($this->txContextKey);
+                Context::forgetLocal($this->txContextKey);
+                try {
+                    $discard = $discard || $pdo->inTransaction();
+                } catch (Throwable) {
+                    $discard = true;
+                }
                 $this->pool->release($pdo, $discard);
             }
         } while ($attempt < 2);
@@ -284,7 +294,7 @@ final class PooledPdoDatabase implements Database
      */
     private function withPinnedOrBorrowed(callable $work, bool $retryable = false): mixed
     {
-        $pinned = Context::get($this->txContextKey);
+        $pinned = Context::getLocal($this->txContextKey);
         if ($pinned instanceof PDO) {
             return $work($pinned);
         }
@@ -307,7 +317,7 @@ final class PooledPdoDatabase implements Database
 
             try {
                 return $work($pdo);
-            } catch (QueryException $e) {
+            } catch (QueryException|DatabaseException $e) {
                 $previous = $e->getPrevious();
                 if ($previous instanceof PDOException && self::isConnectionLost($previous)) {
                     $discard = true;

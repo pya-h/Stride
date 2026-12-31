@@ -320,4 +320,106 @@ final class Application
             $lifecycle,
         );
     }
+
+    /**
+     * Post-fork worker entry point: validates artifacts before binding a port,
+     * then boots Application::create() inside each worker's onWorkerStart() so
+     * Option B factories see the active async runtime and never share sockets
+     * across forked workers.
+     *
+     * @throws \InvalidArgumentException on invalid runtime name or server options
+     * @throws \RuntimeException when artifacts or the requested runtime are unavailable
+     */
+    public static function serveModule(
+        string $appModule,
+        ?string $root = null,
+        string $host = '0.0.0.0',
+        int $port = 8080,
+        int $workers = 1,
+        string|\Stride\Server\ServerRuntime|null $runtime = null,
+        ?\Stride\Server\ServerOptions $options = null,
+        ?\Stride\Server\WorkerLifecycle $lifecycle = null,
+    ): never {
+        $root ??= getcwd() ?: '.';
+        $root = rtrim($root, '/');
+        Env::load($root);
+
+        $configFile = $root . '/config/app.php';
+        $configValues = is_file($configFile) ? require $configFile : [];
+        if (!is_array($configValues)) {
+            throw new \RuntimeException('config/app.php must return an array.');
+        }
+
+        $manifestFile = $root . '/var/cache/stride/manifest.php';
+        if (!is_file($manifestFile)) {
+            throw new \RuntimeException(
+                'Stride artifact not found in ' . $root . '/var/cache/stride; run vendor/bin/stride build.',
+            );
+        }
+
+        /** @var array<string, mixed> $manifest */
+        $manifest = require $manifestFile;
+        if (($manifest['app_module'] ?? null) !== $appModule) {
+            throw new \RuntimeException(
+                'Stride artifact was built for ' . (string) ($manifest['app_module'] ?? 'unknown') . ', not ' . $appModule . '; rebuild it.',
+            );
+        }
+
+        $appFile = $root . '/var/cache/stride/' . (string) ($manifest['app_file'] ?? 'app.php');
+        if (!is_file($appFile)) {
+            throw new \RuntimeException('Stride app artifact is missing: ' . $appFile . '; rebuild it.');
+        }
+
+        $config = new Config($configValues);
+        $resolvedOptions = $options ?? \Stride\Server\ServerOptions::fromConfig(
+            $config,
+            host: $host,
+            port: $port,
+            workers: $workers,
+        );
+
+        if ($runtime instanceof \Stride\Server\ServerRuntime) {
+            $serverRuntime = $runtime;
+        } else {
+            $configured = $config->get('server.runtime', $config->get('async.runtime', 'auto'));
+            $requested = $runtime ?? (is_string($configured) ? $configured : 'auto');
+            $serverRuntime = \Stride\Server\ServerRuntimes::resolve($requested);
+        }
+
+        /** @var self|null $workerApp */
+        $workerApp = null;
+        $bootingLifecycle = new class($workerApp, $appModule, $root, $lifecycle) implements \Stride\Server\WorkerLifecycle {
+            public function __construct(
+                private ?Application &$workerApp,
+                private readonly string $appModule,
+                private readonly string $root,
+                private readonly ?\Stride\Server\WorkerLifecycle $inner,
+            ) {}
+
+            public function onWorkerStart(int $workerId): void
+            {
+                $this->workerApp = Application::create($this->appModule, root: $this->root);
+                $this->inner?->onWorkerStart($workerId);
+            }
+
+            public function onWorkerStop(int $workerId): void
+            {
+                try {
+                    $this->inner?->onWorkerStop($workerId);
+                } finally {
+                    $this->workerApp = null;
+                }
+            }
+        };
+
+        $serverRuntime->serve(
+            static function (Request $request) use (&$workerApp, $appModule, $root): Response {
+                $workerApp ??= self::create($appModule, root: $root);
+
+                return $workerApp->handle($request);
+            },
+            $resolvedOptions,
+            $bootingLifecycle,
+        );
+    }
 }

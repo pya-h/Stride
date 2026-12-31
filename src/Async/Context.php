@@ -10,6 +10,8 @@ namespace Stride\Async;
  */
 final class Context
 {
+    public const LOCAL_PREFIX = '__stride_local_';
+
     /** @var array<int, array<string, mixed>> */
     private static array $stores = [];
 
@@ -24,6 +26,22 @@ final class Context
     {
         $id = Async::currentId();
         self::$stores[$id][$key] = $value;
+    }
+
+    /** Stores a coroutine-local entry excluded from child inheritance. */
+    public static function setLocal(string $key, mixed $value): void
+    {
+        self::set(self::localKey($key), $value);
+    }
+
+    public static function getLocal(string $key, mixed $default = null): mixed
+    {
+        return self::get(self::localKey($key), $default);
+    }
+
+    public static function forgetLocal(string $key): void
+    {
+        self::forget(self::localKey($key));
     }
 
     public static function get(string $key, mixed $default = null): mixed
@@ -71,6 +89,29 @@ final class Context
         return self::$stores[$id ?? Async::currentId()] ?? [];
     }
 
+    /**
+     * Returns context entries safe to copy into child coroutines, excluding
+     * coroutine-local handles such as pinned transaction connections.
+     *
+     * @return array<string, mixed>
+     */
+    public static function inheritable(?int $id = null): array
+    {
+        $entries = self::all($id);
+        if ($entries === []) {
+            return [];
+        }
+
+        $filtered = [];
+        foreach ($entries as $key => $value) {
+            if (!str_starts_with($key, self::LOCAL_PREFIX)) {
+                $filtered[$key] = $value;
+            }
+        }
+
+        return $filtered;
+    }
+
     public static function clear(?int $id = null): void
     {
         if (self::$stores === []) {
@@ -83,5 +124,10 @@ final class Context
     public static function resetAll(): void
     {
         self::$stores = [];
+    }
+
+    private static function localKey(string $key): string
+    {
+        return str_starts_with($key, self::LOCAL_PREFIX) ? $key : self::LOCAL_PREFIX . $key;
     }
 }

@@ -57,7 +57,11 @@ final class TaskGroup
             $scope($group);
         } catch (Throwable $error) {
             $group->token->cancel($error->getMessage());
-            $group->join();
+            try {
+                $group->join();
+            } catch (Throwable) {
+                // keep the original scope failure instead of masking it with cancellation noise
+            }
             throw $error;
         }
 
@@ -88,7 +92,7 @@ final class TaskGroup
     private function joinConcurrent(array $tasks): array
     {
         $channel = new Channel(count($tasks));
-        $parentContext = Context::all();
+        $parentContext = Context::inheritable();
         $pending = 0;
         $results = array_fill_keys(array_keys($tasks), null);
         $errors = [];

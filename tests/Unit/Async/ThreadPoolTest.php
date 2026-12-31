@@ -136,10 +136,58 @@ test('threads: Compiler validates #[ParallelTask] classes and rejects non-transf
         $messages = array_map(static fn ($d): string => $d->message, $result->diagnostics->all());
         $joined = implode("\n", $messages);
 
-        assertTrue(str_contains($joined, 'BadTask') && str_contains($joined, 'non-transferable required constructor parameter'));
+        assertTrue(str_contains($joined, 'BadTask') && str_contains($joined, 'required constructor parameter'));
         assertTrue(str_contains($joined, 'parameter $fn is not safely transferable'));
         assertTrue(str_contains($joined, 'return type is not safely transferable'));
         assertFalse(str_contains($joined, 'GoodTask'));
+    } finally {
+        foreach (glob($root . '/app/*') ?: [] as $file) {
+            @unlink($file);
+        }
+        @unlink($root . '/config/app.php');
+        @rmdir($root . '/app');
+        @rmdir($root . '/config');
+        @rmdir($root);
+    }
+});
+
+test('threads: ProcessThreadPool isolates sibling workers on crash and Compiler rejects invalid task constructors/DTOs', function (): void {
+    if (function_exists('pcntl_fork') && function_exists('stream_socket_pair')) {
+        $autoload = sys_get_temp_dir() . '/stride_thread_autoload4_' . bin2hex(random_bytes(4)) . '.php';
+        file_put_contents($autoload, "<?php\nrequire_once " . var_export(dirname(__DIR__, 3) . '/src/autoload.php', true) . ";\nrequire_once " . var_export(__FILE__, true) . ";\n");
+        $pool = new ProcessThreadPool(workers: 4, autoloadFile: $autoload);
+        try {
+            $first = $pool->map(TestSleepTask::class, [10_000, 10_000, 10_000, 10_000]);
+            assertSame(4, count($first));
+            assertThrows(RuntimeException::class, static fn () => $pool->map(TestCrashTask::class, ['a', 'die', 'b', 'c']));
+            assertSame(['x' => 'alive:x', 'y' => 'alive:y', 'z' => 'alive:z', 'w' => 'alive:w'], $pool->map(TestCrashTask::class, ['x' => 'x', 'y' => 'y', 'z' => 'z', 'w' => 'w']));
+        } finally {
+            $pool->shutdown();
+            @unlink($autoload);
+        }
+    }
+
+    $root = sys_get_temp_dir() . '/stride_parallel_strict_' . bin2hex(random_bytes(4));
+    mkdir($root . '/app', 0777, true);
+    mkdir($root . '/config', 0777, true);
+
+    try {
+        file_put_contents($root . '/config/app.php', "<?php return ['namespace' => 'ParallelStrict\\\\', 'paths' => ['app'], 'app_module' => 'ParallelStrict\\\\AppModule'];\n");
+        file_put_contents($root . '/app/AppModule.php', "<?php\nnamespace ParallelStrict;\n#[\\Stride\\Attributes\\Module]\nfinal class AppModule {}\n");
+        file_put_contents($root . '/app/LeakyDto.php', "<?php\nnamespace ParallelStrict;\nfinal readonly class LeakyDto {\n    public function __construct(public \\PDO \$db) {}\n}\n");
+        file_put_contents($root . '/app/DtoTask.php', "<?php\nnamespace ParallelStrict;\n#[\\Stride\\Attributes\\ParallelTask]\nfinal class DtoTask {\n    public function __invoke(LeakyDto \$in): int { return 1; }\n}\n");
+        file_put_contents($root . '/app/RequiredScalarTask.php', "<?php\nnamespace ParallelStrict;\n#[\\Stride\\Attributes\\ParallelTask]\nfinal class RequiredScalarTask {\n    public function __construct(int \$seed) {}\n    public function __invoke(int \$n): int { return \$n; }\n}\n");
+        file_put_contents($root . '/app/PrivateCtorTask.php', "<?php\nnamespace ParallelStrict;\n#[\\Stride\\Attributes\\ParallelTask]\nfinal class PrivateCtorTask {\n    private function __construct() {}\n    public function __invoke(int \$n): int { return \$n; }\n}\n");
+        file_put_contents($root . '/app/OptionalDepTask.php', "<?php\nnamespace ParallelStrict;\n#[\\Stride\\Attributes\\ParallelTask]\nfinal class OptionalDepTask {\n    public function __construct(?\\PDO \$db = null) {}\n    public function __invoke(int \$n): int { return \$n; }\n}\n");
+
+        $config = require $root . '/config/app.php';
+        $result = (new Compiler($root, $config))->compile();
+        $joined = implode("\n", array_map(static fn ($d): string => $d->message, $result->diagnostics->all()));
+
+        assertTrue(str_contains($joined, 'DtoTask') && str_contains($joined, 'not safely transferable'));
+        assertTrue(str_contains($joined, 'RequiredScalarTask') && str_contains($joined, 'required constructor parameter'));
+        assertTrue(str_contains($joined, 'PrivateCtorTask') && str_contains($joined, 'constructor must be public'));
+        assertTrue(str_contains($joined, 'OptionalDepTask') && str_contains($joined, 'non-transferable optional constructor parameter'));
     } finally {
         foreach (glob($root . '/app/*') ?: [] as $file) {
             @unlink($file);

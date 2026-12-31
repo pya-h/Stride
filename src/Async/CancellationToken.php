@@ -5,17 +5,32 @@ declare(strict_types=1);
 namespace Stride\Async;
 
 use RuntimeException;
+use Throwable;
+use WeakReference;
 
 /**
  * Cooperative cancellation signal shared across parent and child tasks.
  */
 final class CancellationToken
 {
+    public const CONTEXT_KEY = 'cancellation_token';
+
     private bool $cancelled = false;
     private ?string $reason = null;
 
     /** @var list<callable(string|null): void> */
     private array $listeners = [];
+
+    public static function current(): ?self
+    {
+        if (!class_exists(Context::class, false)) {
+            return null;
+        }
+
+        $token = Context::getLocal(self::CONTEXT_KEY);
+
+        return $token instanceof self ? $token : null;
+    }
 
     public function isCancelled(): bool
     {
@@ -37,9 +52,18 @@ final class CancellationToken
         $this->reason = $reason;
         $listeners = $this->listeners;
         $this->listeners = [];
+        $firstError = null;
 
         foreach ($listeners as $listener) {
-            $listener($reason);
+            try {
+                $listener($reason);
+            } catch (Throwable $error) {
+                $firstError ??= $error;
+            }
+        }
+
+        if ($firstError !== null) {
+            throw $firstError;
         }
     }
 
@@ -72,8 +96,10 @@ final class CancellationToken
     public function child(): self
     {
         $child = new self();
-        $this->onCancel(static function (?string $reason) use ($child): void {
-            $child->cancel($reason);
+        // weak reference lets short-lived child scopes be collected while parent lives on
+        $ref = WeakReference::create($child);
+        $this->onCancel(static function (?string $reason) use ($ref): void {
+            $ref->get()?->cancel($reason);
         });
 
         return $child;

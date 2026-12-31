@@ -2590,15 +2590,33 @@ final class Compiler
 
             $constructor = $reflection->getConstructor();
             if ($constructor !== null) {
+                if (!$constructor->isPublic()) {
+                    $this->diagnostics->error(
+                        '#[ParallelTask] constructor must be public: ' . $discovered->class,
+                        $discovered->file,
+                        $discovered->line,
+                        'workers instantiate tasks with zero arguments via new $taskClass()',
+                    );
+                }
                 foreach ($constructor->getParameters() as $parameter) {
-                    if ($parameter->isOptional()) {
+                    if (!$parameter->isOptional()) {
+                        $this->diagnostics->error(
+                            sprintf(
+                                '#[ParallelTask] %s has required constructor parameter $%s; workers instantiate tasks with no arguments',
+                                $discovered->class,
+                                $parameter->getName(),
+                            ),
+                            $discovered->file,
+                            $discovered->line,
+                            'pass inputs through __invoke($payload) instead of constructor arguments',
+                        );
                         continue;
                     }
                     $type = $parameter->getType();
-                    if (!$this->isTransferableType($type)) {
+                    if ($type !== null && !$this->isTransferableType($type)) {
                         $this->diagnostics->error(
                             sprintf(
-                                '#[ParallelTask] %s has non-transferable required constructor parameter $%s',
+                                '#[ParallelTask] %s has non-transferable optional constructor parameter $%s',
                                 $discovered->class,
                                 $parameter->getName(),
                             ),
@@ -2641,14 +2659,15 @@ final class Compiler
         }
     }
 
-    private function isTransferableType(?\ReflectionType $type, bool $allowVoid = false): bool
+    /** @param array<string, true> $visited */
+    private function isTransferableType(?\ReflectionType $type, bool $allowVoid = false, array &$visited = []): bool
     {
         if ($type === null) {
             return true;
         }
         if ($type instanceof \ReflectionUnionType) {
             foreach ($type->getTypes() as $member) {
-                if (!$this->isTransferableType($member, $allowVoid)) {
+                if (!$this->isTransferableType($member, $allowVoid, $visited)) {
                     return false;
                 }
             }
@@ -2678,6 +2697,19 @@ final class Compiler
         if (class_exists($name)) {
             $class = new ReflectionClass($name);
             if ($class->isReadOnly()) {
+                if (isset($visited[$name])) {
+                    return true;
+                }
+                $visited[$name] = true;
+                foreach ($class->getProperties() as $property) {
+                    if ($property->isStatic()) {
+                        continue;
+                    }
+                    if (!$this->isTransferableType($property->getType(), false, $visited)) {
+                        return false;
+                    }
+                }
+
                 return true;
             }
         }

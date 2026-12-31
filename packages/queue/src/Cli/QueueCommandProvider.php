@@ -151,16 +151,22 @@ final class QueueCommandProvider implements CommandProvider
         bool &$running,
     ): int {
         $processed = 0;
+        $inFlight = 0;
         $slots = [];
         for ($slot = 0; $slot < $concurrency; $slot++) {
-            $slots[] = static function () use ($worker, $queue, $workerId, $slot, $lease, $sleep, $maxJobs, $once, &$running, &$processed): void {
+            $slots[] = static function () use ($worker, $queue, $workerId, $slot, $lease, $sleep, $maxJobs, $once, &$running, &$processed, &$inFlight): void {
                 $slotId = $workerId . '-c' . $slot;
                 try {
                     while ($running) {
-                        if ($maxJobs !== null && $processed >= $maxJobs) {
+                        if ($maxJobs !== null && ($processed + $inFlight) >= $maxJobs) {
                             break;
                         }
-                        $result = $worker->runOnce($queue, $slotId, $lease);
+                        $inFlight++;
+                        try {
+                            $result = $worker->runOnce($queue, $slotId, $lease);
+                        } finally {
+                            $inFlight--;
+                        }
                         if ($result === null) {
                             if ($once) {
                                 break;

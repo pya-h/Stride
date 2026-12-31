@@ -18,6 +18,8 @@ final class ProcessThreadPool implements ThreadPool
     private const HEADER_BYTES = 4;
     private const MAX_FRAME_BYTES = 64 * 1024 * 1024;
     private const SELECT_TIMEOUT_SECONDS = 1;
+    private const SHUTDOWN_POLL_US = 5_000;
+    private const SHUTDOWN_GRACE_POLLS = 20;
 
     private readonly int $workers;
     private readonly string $autoloadFile;
@@ -167,14 +169,23 @@ final class ProcessThreadPool implements ThreadPool
         $this->closed = true;
 
         foreach ($this->slots as $slot) {
-            @$this->writeFrame($slot['socket'], ['type' => 'shutdown']);
-            @fclose($slot['socket']);
+            if (is_resource($slot['socket'])) {
+                @$this->writeFrame($slot['socket'], ['type' => 'shutdown']);
+                @fclose($slot['socket']);
+            }
         }
 
         if (function_exists('pcntl_waitpid')) {
             foreach ($this->slots as $slot) {
                 $status = 0;
-                $pid = pcntl_waitpid($slot['pid'], $status, WNOHANG);
+                $pid = 0;
+                for ($poll = 0; $poll < self::SHUTDOWN_GRACE_POLLS; $poll++) {
+                    $pid = pcntl_waitpid($slot['pid'], $status, WNOHANG);
+                    if ($pid !== 0) {
+                        break;
+                    }
+                    usleep(self::SHUTDOWN_POLL_US);
+                }
                 if ($pid === 0 && function_exists('posix_kill')) {
                     @posix_kill($slot['pid'], SIGTERM);
                     pcntl_waitpid($slot['pid'], $status);
@@ -224,10 +235,26 @@ final class ProcessThreadPool implements ThreadPool
         }
 
         if ($pid === 0) {
-            fclose($parentSocket);
-            $this->runWorkerLoop($childSocket);
-            fclose($childSocket);
-            exit(0);
+            try {
+                if (is_resource($parentSocket)) {
+                    fclose($parentSocket);
+                }
+                // close inherited sibling sockets and mark closed so __destruct() cannot kill siblings
+                foreach ($this->slots as $slot) {
+                    if (is_resource($slot['socket'])) {
+                        @fclose($slot['socket']);
+                    }
+                }
+                $this->slots = [];
+                $this->closed = true;
+                $this->runWorkerLoop($childSocket);
+                if (is_resource($childSocket)) {
+                    fclose($childSocket);
+                }
+                exit(0);
+            } catch (Throwable) {
+                exit(1);
+            }
         }
 
         fclose($childSocket);
@@ -239,7 +266,10 @@ final class ProcessThreadPool implements ThreadPool
     {
         if (isset($this->slots[$slotId])) {
             $old = $this->slots[$slotId];
-            @fclose($old['socket']);
+            unset($this->slots[$slotId]);
+            if (is_resource($old['socket'])) {
+                @fclose($old['socket']);
+            }
             if (function_exists('pcntl_waitpid')) {
                 $status = 0;
                 $reaped = pcntl_waitpid($old['pid'], $status, WNOHANG);
@@ -301,6 +331,10 @@ final class ProcessThreadPool implements ThreadPool
      */
     private function writeFrame($socket, array $payload): bool
     {
+        if (!is_resource($socket)) {
+            return false;
+        }
+
         $encoded = serialize($payload);
         $length = strlen($encoded);
         if ($length > self::MAX_FRAME_BYTES) {
@@ -357,8 +391,14 @@ final class ProcessThreadPool implements ThreadPool
         $buffer = '';
         while (strlen($buffer) < $length) {
             $chunk = @fread($socket, $length - strlen($buffer));
-            if ($chunk === false || $chunk === '') {
+            if ($chunk === false) {
                 return null;
+            }
+            if ($chunk === '') {
+                if (feof($socket)) {
+                    return null;
+                }
+                continue;
             }
             $buffer .= $chunk;
         }

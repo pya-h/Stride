@@ -81,7 +81,7 @@ final class SwooleRuntime implements AsyncRuntime
 
         $channel = new Channel(count($tasks));
         $token = new CancellationToken();
-        $parentContext = Context::all();
+        $parentContext = Context::inheritable();
         $spawned = 0;
 
         foreach ($tasks as $task) {
@@ -91,6 +91,7 @@ final class SwooleRuntime implements AsyncRuntime
                     foreach ($parentContext as $ctxKey => $ctxValue) {
                         Context::set($ctxKey, $ctxValue);
                     }
+                    Context::setLocal(CancellationToken::CONTEXT_KEY, $token);
                     $token->throwIfCancelled();
                     $value = $task();
                     $channel->push(['ok' => true, 'value' => $value]);
@@ -161,13 +162,14 @@ final class SwooleRuntime implements AsyncRuntime
 
         $channel = new Channel(1);
         $token = new CancellationToken();
-        $parentContext = Context::all();
+        $parentContext = Context::inheritable();
 
         $cid = SwooleCompat::createCoroutine(static function () use ($task, $token, $channel, $parentContext): void {
             try {
                 foreach ($parentContext as $ctxKey => $ctxValue) {
                     Context::set($ctxKey, $ctxValue);
                 }
+                Context::setLocal(CancellationToken::CONTEXT_KEY, $token);
                 $value = $task();
                 $channel->push(['ok' => true, 'value' => $value]);
             } catch (Throwable $error) {
@@ -207,7 +209,7 @@ final class SwooleRuntime implements AsyncRuntime
             return $task();
         }
 
-        $parentContext = Context::all();
+        $parentContext = Context::inheritable();
 
         return SwooleCompat::createCoroutine(static function () use ($task, $parentContext): void {
             try {

@@ -11,6 +11,8 @@ use thiserror::Error;
 const MAX_HEADERS: usize = 100;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 1_048_576;
+const MAX_CHUNK_LINE_BYTES: usize = 4_096;
+const MAX_TRAILER_BYTES: usize = 16_384;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
@@ -291,8 +293,14 @@ pub fn decode_chunked(
 
     loop {
         let Some(rel_end) = find_crlf(&input[cursor..]) else {
+            if input.len() - cursor > MAX_CHUNK_LINE_BYTES {
+                return Err(ParseError::Invalid("chunk size line too long"));
+            }
             return Ok(None);
         };
+        if rel_end > MAX_CHUNK_LINE_BYTES {
+            return Err(ParseError::Invalid("chunk size line too long"));
+        }
         let size_line = &input[cursor..cursor + rel_end];
         let size_part = size_line
             .split(|byte| *byte == b';')
@@ -311,11 +319,18 @@ pub fn decode_chunked(
 
         if chunk_len == 0 {
             // consume optional trailer header lines until the terminating empty CRLF
+            let trailer_start = cursor;
             loop {
                 let Some(trailer_end) = find_crlf(&input[cursor..]) else {
+                    if input.len() - trailer_start > MAX_TRAILER_BYTES {
+                        return Err(ParseError::HeaderTooLarge(MAX_TRAILER_BYTES));
+                    }
                     return Ok(None);
                 };
                 cursor += trailer_end + 2;
+                if cursor - trailer_start > MAX_TRAILER_BYTES {
+                    return Err(ParseError::HeaderTooLarge(MAX_TRAILER_BYTES));
+                }
                 if trailer_end == 0 {
                     return Ok(Some((body, cursor)));
                 }
@@ -665,5 +680,39 @@ mod tests {
             );
             input.clear();
         }
+    }
+
+    #[test]
+    fn rejects_oversized_chunk_size_line_without_waiting_for_crlf() {
+        let oversized = vec![b'0'; MAX_CHUNK_LINE_BYTES + 1];
+        assert_eq!(
+            Err(ParseError::Invalid("chunk size line too long")),
+            decode_chunked(&oversized, 1024),
+        );
+
+        let mut with_crlf = vec![b'0'; MAX_CHUNK_LINE_BYTES + 1];
+        with_crlf.extend_from_slice(b"\r\n\r\n");
+        assert_eq!(
+            Err(ParseError::Invalid("chunk size line too long")),
+            decode_chunked(&with_crlf, 1024),
+        );
+    }
+
+    #[test]
+    fn rejects_oversized_chunked_trailers_without_waiting_for_end() {
+        let mut incomplete = b"0\r\nX-Pad: ".to_vec();
+        incomplete.extend(std::iter::repeat_n(b'a', MAX_TRAILER_BYTES + 1));
+        assert_eq!(
+            Err(ParseError::HeaderTooLarge(MAX_TRAILER_BYTES)),
+            decode_chunked(&incomplete, 1024),
+        );
+
+        let mut complete = b"0\r\nX-Pad: ".to_vec();
+        complete.extend(std::iter::repeat_n(b'a', MAX_TRAILER_BYTES + 1));
+        complete.extend_from_slice(b"\r\n\r\n");
+        assert_eq!(
+            Err(ParseError::HeaderTooLarge(MAX_TRAILER_BYTES)),
+            decode_chunked(&complete, 1024),
+        );
     }
 }

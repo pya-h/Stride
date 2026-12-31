@@ -52,12 +52,22 @@ test('server: ServerOptions validates bounds and reads server/legacy worker keys
     assertSame(10_000, $modern->maxRequests);
     assertSame(4096, $modern->maxHeaderBytes);
     assertSame(PHP_INT_MAX, $modern->toNativeOptions()['max_body_bytes']);
+    assertSame(10_000, $modern->toNativeOptions()['max_requests']);
 
     assertThrows(InvalidArgumentException::class, static fn () => new ServerOptions(port: 70_000));
     assertThrows(InvalidArgumentException::class, static fn () => new ServerOptions(workers: 0));
     assertThrows(InvalidArgumentException::class, static fn () => new ServerOptions(taskWorkers: -1));
     assertThrows(InvalidArgumentException::class, static fn () => new ServerOptions(maxCoroutines: 0));
     assertThrows(InvalidArgumentException::class, static fn () => new ServerOptions(maxRequests: -1));
+
+    $missingRoot = sys_get_temp_dir() . '/stride_missing_serve_' . bin2hex(random_bytes(4));
+    mkdir($missingRoot, 0777, true);
+    try {
+        $error = assertThrows(RuntimeException::class, static fn () => \Stride\Application::serveModule('Missing\\AppModule', root: $missingRoot));
+        assertTrue(str_contains($error->getMessage(), 'artifact not found'));
+    } finally {
+        @rmdir($missingRoot);
+    }
 });
 
 test('server: ServerRuntimes validates names and explains missing runtimes', function (): void {

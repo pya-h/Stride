@@ -551,6 +551,7 @@ final class Repository
         $inTransaction = method_exists($this->db, 'inTransaction') && $this->db->inTransaction();
         $canFanOut = count($resolved) > 1
             && !$inTransaction
+            && !($this->db instanceof \Stride\Db\PdoDatabase)
             && class_exists(\Stride\Async\Async::class, false)
             && \Stride\Async\Async::isAsync();
 

@@ -201,3 +201,65 @@ test('http: AsyncHttpTransport parses redirects/headers and rejects CRLF injecti
     });
     assertThrows(InvalidArgumentException::class, static fn () => AsyncHttpTransport::create(0.0));
 });
+
+test('pool: factory failures release creating slots, tx stays local, and Stride\\Db\\DatabaseFactory switches cleanly', function (): void {
+    $shouldFail = true;
+    $seq = 0;
+    $pool = new ConnectionPool(
+        new PoolConfig(min: 0, max: 1, borrowTimeoutMs: 20),
+        static function () use (&$shouldFail, &$seq): object {
+            if ($shouldFail) {
+                throw new RuntimeException('connect refused');
+            }
+
+            return (object) ['id' => ++$seq];
+        },
+    );
+    assertThrows(RuntimeException::class, static fn () => $pool->borrow());
+    $shouldFail = false;
+    $conn = $pool->borrow();
+    assertSame(1, $conn->id);
+    $pool->release($conn);
+    $pool->close();
+
+    // pinned transaction connection must not leak through Context::inheritable()
+    $db = PooledPdoDatabase::fromDsn('sqlite::memory:', poolConfig: new PoolConfig(max: 1));
+    \Stride\Async\Context::clear();
+    \Stride\Async\Context::set('trace', 'abc');
+    $db->transaction(static function ($tx): void {
+        assertSame(['trace' => 'abc'], \Stride\Async\Context::inheritable());
+    });
+    \Stride\Async\Context::clear();
+
+    // Stride\Db\DatabaseFactory switches between PdoDatabase and PooledPdoDatabase
+    Async::reset();
+    $config = new Config([
+        'database' => [
+            'default' => 'default',
+            'connections' => [
+                'default' => ['dsn' => 'sqlite::memory:'],
+            ],
+        ],
+    ]);
+    $syncDb = \Stride\Db\DatabaseFactory::create($config);
+    assertTrue($syncDb instanceof PdoDatabase);
+    assertFalse($syncDb->inTransaction());
+
+    Async::setRuntime(new class implements \Stride\Async\AsyncRuntime {
+        public function isAsync(): bool { return true; }
+        public function currentId(): int { return 1; }
+        public function defer(callable $callback): void {}
+        public function sleep(float $seconds): void {}
+        public function all(array $tasks): array { return []; }
+        public function race(array $tasks): mixed { return null; }
+        public function map(iterable $items, callable $fn, int $concurrency = 0): array { return []; }
+        public function timeout(float $seconds, callable $task): mixed { return $task(); }
+        public function spawn(callable $task): mixed { return $task(); }
+    });
+    try {
+        $asyncDb = \Stride\Db\DatabaseFactory::create($config);
+        assertTrue($asyncDb instanceof PooledPdoDatabase);
+    } finally {
+        Async::reset();
+    }
+});

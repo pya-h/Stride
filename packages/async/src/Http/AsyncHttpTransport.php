@@ -61,7 +61,9 @@ final class AsyncHttpTransport
             ]);
 
             $raw = @file_get_contents($uri, false, $context);
-            $rawHeaders = $http_response_header ?? [];
+            $rawHeaders = function_exists('http_get_last_response_headers')
+                ? (http_get_last_response_headers() ?? [])
+                : ($http_response_header ?? []);
             [$status, $responseHeaders] = self::parseResponseHeaders($rawHeaders);
             $decoded = json_decode((string) $raw, true);
 

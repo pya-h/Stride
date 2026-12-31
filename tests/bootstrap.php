@@ -12,7 +12,12 @@ require __DIR__ . '/Support.php';
 
 use Stride\Tests\Harness;
 
-register_shutdown_function(static function (): void {
+$ownerPid = getmypid();
+register_shutdown_function(static function () use ($ownerPid): void {
+    // forked worker processes inherit shutdown callbacks; only the owning runner removes temp trees
+    if (getmypid() !== $ownerPid) {
+        return;
+    }
     foreach (Harness::$temporaryDirectories as $directory) {
         \Stride\Tests\removeTree($directory);
     }

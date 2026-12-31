@@ -20,8 +20,13 @@ use Throwable;
  */
 final class PooledRedisCache implements Cache
 {
+    private const CONNECT_TIMEOUT_SECONDS = 2.0;
+
     /** @var ConnectionPool<Redis> */
     private readonly ConnectionPool $pool;
+
+    /** @var \WeakMap<Redis, RedisCache> */
+    private \WeakMap $wrappers;
 
     /**
      * @param callable(): Redis $connector
@@ -31,6 +36,7 @@ final class PooledRedisCache implements Cache
         private readonly string $prefix = 'stride:',
         ?PoolConfig $poolConfig = null,
     ) {
+        $this->wrappers = new \WeakMap();
         $this->pool = new ConnectionPool(
             $poolConfig ?? new PoolConfig(),
             $connector,
@@ -62,7 +68,7 @@ final class PooledRedisCache implements Cache
 
         $connector = static function () use ($host, $port, $password, $database): Redis {
             $client = new Redis();
-            if (!$client->connect($host, $port, 2.0)) {
+            if (!$client->connect($host, $port, self::CONNECT_TIMEOUT_SECONDS)) {
                 throw new RuntimeException("Cannot connect to Redis at {$host}:{$port}");
             }
             if (is_string($password) && $password !== '' && !$client->auth($password)) {
@@ -97,7 +103,7 @@ final class PooledRedisCache implements Cache
     public function get(string $key, mixed $default = null): mixed
     {
         return $this->pool->withConnection(
-            fn (Redis $redis): mixed => (new RedisCache($redis, $this->prefix))->get($key, $default),
+            fn (Redis $redis): mixed => $this->wrapper($redis)->get($key, $default),
             discardOnError: true,
         );
     }
@@ -105,7 +111,7 @@ final class PooledRedisCache implements Cache
     public function set(string $key, mixed $value, null|int|DateInterval $ttl = null): bool
     {
         return $this->pool->withConnection(
-            fn (Redis $redis): bool => (new RedisCache($redis, $this->prefix))->set($key, $value, $ttl),
+            fn (Redis $redis): bool => $this->wrapper($redis)->set($key, $value, $ttl),
             discardOnError: true,
         );
     }
@@ -113,7 +119,7 @@ final class PooledRedisCache implements Cache
     public function delete(string $key): bool
     {
         return $this->pool->withConnection(
-            fn (Redis $redis): bool => (new RedisCache($redis, $this->prefix))->delete($key),
+            fn (Redis $redis): bool => $this->wrapper($redis)->delete($key),
             discardOnError: true,
         );
     }
@@ -121,7 +127,7 @@ final class PooledRedisCache implements Cache
     public function has(string $key): bool
     {
         return $this->pool->withConnection(
-            fn (Redis $redis): bool => (new RedisCache($redis, $this->prefix))->has($key),
+            fn (Redis $redis): bool => $this->wrapper($redis)->has($key),
             discardOnError: true,
         );
     }
@@ -129,8 +135,13 @@ final class PooledRedisCache implements Cache
     public function clear(): bool
     {
         return $this->pool->withConnection(
-            fn (Redis $redis): bool => (new RedisCache($redis, $this->prefix))->clear(),
+            fn (Redis $redis): bool => $this->wrapper($redis)->clear(),
             discardOnError: true,
         );
+    }
+
+    private function wrapper(Redis $redis): RedisCache
+    {
+        return $this->wrappers[$redis] ??= new RedisCache($redis, $this->prefix);
     }
 }

@@ -21,6 +21,7 @@ use Throwable;
 final class SwooleServerRuntime implements ServerRuntime
 {
     private const GRACEFUL_SHUTDOWN_SECONDS = 30;
+    private const PACKAGE_OVERHEAD_BYTES = 65_536;
 
     public function name(): string
     {
@@ -62,9 +63,18 @@ final class SwooleServerRuntime implements ServerRuntime
             $settings['max_request'] = $options->maxRequests;
         }
         if ($options->maxBodyBytes > 0) {
-            $settings['package_max_length'] = $options->maxBodyBytes;
+            // reserve room for headers and framing so Stride's handler emits the 413 response
+            $settings['package_max_length'] = $options->maxBodyBytes + $options->maxHeaderBytes + self::PACKAGE_OVERHEAD_BYTES;
         }
         $server->set($settings);
+
+        if ($options->taskWorkers > 0) {
+            $server->on('task', static function (object $srv, object $task): void {
+                $data = is_array($task->data ?? null) ? $task->data : [];
+                $task->finish(\Stride\Async\Threads\SwooleTaskPool::dispatch($data));
+            });
+            $server->on('finish', static function (): void {});
+        }
 
         $server->on('workerStart', static function (object $srv, int $workerId) use ($lifecycle): void {
             Async::setRuntime(new SwooleRuntime(enableHooks: false));

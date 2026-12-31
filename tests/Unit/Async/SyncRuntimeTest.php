@@ -224,3 +224,49 @@ test('db: PdoDatabase driverName parses DSN without forcing connection', functio
     $sqlite = PdoDatabase::fromDsn('sqlite:/tmp/does-not-need-to-be-opened-yet-' . uniqid() . '.db');
     assertSame('sqlite', $sqlite->driverName());
 });
+
+test('async: nested defers, Context::inheritable and CancellationToken weak child & error isolation', function (): void {
+    Async::reset();
+
+    $order = [];
+    Async::defer(static function () use (&$order): void {
+        $order[] = 'outer';
+        Async::defer(static function () use (&$order): void {
+            $order[] = 'inner';
+        });
+    });
+    SyncRuntime::flushPendingDefers();
+    assertSame(['outer', 'inner'], $order);
+
+    Context::set('trace_id', 't-1');
+    Context::setLocal('tx_handle', new stdClass());
+    assertTrue(Context::getLocal('tx_handle') instanceof stdClass);
+    assertSame(['trace_id' => 't-1'], Context::inheritable());
+    Context::forgetLocal('tx_handle');
+    assertNull(Context::getLocal('tx_handle'));
+    Context::clear();
+
+    $parent = new CancellationToken();
+    $weakRef = WeakReference::create($parent->child());
+    gc_collect_cycles();
+    assertNull($weakRef->get(), 'parent token must not retain unreachable child tokens');
+
+    $notified = [];
+    $token = new CancellationToken();
+    $token->onCancel(static function () use (&$notified): never {
+        $notified[] = 'first';
+        throw new RuntimeException('listener failure');
+    });
+    $token->onCancel(static function () use (&$notified): void {
+        $notified[] = 'second';
+    });
+    $err = assertThrows(RuntimeException::class, static fn () => $token->cancel('stop'));
+    assertSame('listener failure', $err->getMessage());
+    assertSame(['first', 'second'], $notified);
+
+    $active = new CancellationToken();
+    Context::setLocal(CancellationToken::CONTEXT_KEY, $active);
+    assertSame($active, CancellationToken::current());
+    Context::clear();
+    assertNull(CancellationToken::current());
+});

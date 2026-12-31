@@ -49,6 +49,11 @@ final class PdoDatabase implements Database
         return $clone;
     }
 
+    public function inTransaction(): bool
+    {
+        return $this->inTransaction;
+    }
+
     /**
      * @param array<int|string, mixed> $options
      */

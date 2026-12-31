@@ -103,6 +103,17 @@ test('async-pkg: TaskGroup joins keyed results, cancels on failFast and aggregat
 
     $caught = assertThrows(AggregateAsyncException::class, static fn () => $multi->join());
     assertSame(['a', 'b'], array_keys($caught->exceptions));
+
+    // original scope error must not be masked by sibling cancellation errors
+    $scopeError = assertThrows(LogicException::class, static function (): void {
+        TaskGroup::run(static function (TaskGroup $scope): never {
+            $scope->spawn(static function (): string {
+                return 'child';
+            }, 'child');
+            throw new LogicException('scope failed first');
+        });
+    });
+    assertSame('scope failed first', $scopeError->getMessage());
 });
 
 test('async-pkg: SwooleServerRuntime converts requests and streams chunks incrementally', function (): void {

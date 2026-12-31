@@ -111,6 +111,7 @@ final readonly class ServerOptions
             'max_header_bytes' => $this->maxHeaderBytes,
             'max_headers' => $this->maxHeaders,
             'max_body_bytes' => $this->maxBodyBytes > 0 ? $this->maxBodyBytes : PHP_INT_MAX,
+            'max_requests' => $this->maxRequests,
             'read_timeout_ms' => $this->readTimeoutMs,
             'write_timeout_ms' => $this->writeTimeoutMs,
         ];
