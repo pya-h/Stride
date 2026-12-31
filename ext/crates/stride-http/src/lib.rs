@@ -1,7 +1,7 @@
 //! HTTP/1.1 request head parsing and framing for the experimental worker.
 //!
 //! Only what a request needs before dispatch: the request line, headers, keep-alive
-//! decision and body length. Chunked bodies are rejected until the worker supports them.
+//! decision, body length, and RFC 9112 chunked transfer decoding.
 
 pub mod server;
 
@@ -38,6 +38,7 @@ pub struct RequestHead {
     pub headers: Vec<(String, Vec<u8>)>,
     pub keep_alive: bool,
     pub content_length: usize,
+    pub chunked: bool,
 }
 
 impl RequestHead {
@@ -162,12 +163,14 @@ pub fn parse_head(
         return Err(ParseError::Invalid("empty Host header"));
     }
 
+    let (content_length, chunked) = body_framing(&parsed, limits)?;
     let head = RequestHead {
         method: method.to_string(),
         target: target.to_string(),
         http_10,
         keep_alive: keep_alive(http_10, &parsed),
-        content_length: body_length(&parsed, limits)?,
+        content_length,
+        chunked,
         headers: parsed,
     };
 
@@ -212,10 +215,12 @@ fn keep_alive(http_10: bool, headers: &[(String, Vec<u8>)]) -> bool {
     }
 }
 
-fn body_length(headers: &[(String, Vec<u8>)], limits: &Limits) -> Result<usize, ParseError> {
+fn body_framing(
+    headers: &[(String, Vec<u8>)],
+    limits: &Limits,
+) -> Result<(usize, bool), ParseError> {
     let mut declared: Option<usize> = None;
-    let mut saw_transfer_encoding = false;
-    let mut saw_chunked = false;
+    let mut transfer_codings: Vec<Vec<u8>> = Vec::new();
 
     for (name, value) in headers {
         match name.as_str() {
@@ -235,26 +240,31 @@ fn body_length(headers: &[(String, Vec<u8>)], limits: &Limits) -> Result<usize, 
                 declared = Some(length);
             }
             "transfer-encoding" => {
-                saw_transfer_encoding = true;
-                if value.split(|byte| *byte == b',').any(|token| {
-                    let token = token.split(|byte| *byte == b';').next().unwrap_or(token);
-                    token.trim_ascii().eq_ignore_ascii_case(b"chunked")
-                }) {
-                    saw_chunked = true;
+                for token in value.split(|byte| *byte == b',') {
+                    let coding = token
+                        .split(|byte| *byte == b';')
+                        .next()
+                        .unwrap_or(token)
+                        .trim_ascii();
+                    if coding.is_empty() {
+                        continue;
+                    }
+                    transfer_codings.push(coding.to_ascii_lowercase());
                 }
             }
             _ => {}
         }
     }
 
-    if saw_transfer_encoding {
+    if !transfer_codings.is_empty() {
         if declared.is_some() {
             return Err(ParseError::Invalid(
                 "Content-Length and Transfer-Encoding together",
             ));
         }
-        if saw_chunked {
-            return Err(ParseError::ChunkedBody);
+        // RFC 9112 §6.3: accept only a single `chunked` coding to avoid smuggling ambiguity
+        if transfer_codings.len() == 1 && transfer_codings[0] == b"chunked" {
+            return Ok((0, true));
         }
 
         return Err(ParseError::Invalid("unsupported Transfer-Encoding"));
@@ -265,7 +275,82 @@ fn body_length(headers: &[(String, Vec<u8>)], limits: &Limits) -> Result<usize, 
         return Err(ParseError::BodyTooLarge(limits.max_body_bytes));
     }
 
-    Ok(length)
+    Ok((length, false))
+}
+
+/// Decodes one RFC 9112 §7.1 chunked body from `input`, enforcing `max_body_bytes`
+/// incrementally so oversized streams fail fast before buffering unbounded memory.
+///
+/// Returns `Ok(None)` when more bytes are needed, or `Ok(Some((body, consumed)))`.
+pub fn decode_chunked(
+    input: &[u8],
+    max_body_bytes: usize,
+) -> Result<Option<(Vec<u8>, usize)>, ParseError> {
+    let mut cursor = 0usize;
+    let mut body = Vec::new();
+
+    loop {
+        let Some(rel_end) = find_crlf(&input[cursor..]) else {
+            return Ok(None);
+        };
+        let size_line = &input[cursor..cursor + rel_end];
+        let size_part = size_line
+            .split(|byte| *byte == b';')
+            .next()
+            .unwrap_or(size_line)
+            .trim_ascii();
+        if size_part.is_empty() || !size_part.iter().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(ParseError::Invalid("invalid chunk size"));
+        }
+        let size_text = std::str::from_utf8(size_part)
+            .map_err(|_| ParseError::Invalid("invalid chunk size"))?;
+        let chunk_len = usize::from_str_radix(size_text, 16)
+            .map_err(|_| ParseError::Invalid("chunk size overflow"))?;
+
+        cursor += rel_end + 2;
+
+        if chunk_len == 0 {
+            // consume optional trailer header lines until the terminating empty CRLF
+            loop {
+                let Some(trailer_end) = find_crlf(&input[cursor..]) else {
+                    return Ok(None);
+                };
+                cursor += trailer_end + 2;
+                if trailer_end == 0 {
+                    return Ok(Some((body, cursor)));
+                }
+            }
+        }
+
+        let new_len = body
+            .len()
+            .checked_add(chunk_len)
+            .ok_or(ParseError::BodyTooLarge(max_body_bytes))?;
+        if new_len > max_body_bytes {
+            return Err(ParseError::BodyTooLarge(max_body_bytes));
+        }
+
+        let Some(data_end) = cursor
+            .checked_add(chunk_len)
+            .and_then(|end| end.checked_add(2))
+        else {
+            return Err(ParseError::Invalid("chunk size overflow"));
+        };
+        if input.len() < data_end {
+            return Ok(None);
+        }
+
+        if &input[cursor + chunk_len..data_end] != b"\r\n" {
+            return Err(ParseError::Invalid("missing CRLF after chunk data"));
+        }
+
+        body.extend_from_slice(&input[cursor..cursor + chunk_len]);
+        cursor = data_end;
+    }
+}
+
+fn find_crlf(bytes: &[u8]) -> Option<usize> {
+    bytes.windows(2).position(|pair| pair == b"\r\n")
 }
 
 #[cfg(test)]
@@ -360,11 +445,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_chunked_and_smuggled_framing() {
-        assert_eq!(
-            Err(ParseError::ChunkedBody),
-            parse("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"),
-        );
+    fn parses_chunked_and_rejects_smuggled_framing() {
+        let parsed = head("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n");
+        assert!(parsed.chunked);
+        assert_eq!(0, parsed.content_length);
+
         assert_eq!(
             Err(ParseError::Invalid(
                 "Content-Length and Transfer-Encoding together"
@@ -372,6 +457,32 @@ mod tests {
             parse(
                 "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n"
             ),
+        );
+        assert_eq!(
+            Err(ParseError::Invalid("unsupported Transfer-Encoding")),
+            parse("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked, chunked\r\n\r\n"),
+        );
+    }
+
+    #[test]
+    fn decodes_chunked_bodies_with_extensions_trailers_and_limits() {
+        assert_eq!(Ok(None), decode_chunked(b"5\r\nhel", 16));
+        let sample = b"5;ext=1\r\nhello\r\n6\r\n world\r\n0\r\nX: y\r\n\r\n";
+        assert_eq!(
+            Ok(Some((b"hello world".to_vec(), sample.len()))),
+            decode_chunked(sample, 16),
+        );
+        assert_eq!(
+            Err(ParseError::BodyTooLarge(4)),
+            decode_chunked(b"5\r\nhello\r\n0\r\n\r\n", 4),
+        );
+        assert_eq!(
+            Err(ParseError::Invalid("invalid chunk size")),
+            decode_chunked(b"zz\r\n\r\n", 16),
+        );
+        assert_eq!(
+            Err(ParseError::Invalid("missing CRLF after chunk data")),
+            decode_chunked(b"2\r\nabXX0\r\n\r\n", 16),
         );
     }
 
@@ -431,15 +542,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_any_transfer_encoding() {
+    fn rejects_any_unsupported_transfer_encoding() {
         assert_eq!(
             Err(ParseError::Invalid("unsupported Transfer-Encoding")),
             parse("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip\r\n\r\n"),
         );
-        assert_eq!(
-            Err(ParseError::ChunkedBody),
-            parse("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked;foo=bar\r\n\r\n"),
-        );
+        let parsed =
+            head("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked;foo=bar\r\n\r\n");
+        assert!(parsed.chunked);
         assert_eq!(
             Err(ParseError::Invalid(
                 "Content-Length and Transfer-Encoding together"

@@ -16,7 +16,7 @@ use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendCallable, Zval};
 use ext_php_rs::zend::ExecutorGlobals;
-use stride_http::server::{Incoming, Response, Timeouts, serve};
+use stride_http::server::{Incoming, Response, Timeouts, serve_with_max_requests};
 use stride_http::{Limits, RequestHead};
 
 #[php_class]
@@ -46,17 +46,20 @@ fn install_signal_handlers() {
 struct Config {
     limits: Limits,
     timeouts: Timeouts,
+    max_requests: usize,
 }
 
 fn config_from(options: &HashMap<String, i64>) -> Result<Config, String> {
     let mut limits = Limits::default();
     let mut timeouts = Timeouts::default();
+    let mut max_requests = 0usize;
 
     for (key, value) in options {
         match key.as_str() {
             "max_header_bytes" => limits.max_header_bytes = bounded(key, *value, 256, 1_048_576)?,
             "max_headers" => limits.max_headers = bounded(key, *value, 1, 10_000)?,
             "max_body_bytes" => limits.max_body_bytes = bounded(key, *value, 0, i64::MAX)?,
+            "max_requests" => max_requests = bounded(key, *value, 0, i64::MAX)?,
             "read_timeout_ms" => {
                 timeouts.read = Duration::from_millis(bounded(key, *value, 1, i64::MAX)? as u64)
             }
@@ -67,7 +70,11 @@ fn config_from(options: &HashMap<String, i64>) -> Result<Config, String> {
         }
     }
 
-    Ok(Config { limits, timeouts })
+    Ok(Config {
+        limits,
+        timeouts,
+        max_requests,
+    })
 }
 
 fn bounded(name: &str, value: i64, min: i64, max: i64) -> Result<usize, String> {
@@ -100,11 +107,12 @@ impl Server {
         #[cfg(unix)]
         install_signal_handlers();
 
-        serve(
+        serve_with_max_requests(
             listener,
             &config.limits,
             &config.timeouts,
             &SHUTDOWN,
+            config.max_requests,
             |incoming| call_handler(&handler, incoming),
         );
 

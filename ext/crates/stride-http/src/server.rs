@@ -12,7 +12,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::{Limits, ParseError, RequestHead, parse_head};
+use crate::{Limits, ParseError, RequestHead, decode_chunked, parse_head};
 
 const READ_CHUNK: usize = 8192;
 const INITIAL_WRITE_BUF: usize = 4096;
@@ -25,6 +25,8 @@ struct ConnectionState<'a> {
     limits: &'a Limits,
     timeouts: &'a Timeouts,
     shutdown: &'a AtomicBool,
+    max_requests: usize,
+    served_requests: usize,
     date_cache: &'a mut DateCache,
     write_buf: &'a mut Vec<u8>,
     read_chunk: &'a mut [u8; READ_CHUNK],
@@ -115,6 +117,21 @@ pub fn serve<F>(
     limits: &Limits,
     timeouts: &Timeouts,
     shutdown: &AtomicBool,
+    handler: F,
+) where
+    F: FnMut(&Incoming<'_>) -> Response,
+{
+    serve_with_max_requests(listener, limits, timeouts, shutdown, 0, handler);
+}
+
+/// Runs the accept loop until `shutdown` is set or `max_requests` requests have
+/// been served (`0` means unlimited).
+pub fn serve_with_max_requests<F>(
+    listener: TcpListener,
+    limits: &Limits,
+    timeouts: &Timeouts,
+    shutdown: &AtomicBool,
+    max_requests: usize,
     mut handler: F,
 ) where
     F: FnMut(&Incoming<'_>) -> Response,
@@ -130,12 +147,16 @@ pub fn serve<F>(
         limits,
         timeouts,
         shutdown,
+        max_requests,
+        served_requests: 0,
         date_cache: &mut date_cache,
         write_buf: &mut write_buf,
         read_chunk: &mut read_chunk,
     };
 
-    while !state.shutdown.load(Ordering::Relaxed) {
+    while !state.shutdown.load(Ordering::Relaxed)
+        && (state.max_requests == 0 || state.served_requests < state.max_requests)
+    {
         match listener.accept() {
             Ok((stream, peer)) => serve_connection(stream, peer, &mut state, &mut handler),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -199,35 +220,92 @@ fn serve_connection<F>(
             return;
         }
 
-        let Some(total) = head_len.checked_add(head.content_length) else {
-            let meta = ResponseMeta {
-                http_10: head.http_10,
-                head_only: false,
-                keep_alive: false,
-                date: state.date_cache.current(),
-            };
-            let _ = write_response_into(&mut stream, state.write_buf, &meta, &Response::error(400));
-            return;
-        };
-
-        if head.expects_continue()
-            && head.content_length > 0
-            && pending.len() < total
-            && (stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_err()
-                || stream.flush().is_err())
-        {
-            return;
-        }
-
-        while pending.len() < total {
-            if !fill(&mut stream, &mut pending, state.read_chunk, deadline) {
+        let (decoded_chunked, total) = if head.chunked {
+            if head.expects_continue()
+                && (stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_err()
+                    || stream.flush().is_err())
+            {
                 return;
             }
-        }
+            loop {
+                match decode_chunked(&pending[head_len..], state.limits.max_body_bytes) {
+                    Ok(Some((body, consumed))) => match head_len.checked_add(consumed) {
+                        Some(end) => break (Some(body), end),
+                        None => {
+                            let meta = ResponseMeta {
+                                http_10: head.http_10,
+                                head_only: false,
+                                keep_alive: false,
+                                date: state.date_cache.current(),
+                            };
+                            let _ = write_response_into(
+                                &mut stream,
+                                state.write_buf,
+                                &meta,
+                                &Response::error(400),
+                            );
+                            return;
+                        }
+                    },
+                    Ok(None) => {
+                        if !fill(&mut stream, &mut pending, state.read_chunk, deadline) {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        let meta = ResponseMeta {
+                            http_10: head.http_10,
+                            head_only: false,
+                            keep_alive: false,
+                            date: state.date_cache.current(),
+                        };
+                        let _ = write_response_into(
+                            &mut stream,
+                            state.write_buf,
+                            &meta,
+                            &Response::error(status_for(error)),
+                        );
+                        return;
+                    }
+                }
+            }
+        } else {
+            let Some(total) = head_len.checked_add(head.content_length) else {
+                let meta = ResponseMeta {
+                    http_10: head.http_10,
+                    head_only: false,
+                    keep_alive: false,
+                    date: state.date_cache.current(),
+                };
+                let _ =
+                    write_response_into(&mut stream, state.write_buf, &meta, &Response::error(400));
+                return;
+            };
 
+            if head.expects_continue()
+                && head.content_length > 0
+                && pending.len() < total
+                && (stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_err()
+                    || stream.flush().is_err())
+            {
+                return;
+            }
+
+            while pending.len() < total {
+                if !fill(&mut stream, &mut pending, state.read_chunk, deadline) {
+                    return;
+                }
+            }
+
+            (None, total)
+        };
+
+        let body_slice = decoded_chunked
+            .as_deref()
+            .unwrap_or(&pending[head_len..total]);
         let response = handler(&Incoming {
             head: &head,
-            body: &pending[head_len..total],
+            body: body_slice,
             remote_addr,
         });
         let response = if valid_response(&response) {
@@ -236,7 +314,10 @@ fn serve_connection<F>(
             Response::error(500)
         };
 
-        let keep_alive = head.keep_alive && !state.shutdown.load(Ordering::Relaxed);
+        state.served_requests = state.served_requests.saturating_add(1);
+        let reached_limit = state.max_requests > 0 && state.served_requests >= state.max_requests;
+        let keep_alive =
+            head.keep_alive && !state.shutdown.load(Ordering::Relaxed) && !reached_limit;
         let meta = ResponseMeta {
             http_10: head.http_10,
             head_only: head.method == "HEAD",
@@ -790,5 +871,72 @@ mod tests {
 
         shutdown.store(true, Ordering::Relaxed);
         handle.join().expect("server thread");
+    }
+
+    #[test]
+    fn decodes_chunked_post_over_keep_alive() {
+        let (port, shutdown, handle) = spawn_server(|incoming| {
+            let text = std::str::from_utf8(incoming.body).unwrap_or("");
+            response(200, text)
+        });
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        stream
+            .write_all(
+                b"POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\nGET /next HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+            )
+            .expect("write");
+
+        let first = read_response(&mut stream);
+        assert!(first.ends_with("\r\n\r\nhello world"), "{first}");
+        let second = read_response(&mut stream);
+        assert!(second.starts_with("HTTP/1.1 200 OK\r\n"), "{second}");
+
+        shutdown.store(true, Ordering::Relaxed);
+        handle.join().expect("server thread");
+    }
+
+    #[test]
+    fn serve_with_max_requests_exits_after_finishing_response() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&shutdown);
+        let handle = std::thread::spawn(move || {
+            serve_with_max_requests(
+                listener,
+                &Limits::default(),
+                &Timeouts::default(),
+                &flag,
+                2,
+                |_| response(200, "ok"),
+            );
+        });
+
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        stream
+            .write_all(b"GET /1 HTTP/1.1\r\nHost: x\r\n\r\n")
+            .expect("write 1");
+        let r1 = read_response(&mut stream);
+        assert!(r1.starts_with("HTTP/1.1 200 OK\r\n"), "{r1}");
+
+        stream
+            .write_all(b"GET /2 HTTP/1.1\r\nHost: x\r\n\r\n")
+            .expect("write 2");
+        let r2 = read_response(&mut stream);
+        assert!(r2.starts_with("HTTP/1.1 200 OK\r\n"), "{r2}");
+        assert!(
+            r2.to_ascii_lowercase().contains("connection: close\r\n"),
+            "{r2}"
+        );
+
+        handle
+            .join()
+            .expect("server exits cleanly after 2 requests");
     }
 }
