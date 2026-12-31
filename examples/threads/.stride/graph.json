@@ -1,0 +1,76 @@
+{
+    "schema": 2,
+    "compiler": "1.0.0",
+    "files": {
+        "app/AppModule.php": {
+            "hash": "760f47c05dd8daa471a7798dbcabe01545f0fd42",
+            "classes": [
+                {
+                    "class": "Example\\Threads\\AppModule",
+                    "line": 14,
+                    "kind": "class"
+                }
+            ]
+        },
+        "app/ConfiguredThreadPool.php": {
+            "hash": "7be82a78eaa4f2765faff93bdc581406fdc01c7e",
+            "classes": [
+                {
+                    "class": "Example\\Threads\\ConfiguredThreadPool",
+                    "line": 17,
+                    "kind": "class"
+                }
+            ]
+        },
+        "app/HashBatchRequest.php": {
+            "hash": "fa40235688491e98a8de4c369c49f3ce626a5bbf",
+            "classes": [
+                {
+                    "class": "Example\\Threads\\HashBatchRequest",
+                    "line": 10,
+                    "kind": "class"
+                }
+            ]
+        },
+        "app/Tasks/HashWorkInput.php": {
+            "hash": "9545c1dec6adbf0e68f75349584a63c3162b4226",
+            "classes": [
+                {
+                    "class": "Example\\Threads\\Tasks\\HashWorkInput",
+                    "line": 8,
+                    "kind": "class"
+                }
+            ]
+        },
+        "app/Tasks/HashWorkResult.php": {
+            "hash": "28cca9d32e01d5b94fa604da233cab8d40877c77",
+            "classes": [
+                {
+                    "class": "Example\\Threads\\Tasks\\HashWorkResult",
+                    "line": 8,
+                    "kind": "class"
+                }
+            ]
+        },
+        "app/Tasks/HashWorkTask.php": {
+            "hash": "b224f8d1973a1ea6d58ddb0fc9d18bfc07427e32",
+            "classes": [
+                {
+                    "class": "Example\\Threads\\Tasks\\HashWorkTask",
+                    "line": 14,
+                    "kind": "class"
+                }
+            ]
+        },
+        "app/ThreadsController.php": {
+            "hash": "228fc9a42ce6a8b54cc3181571597404d93cd212",
+            "classes": [
+                {
+                    "class": "Example\\Threads\\ThreadsController",
+                    "line": 17,
+                    "kind": "class"
+                }
+            ]
+        }
+    }
+}

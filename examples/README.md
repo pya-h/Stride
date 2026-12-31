@@ -20,6 +20,8 @@ required: without `vendor/autoload.php` the framework falls back to its own auto
 | [`contract-first/`](contract-first/) | Optional `stride/contract-first`: OpenAPI contract to generated DTO/controller scaffolds, then `contract:verify`. |
 | [`http-client/`](http-client/) | Optional `stride/http-client`: OpenAPI to generated PHP and TypeScript clients (fetch/axios modes). |
 | [`queue/`](queue/) | Optional `stride/queue`: compiled typed job metadata, handler DI, retries and the PDO queue driver. |
+| [`async/`](async/) | Optional `stride/async`: Option B transparent async I/O (`DatabaseFactory`), `Async::all()`/`map()`/`timeout()`, `TaskGroup`, `Semaphore` and `Channel`. |
+| [`threads/`](threads/) | Compile-time validated `#[ParallelTask]`, transferable `readonly` DTOs and multi-core `ProcessThreadPool` (with CLI speedup demo). |
 
 Build and check any example with the repository CLI:
 

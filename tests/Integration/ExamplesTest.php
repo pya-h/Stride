@@ -329,3 +329,63 @@ test('the orm example wires entities, generated client and relations through DI'
     assertSame(404, $client->get('/users/99')->status);
     assertSame(422, $client->json('POST', '/users', ['name' => 'A', 'email' => 'bad', 'age' => 17])->status);
 });
+
+test('the async example compiles and exercises Option B DB, fanout and workflow routes', function (): void {
+    if (!extension_loaded('pdo_sqlite')) {
+        return;
+    }
+
+    [$root, $result] = buildExample('async');
+    assertSame(5, count($result->graph->routes));
+
+    $client = new TestClient(Application::create($result->graph->appModule, root: $root));
+
+    $runtime = json_decode($client->get('/runtime')->body, true);
+    assertFalse($runtime['isAsync']);
+    assertSame(0, $runtime['currentId']);
+    assertSame('sqlite', $runtime['driverName']);
+    assertSame(\Stride\Db\PdoDatabase::class, $runtime['dbClass']);
+    assertSame('async-demo', $runtime['requestTag']);
+
+    $fanout = json_decode($client->get('/fanout')->body, true);
+    assertSame(['serviceA' => 'ok-a', 'serviceB' => 'ok-b'], $fanout['all']);
+    assertSame([1, 4, 9, 16, 25], $fanout['mapped']);
+
+    $workflow = json_decode($client->get('/workflow')->body, true);
+    assertSame(['first' => 'done-1', 'second' => 'done-2'], $workflow['results']);
+    assertSame(['step-1', 'step-2'], $workflow['channel']);
+    assertFalse($workflow['cancelled']);
+
+    $created = $client->json('POST', '/notes', ['body' => 'hello async']);
+    assertSame(201, $created->status);
+    assertSame(['id' => 1, 'body' => 'hello async'], json_decode($created->body, true));
+    assertSame([['id' => 1, 'body' => 'hello async']], json_decode($client->get('/notes')->body, true));
+});
+
+test('the threads example compiles #[ParallelTask] and runs hash batches on ProcessThreadPool', function (): void {
+    if (!function_exists('pcntl_fork') || !function_exists('stream_socket_pair')) {
+        return;
+    }
+
+    [$root, $result] = buildExample('threads');
+    assertSame(2, count($result->graph->routes));
+
+    $client = new TestClient(Application::create($result->graph->appModule, root: $root));
+
+    $caps = json_decode($client->get('/capabilities')->body, true);
+    assertSame('process', $caps['activePool']['engine']);
+    assertSame(2, $caps['activePool']['max_workers']);
+
+    $batch = $client->json('POST', '/hash-batch', ['labels' => ['alpha', 'beta'], 'rounds' => 10]);
+    assertSame(200, $batch->status);
+    $payload = json_decode($batch->body, true);
+    assertSame(2, count($payload['results']));
+
+    $expectedAlpha = 'alpha';
+    for ($i = 0; $i < 10; $i++) {
+        $expectedAlpha = hash('sha256', $expectedAlpha);
+    }
+    assertSame('alpha', $payload['results'][0]['label']);
+    assertSame($expectedAlpha, $payload['results'][0]['digest']);
+    assertTrue($payload['results'][0]['pid'] > 0);
+});

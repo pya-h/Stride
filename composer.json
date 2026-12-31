@@ -51,7 +51,9 @@
             "Stride\\Async\\Http\\": "packages/async/src/Http/",
             "Stride\\Async\\Threads\\": "packages/async/src/Threads/",
             "Example\\Orm\\": "examples/orm/app/",
-            "Example\\Queue\\": "examples/queue/app/"
+            "Example\\Queue\\": "examples/queue/app/",
+            "Example\\Async\\": "examples/async/app/",
+            "Example\\Threads\\": "examples/threads/app/"
         }
     },
     "bin": [

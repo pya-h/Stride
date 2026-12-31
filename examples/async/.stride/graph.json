@@ -1,0 +1,46 @@
+{
+    "schema": 2,
+    "compiler": "1.0.0",
+    "files": {
+        "app/AppModule.php": {
+            "hash": "6879c498ba9529c9e6298f8055f6574ebe32e1d7",
+            "classes": [
+                {
+                    "class": "Example\\Async\\AppModule",
+                    "line": 14,
+                    "kind": "class"
+                }
+            ]
+        },
+        "app/AsyncController.php": {
+            "hash": "752f6098ecee08040da3cf3600be7efff2a9dd37",
+            "classes": [
+                {
+                    "class": "Example\\Async\\AsyncController",
+                    "line": 20,
+                    "kind": "class"
+                }
+            ]
+        },
+        "app/CreateNoteDto.php": {
+            "hash": "c671e97bac70cf891b640ad602509ca114713fe7",
+            "classes": [
+                {
+                    "class": "Example\\Async\\CreateNoteDto",
+                    "line": 10,
+                    "kind": "class"
+                }
+            ]
+        },
+        "app/OptionBDatabase.php": {
+            "hash": "c4fce4aaa4cf5d68a64d6529b29bb6e05836f182",
+            "classes": [
+                {
+                    "class": "Example\\Async\\OptionBDatabase",
+                    "line": 19,
+                    "kind": "class"
+                }
+            ]
+        }
+    }
+}
