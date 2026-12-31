@@ -95,7 +95,7 @@ test('pool: PooledPdoDatabase guards sqlite::memory:, raw connection() and prese
 
     // transaction pinning commits and rolls back cleanly without deadlocking max=1
     $db->transaction(static function ($tx): void {
-        assertTrue($tx->inTransaction());
+        assertTrue($tx instanceof PooledPdoDatabase && $tx->inTransaction());
         $tx->insert('INSERT INTO notes (body) VALUES (?)', ['committed']);
         assertThrows(DatabaseException::class, static function () use ($tx): void {
             $tx->transaction(static fn () => null);
@@ -134,7 +134,7 @@ test('pool: DatabaseFactory switches transparently between sync and async runtim
     $syncDb = DatabaseFactory::create($config);
     assertTrue($syncDb instanceof PdoDatabase);
 
-    Async::setRuntime(new class implements \Stride\Async\AsyncRuntime {
+    Async::setRuntime(new class () implements \Stride\Async\AsyncRuntime {
         public function isAsync(): bool
         {
             return true;
@@ -178,6 +178,9 @@ test('pool: DatabaseFactory switches transparently between sync and async runtim
     try {
         $asyncDb = DatabaseFactory::create($config);
         assertTrue($asyncDb instanceof PooledPdoDatabase);
+        if (!$asyncDb instanceof PooledPdoDatabase) {
+            throw new RuntimeException('Expected PooledPdoDatabase.');
+        }
         assertSame(1, $asyncDb->poolStats()['max']);
     } finally {
         Async::reset();
@@ -203,20 +206,22 @@ test('http: AsyncHttpTransport parses redirects/headers and rejects CRLF injecti
 });
 
 test('pool: factory failures release creating slots, tx stays local, and Stride\\Db\\DatabaseFactory switches cleanly', function (): void {
-    $shouldFail = true;
-    $seq = 0;
+    $state = new class () {
+        public bool $fail = true;
+        public int $seq = 0;
+    };
     $pool = new ConnectionPool(
         new PoolConfig(min: 0, max: 1, borrowTimeoutMs: 20),
-        static function () use (&$shouldFail, &$seq): object {
-            if ($shouldFail) {
+        static function () use ($state): object {
+            if ($state->fail) {
                 throw new RuntimeException('connect refused');
             }
 
-            return (object) ['id' => ++$seq];
+            return (object) ['id' => ++$state->seq];
         },
     );
     assertThrows(RuntimeException::class, static fn () => $pool->borrow());
-    $shouldFail = false;
+    $state->fail = false;
     $conn = $pool->borrow();
     assertSame(1, $conn->id);
     $pool->release($conn);
@@ -243,18 +248,42 @@ test('pool: factory failures release creating slots, tx stays local, and Stride\
     ]);
     $syncDb = \Stride\Db\DatabaseFactory::create($config);
     assertTrue($syncDb instanceof PdoDatabase);
+    if (!$syncDb instanceof PdoDatabase) {
+        throw new RuntimeException('Expected PdoDatabase.');
+    }
     assertFalse($syncDb->inTransaction());
 
-    Async::setRuntime(new class implements \Stride\Async\AsyncRuntime {
-        public function isAsync(): bool { return true; }
-        public function currentId(): int { return 1; }
+    Async::setRuntime(new class () implements \Stride\Async\AsyncRuntime {
+        public function isAsync(): bool
+        {
+            return true;
+        }
+        public function currentId(): int
+        {
+            return 1;
+        }
         public function defer(callable $callback): void {}
         public function sleep(float $seconds): void {}
-        public function all(array $tasks): array { return []; }
-        public function race(array $tasks): mixed { return null; }
-        public function map(iterable $items, callable $fn, int $concurrency = 0): array { return []; }
-        public function timeout(float $seconds, callable $task): mixed { return $task(); }
-        public function spawn(callable $task): mixed { return $task(); }
+        public function all(array $tasks): array
+        {
+            return [];
+        }
+        public function race(array $tasks): mixed
+        {
+            return null;
+        }
+        public function map(iterable $items, callable $fn, int $concurrency = 0): array
+        {
+            return [];
+        }
+        public function timeout(float $seconds, callable $task): mixed
+        {
+            return $task();
+        }
+        public function spawn(callable $task): mixed
+        {
+            return $task();
+        }
     });
     try {
         $asyncDb = \Stride\Db\DatabaseFactory::create($config);

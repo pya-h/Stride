@@ -46,8 +46,8 @@ try {
     }
     $syncMs = (hrtime(true) - $syncStart) / 1_000_000;
 
-    echo "# Stride CPU parallel benchmark — " . date('Y-m-d') . "\n\n";
-    echo "Measured on PHP " . PHP_VERSION . " (" . (PHP_ZTS === 1 ? 'ZTS' : 'NTS') . "), {$jobs} tasks x {$rounds} sha256 rounds.\n\n";
+    echo '# Stride CPU parallel benchmark — ' . date('Y-m-d') . "\n\n";
+    echo 'Measured on PHP ' . PHP_VERSION . ' (' . (PHP_ZTS === 1 ? 'ZTS' : 'NTS') . "), {$jobs} tasks x {$rounds} sha256 rounds.\n\n";
     echo "| Engine | Workers | Wall time | Speedup |\n";
     echo "|---|---:|---:|---:|\n";
     printf("| Sync (inline) | 1 | %.1f ms | 1.00x |\n", $syncMs);

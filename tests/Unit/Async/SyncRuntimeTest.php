@@ -114,7 +114,7 @@ test('async: Context stays lazy and isolates by runtime currentId', function ():
     assertTrue(Context::has('request_id'));
     assertSame('r-1', Context::get('request_id'));
 
-    $fake = new class implements AsyncRuntime {
+    $fake = new class () implements AsyncRuntime {
         public function isAsync(): bool
         {
             return true;

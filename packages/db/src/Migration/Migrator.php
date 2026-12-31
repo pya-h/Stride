@@ -282,36 +282,10 @@ final class Migrator
         $dollarTag = null;
         $inLineComment = false;
         $inBlockComment = false;
+        /** @var list<string> $blockStack */
         $blockStack = [];
         $word = '';
         $prevWord = '';
-
-        $flushWord = static function (string $nextChar) use (&$word, &$prevWord, &$blockStack): void {
-            if ($word === '') {
-                return;
-            }
-            $upper = strtoupper($word);
-            if ($upper === 'BEGIN') {
-                $blockStack[] = 'BEGIN';
-            } elseif ($upper === 'CASE') {
-                $blockStack[] = 'CASE';
-            } elseif ($upper === 'IF' && $nextChar !== '(' && $prevWord !== 'END' && $prevWord !== 'EXISTS' && $prevWord !== 'NOT') {
-                // only treat compound IF...END IF inside BEGIN blocks; skip IF(...) calls
-                if (in_array('BEGIN', $blockStack, true)) {
-                    $blockStack[] = 'IF';
-                }
-            } elseif ($upper === 'LOOP' && $prevWord !== 'END') {
-                if (in_array('BEGIN', $blockStack, true)) {
-                    $blockStack[] = 'LOOP';
-                }
-            } elseif ($upper === 'END') {
-                if ($blockStack !== []) {
-                    array_pop($blockStack);
-                }
-            }
-            $prevWord = $upper;
-            $word = '';
-        };
 
         for ($i = 0; $i < $length; $i++) {
             $char = $sql[$i];
@@ -363,7 +337,7 @@ final class Migrator
 
             if ($char === '$') {
                 if (preg_match('/\G\$([A-Za-z_][A-Za-z0-9_]*)?\$/', $sql, $tagMatch, 0, $i) === 1) {
-                    $flushWord($char);
+                    self::flushSqlWord($word, $prevWord, $blockStack, $char);
                     $dollarTag = $tagMatch[0];
                     $buffer .= $dollarTag;
                     $i += strlen($dollarTag) - 1;
@@ -371,19 +345,19 @@ final class Migrator
                 }
             }
             if ($char === "'" || $char === '"' || $char === '`') {
-                $flushWord($char);
+                self::flushSqlWord($word, $prevWord, $blockStack, $char);
                 $quote = $char;
                 $buffer .= $char;
                 continue;
             }
             if ($char === '-' && $next === '-') {
-                $flushWord($char);
+                self::flushSqlWord($word, $prevWord, $blockStack, $char);
                 $inLineComment = true;
                 $i++;
                 continue;
             }
             if ($char === '/' && $next === '*') {
-                $flushWord($char);
+                self::flushSqlWord($word, $prevWord, $blockStack, $char);
                 $inBlockComment = true;
                 $i++;
                 continue;
@@ -393,7 +367,7 @@ final class Migrator
                 $buffer .= $char;
                 continue;
             }
-            $flushWord($char);
+            self::flushSqlWord($word, $prevWord, $blockStack, $char);
             if ($char === ';' && $blockStack === []) {
                 $statement = trim($buffer);
                 if ($statement !== '') {
@@ -411,6 +385,35 @@ final class Migrator
         }
 
         return $statements;
+    }
+
+    /** @param list<string> $blockStack */
+    private static function flushSqlWord(string &$word, string &$prevWord, array &$blockStack, string $nextChar): void
+    {
+        if ($word === '') {
+            return;
+        }
+        $upper = strtoupper($word);
+        if ($upper === 'BEGIN') {
+            $blockStack[] = 'BEGIN';
+        } elseif ($upper === 'CASE') {
+            $blockStack[] = 'CASE';
+        } elseif ($upper === 'IF' && $nextChar !== '(' && $prevWord !== 'END' && $prevWord !== 'EXISTS' && $prevWord !== 'NOT') {
+            // only treat compound IF...END IF inside BEGIN blocks; skip IF(...) calls
+            if (in_array('BEGIN', $blockStack, true)) {
+                $blockStack[] = 'IF';
+            }
+        } elseif ($upper === 'LOOP' && $prevWord !== 'END') {
+            if (in_array('BEGIN', $blockStack, true)) {
+                $blockStack[] = 'LOOP';
+            }
+        } elseif ($upper === 'END') {
+            if ($blockStack !== []) {
+                array_pop($blockStack);
+            }
+        }
+        $prevWord = $upper;
+        $word = '';
     }
 
     private function tableName(): string

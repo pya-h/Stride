@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Stride\Queue\Drivers;
 
 use InvalidArgumentException;
-use PDO;
 use RuntimeException;
 use Stride\Config\Config;
 use Stride\Db\Database;

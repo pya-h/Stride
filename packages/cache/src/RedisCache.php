@@ -82,7 +82,7 @@ final class RedisCache implements Cache
             if ($keys === false) {
                 return false;
             }
-            if (is_array($keys) && $keys !== []) {
+            if ($keys !== []) {
                 $this->client->del($keys);
             }
         } while ($iterator > 0);

@@ -6,7 +6,6 @@ namespace Stride\Db;
 
 use DateTimeImmutable;
 use DateTimeZone;
-use PDO;
 use RuntimeException;
 use Stride\Config\Config;
 use Stride\Scheduler\ScheduleRunAttempt;

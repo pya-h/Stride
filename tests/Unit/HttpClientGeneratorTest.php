@@ -362,12 +362,20 @@ test('http client: generated PHP client appends query parameters and serializes 
     require_once $dir . '/ApiClient.php';
 
     $captured = [];
-    $client = new \App\HttpRegTest\ApiClient('https://api.test', static function (string $method, string $uri, array $headers, mixed $body) use (&$captured): array {
+    /** @var class-string $clientClass */
+    $clientClass = sprintf('%s\\ApiClient', 'App\\HttpRegTest');
+    /** @var class-string $itemClass */
+    $itemClass = sprintf('%s\\Item', 'App\\HttpRegTest');
+    $client = new $clientClass('https://api.test', static function (string $method, string $uri, array $headers, mixed $body) use (&$captured): array {
         $captured = ['method' => $method, 'uri' => $uri, 'body' => $body];
 
         return ['status' => 200, 'headers' => [], 'body' => null];
     });
-    $client->createItems([new \App\HttpRegTest\Item('book')], 'hello world', ['a', 'b']);
+    $createItems = [$client, 'createItems'];
+    if (!is_callable($createItems)) {
+        throw new RuntimeException('Expected createItems() to be callable.');
+    }
+    $createItems([new $itemClass('book')], 'hello world', ['a', 'b']);
     assertSame('https://api.test/items?q=hello%20world&tag=a&tag=b', $captured['uri']);
     assertSame([['name' => 'book']], $captured['body']);
 });

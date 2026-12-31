@@ -106,7 +106,7 @@ final class ProcessThreadPool implements ThreadPool
                     unset($inflight[$slotId]);
                     $this->restartSlot($slotId);
                     $freeSlots[] = $slotId;
-                    $firstError ??= new RuntimeException("Parallel worker slot {$slotId} crashed before accepting task {$failed['task']}.");
+                    $firstError = new RuntimeException("Parallel worker slot {$slotId} crashed before accepting task {$failed['task']}.");
                 }
             }
 
@@ -390,7 +390,11 @@ final class ProcessThreadPool implements ThreadPool
     {
         $buffer = '';
         while (strlen($buffer) < $length) {
-            $chunk = @fread($socket, $length - strlen($buffer));
+            $remaining = $length - strlen($buffer);
+            if ($remaining < 1) {
+                break;
+            }
+            $chunk = @fread($socket, $remaining);
             if ($chunk === false) {
                 return null;
             }

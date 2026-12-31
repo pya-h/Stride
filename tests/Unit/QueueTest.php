@@ -339,18 +339,18 @@ PHP,
 test('queue worker reports stale leases from acknowledge, release and fail without throwing', function (): void {
     $catalog = queueTestCatalog();
 
-    $processed = new QueueWorker(
+    $processed = (new QueueWorker(
         new QueueTestLeaseDriver(new QueueMessage('job-ack', 'mail', QueueTestEmpty::class, '{}', 1)),
         $catalog,
         static fn (string $type): object => throw new \InvalidArgumentException('unexpected service'),
-    )->runOnce('mail', 'worker-a');
+    ))->runOnce('mail', 'worker-a');
     assertSame('stale', $processed?->outcome);
     assertSame('job-ack', $processed?->id);
     assertTrue(str_contains((string) $processed?->error, 'queue lease was stolen'));
 
     $mailer = new QueueTestMailer();
     $mailer->failuresRemaining = 1;
-    $released = new QueueWorker(
+    $released = (new QueueWorker(
         new QueueTestLeaseDriver(new QueueMessage(
             'job-release',
             'mail',
@@ -360,15 +360,15 @@ test('queue worker reports stale leases from acknowledge, release and fail witho
         )),
         $catalog,
         static fn (string $type): object => $mailer,
-    )->runOnce('mail', 'worker-a');
+    ))->runOnce('mail', 'worker-a');
     assertSame('stale', $released?->outcome);
     assertSame('job-release', $released?->id);
 
-    $failed = new QueueWorker(
+    $failed = (new QueueWorker(
         new QueueTestLeaseDriver(new QueueMessage('job-fail', 'mail', 'App\\UnknownJob', '{}', 1)),
         $catalog,
         static fn (string $type): object => throw new \InvalidArgumentException('unexpected service'),
-    )->runOnce('mail', 'worker-a');
+    ))->runOnce('mail', 'worker-a');
     assertSame('stale', $failed?->outcome);
     assertSame('job-fail', $failed?->id);
 });

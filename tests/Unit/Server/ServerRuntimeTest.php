@@ -7,7 +7,6 @@ use Stride\Http\Request;
 use Stride\Http\Response;
 use Stride\Server\NativeServerRuntime;
 use Stride\Server\ServerOptions;
-use Stride\Server\ServerRuntime;
 use Stride\Server\ServerRuntimes;
 use Stride\Server\WorkerLifecycle;
 
@@ -118,7 +117,7 @@ test('server: NativeServerRuntime::adaptHandler translates request, response and
 
 test('server: WorkerLifecycle contract receives worker id', function (): void {
     $events = [];
-    $lifecycle = new class($events) implements WorkerLifecycle {
+    $lifecycle = new class ($events) implements WorkerLifecycle {
         /** @param list<string> $events */
         public function __construct(private array &$events) {}
 
@@ -136,5 +135,5 @@ test('server: WorkerLifecycle contract receives worker id', function (): void {
     $lifecycle->onWorkerStart(2);
     $lifecycle->onWorkerStop(2);
     assertSame(['start:2', 'stop:2'], $events);
-    assertTrue(is_a(NativeServerRuntime::class, ServerRuntime::class, true));
+    assertSame('native', (new NativeServerRuntime())->name());
 });

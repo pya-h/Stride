@@ -388,7 +388,7 @@ final class Application
 
         /** @var self|null $workerApp */
         $workerApp = null;
-        $bootingLifecycle = new class($workerApp, $appModule, $root, $lifecycle) implements \Stride\Server\WorkerLifecycle {
+        $bootingLifecycle = new class ($workerApp, $appModule, $root, $lifecycle) implements \Stride\Server\WorkerLifecycle {
             public function __construct(
                 private ?Application &$workerApp,
                 private readonly string $appModule,

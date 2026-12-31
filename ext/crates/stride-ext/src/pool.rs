@@ -1,3 +1,4 @@
+use std::fmt::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
@@ -85,7 +86,6 @@ type Job = Box<dyn FnOnce() + Send + 'static>;
 struct RustThreadPool {
     sender: Option<mpsc::Sender<Job>>,
     threads: Vec<JoinHandle<()>>,
-    worker_count: usize,
     closed: AtomicBool,
 }
 
@@ -116,7 +116,6 @@ impl RustThreadPool {
         Self {
             sender: Some(sender),
             threads,
-            worker_count,
             closed: AtomicBool::new(false),
         }
     }
@@ -163,7 +162,7 @@ impl NativePool {
         let requested = workers.unwrap_or(0);
         if requested < 0 {
             return Err(PhpException::from_message(
-                "worker count must be zero or greater",
+                "worker count must be zero or greater".to_string(),
             ));
         }
         let count = if requested == 0 {
@@ -221,10 +220,9 @@ impl NativePool {
         let total = inputs.len();
         let (tx, rx) = mpsc::channel::<(usize, String)>();
         {
-            let pool = self
-                .inner
-                .lock()
-                .map_err(|_| PhpException::from_message("native pool mutex poisoned"))?;
+            let pool = self.inner.lock().map_err(|_| {
+                PhpException::from_message("native pool mutex poisoned".to_string())
+            })?;
             for (index, item) in inputs.into_iter().enumerate() {
                 let tx = tx.clone();
                 pool.execute(Box::new(move || {
@@ -250,7 +248,7 @@ impl NativePool {
         let mut pool = self
             .inner
             .lock()
-            .map_err(|_| PhpException::from_message("native pool mutex poisoned"))?;
+            .map_err(|_| PhpException::from_message("native pool mutex poisoned".to_string()))?;
         pool.shutdown();
         Ok(())
     }
@@ -314,14 +312,14 @@ fn sha256_hex(data: &[u8]) -> String {
         }
 
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
-        for i in 0..64 {
+        for (&k, &word) in SHA256_K.iter().zip(w.iter()) {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
             let temp1 = hh
                 .wrapping_add(s1)
                 .wrapping_add(ch)
-                .wrapping_add(SHA256_K[i])
-                .wrapping_add(w[i]);
+                .wrapping_add(k)
+                .wrapping_add(word);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let temp2 = s0.wrapping_add(maj);
@@ -348,7 +346,6 @@ fn sha256_hex(data: &[u8]) -> String {
 
     let mut out = String::with_capacity(64);
     for word in h {
-        use std::fmt::Write;
         let _ = write!(&mut out, "{word:08x}");
     }
     out

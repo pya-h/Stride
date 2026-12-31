@@ -105,8 +105,11 @@ test('threads: ParallelThreadPool reports honest ZTS requirement on NTS PHP', fu
 });
 
 test('threads: SwooleTaskPool dispatches task messages cleanly via stub server', function (): void {
-    $stubServer = new class {
-        /** @param list<array<string, mixed>> $tasks */
+    $stubServer = new class () {
+        /**
+         * @param list<array<string, mixed>> $tasks
+         * @return list<array<string, mixed>>
+         */
         public function taskCo(array $tasks, float $timeout): array
         {
             return array_map(static fn (array $task): array => SwooleTaskPool::dispatch($task), $tasks);

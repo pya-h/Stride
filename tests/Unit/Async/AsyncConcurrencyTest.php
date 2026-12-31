@@ -117,7 +117,7 @@ test('async-pkg: TaskGroup joins keyed results, cancels on failFast and aggregat
 });
 
 test('async-pkg: SwooleServerRuntime converts requests and streams chunks incrementally', function (): void {
-    $rawRequest = new class {
+    $rawRequest = new class () {
         /** @var array<string, string> */
         public array $server = [
             'request_method' => 'POST',
@@ -144,7 +144,7 @@ test('async-pkg: SwooleServerRuntime converts requests and streams chunks increm
     assertSame('{"ok":true}', $req->body);
     assertSame('10.0.0.5', $req->remoteIp);
 
-    $recorder = new class {
+    $recorder = new class () {
         public int $statusCode = 0;
         /** @var array<string, string> */
         public array $headers = [];

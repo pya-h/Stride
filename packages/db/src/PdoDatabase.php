@@ -164,53 +164,54 @@ final class PdoDatabase implements Database
 
     public function transaction(callable $work): mixed
     {
-        $attempt = 0;
-        do {
-            $attempt++;
-            $pdo = $this->connection();
-            if ($this->inTransaction || $pdo->inTransaction()) {
-                throw new DatabaseException('Nested transactions are not supported by PdoDatabase v1.');
+        $pdo = $this->openTransaction();
+
+        try {
+            $result = $work($this);
+            // mysql DDL implicitly commits the active transaction
+            if ($pdo->inTransaction()) {
+                $pdo->commit();
             }
 
-            try {
-                $pdo->beginTransaction();
-                $this->inTransaction = true;
-            } catch (PDOException $e) {
-                if ($attempt === 1 && $this->isConnectionLost($e)) {
+            return $result;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                try {
+                    $pdo->rollBack();
+                } catch (Throwable) {
+                    // connection may be gone; drop it so next use reconnects
                     $this->disconnect();
-                    continue;
                 }
+            }
+            if ($e instanceof PDOException) {
                 throw new QueryException('Transaction failed: ' . $e->getMessage(), '<transaction>', [], $e);
             }
+            throw $e;
+        } finally {
+            $this->inTransaction = false;
+        }
+    }
 
-            try {
-                $result = $work($this);
-                // mysql DDL implicitly commits the active transaction
-                if ($pdo->inTransaction()) {
-                    $pdo->commit();
-                }
-                $this->inTransaction = false;
+    private function openTransaction(bool $retry = true): PDO
+    {
+        $pdo = $this->connection();
+        if ($this->inTransaction || $pdo->inTransaction()) {
+            throw new DatabaseException('Nested transactions are not supported by PdoDatabase v1.');
+        }
 
-                return $result;
-            } catch (Throwable $e) {
-                $wasInTransaction = $this->inTransaction;
-                $this->inTransaction = false;
-                if ($wasInTransaction && $pdo->inTransaction()) {
-                    try {
-                        $pdo->rollBack();
-                    } catch (Throwable) {
-                        // connection may be gone; drop it so next use reconnects
-                        $this->disconnect();
-                    }
-                }
-                if ($e instanceof PDOException) {
-                    throw new QueryException('Transaction failed: ' . $e->getMessage(), '<transaction>', [], $e);
-                }
-                throw $e;
+        try {
+            $pdo->beginTransaction();
+            $this->inTransaction = true;
+
+            return $pdo;
+        } catch (PDOException $e) {
+            if ($retry && $this->isConnectionLost($e)) {
+                $this->disconnect();
+
+                return $this->openTransaction(retry: false);
             }
-        } while ($attempt < 2);
-
-        throw new QueryException('Transaction failed after reconnect.', '<transaction>', []); // @codeCoverageIgnore
+            throw new QueryException('Transaction failed: ' . $e->getMessage(), '<transaction>', [], $e);
+        }
     }
 
     /**
