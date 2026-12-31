@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Stride\Compiler;
 
 use InvalidArgumentException;
+use Stride\Validation\Ints;
 
 /**
  * Builds the nested schema of typed `.env` values and renders the generated
@@ -81,10 +82,15 @@ final class EnvGenerator
 
     public static function detect(string $value): string
     {
-        if (preg_match('/^[+-]?\d+$/', $value) === 1) {
-            return 'int';
+        if (preg_match('/^[+-]?\d+\z/', $value) === 1) {
+            $normalized = str_starts_with($value, '+') ? substr($value, 1) : $value;
+            if (Ints::parse($normalized) !== null) {
+                return 'int';
+            }
+
+            return 'string';
         }
-        if (is_numeric($value)) {
+        if (is_numeric($value) && is_finite((float) $value)) {
             return 'float';
         }
         $lower = strtolower($value);

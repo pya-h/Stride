@@ -99,7 +99,7 @@ final class QueueCommandProvider implements CommandProvider
             return 2;
         }
 
-        $workerId = 'worker-' . getmypid() . '-' . bin2hex(random_bytes(8));
+        $workerId = 'worker-' . (getmypid() ?: 0) . '-' . bin2hex(random_bytes(8));
         $running = true;
         self::installSignalHandlers($running);
         $processed = 0;

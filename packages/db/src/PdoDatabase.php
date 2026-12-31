@@ -29,18 +29,24 @@ final class PdoDatabase implements Database
     /** @var array<string, PDOStatement> */
     private array $statements = [];
 
-    public function __construct(Config $config)
+    public function __construct(Config $config, ?string $connection = null)
     {
-        $this->config = DatabaseConfig::fromConfig($config);
+        $this->config = DatabaseConfig::fromConfig($config, $connection);
     }
 
     public static function fromConfig(Config $config, ?string $connection = null): self
     {
-        $self = new self($config);
-        if ($connection !== null) {
-            $self->config = DatabaseConfig::fromConfig($config, $connection);
-        }
-        return $self;
+        return new self($config, $connection);
+    }
+
+    public function withNewConnection(): self
+    {
+        $clone = clone $this;
+        $clone->pdo = null;
+        $clone->inTransaction = false;
+        $clone->statements = [];
+
+        return $clone;
     }
 
     /**
@@ -106,7 +112,7 @@ final class PdoDatabase implements Database
             throw new QueryException('Expected row list from fetchAll().', $sql, $params);
         }
         /** @var list<array<string, mixed>> $rows */
-        return array_values($rows);
+        return $rows;
     }
 
     public function execute(string $sql, array $params = []): int
@@ -117,7 +123,11 @@ final class PdoDatabase implements Database
     public function insert(string $sql, array $params = []): string
     {
         $this->run($sql, $params, static fn (PDOStatement $stmt): bool => true);
-        $id = $this->connection()->lastInsertId();
+        try {
+            $id = $this->connection()->lastInsertId();
+        } catch (PDOException $e) {
+            throw new DatabaseException('Database did not return a last insert id: ' . $e->getMessage(), 0, $e);
+        }
         if (is_string($id)) {
             return $id;
         }
@@ -126,34 +136,53 @@ final class PdoDatabase implements Database
 
     public function transaction(callable $work): mixed
     {
-        $pdo = $this->connection();
-        if ($this->inTransaction || $pdo->inTransaction()) {
-            throw new DatabaseException('Nested transactions are not supported by PdoDatabase v1.');
-        }
-
-        try {
-            $pdo->beginTransaction();
-            $this->inTransaction = true;
-            $result = $work($this);
-            $pdo->commit();
-            $this->inTransaction = false;
-            return $result;
-        } catch (Throwable $e) {
-            $wasInTransaction = $this->inTransaction;
-            $this->inTransaction = false;
-            if ($wasInTransaction) {
-                try {
-                    $pdo->rollBack();
-                } catch (Throwable) {
-                    // connection may be gone; drop it so next use reconnects
-                    $this->disconnect();
-                }
+        $attempt = 0;
+        do {
+            $attempt++;
+            $pdo = $this->connection();
+            if ($this->inTransaction || $pdo->inTransaction()) {
+                throw new DatabaseException('Nested transactions are not supported by PdoDatabase v1.');
             }
-            if ($e instanceof PDOException) {
+
+            try {
+                $pdo->beginTransaction();
+                $this->inTransaction = true;
+            } catch (PDOException $e) {
+                if ($attempt === 1 && $this->isConnectionLost($e)) {
+                    $this->disconnect();
+                    continue;
+                }
                 throw new QueryException('Transaction failed: ' . $e->getMessage(), '<transaction>', [], $e);
             }
-            throw $e;
-        }
+
+            try {
+                $result = $work($this);
+                // mysql DDL implicitly commits the active transaction
+                if ($pdo->inTransaction()) {
+                    $pdo->commit();
+                }
+                $this->inTransaction = false;
+
+                return $result;
+            } catch (Throwable $e) {
+                $wasInTransaction = $this->inTransaction;
+                $this->inTransaction = false;
+                if ($wasInTransaction && $pdo->inTransaction()) {
+                    try {
+                        $pdo->rollBack();
+                    } catch (Throwable) {
+                        // connection may be gone; drop it so next use reconnects
+                        $this->disconnect();
+                    }
+                }
+                if ($e instanceof PDOException) {
+                    throw new QueryException('Transaction failed: ' . $e->getMessage(), '<transaction>', [], $e);
+                }
+                throw $e;
+            }
+        } while ($attempt < 2);
+
+        throw new QueryException('Transaction failed after reconnect.', '<transaction>', []); // @codeCoverageIgnore
     }
 
     /**
@@ -169,11 +198,13 @@ final class PdoDatabase implements Database
         do {
             $attempt++;
             $executed = false;
+            $stmt = null;
             try {
                 $stmt = $this->statements[$sql] ?? null;
                 if ($stmt instanceof PDOStatement) {
-                    // Discard any open cursor left by a failed execution.
-                    $stmt->closeCursor();
+                    // promote on hit so hot queries stay in the bounded cache
+                    unset($this->statements[$sql]);
+                    $this->statements[$sql] = $stmt;
                 } else {
                     $stmt = $this->remember($sql, $this->connection()->prepare($sql));
                 }
@@ -196,6 +227,13 @@ final class PdoDatabase implements Database
                 if ($canRetry) {
                     $this->disconnect();
                     continue;
+                }
+                if ($stmt instanceof PDOStatement) {
+                    try {
+                        $stmt->closeCursor();
+                    } catch (Throwable) {
+                        // ignore cleanup errors while reporting the query failure
+                    }
                 }
                 throw new QueryException('Database query failed: ' . $e->getMessage(), $sql, $params, $e);
             }

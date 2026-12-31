@@ -76,7 +76,7 @@ final class QueueMetadataGenerator implements Generator
         if ($constructor !== null && !$constructor->isPublic()) {
             throw new RuntimeException('payload constructor must be public');
         }
-        $fields = $constructor === null ? [] : $this->constructorFields($constructor, $job, []);
+        $fields = $constructor === null ? [] : $this->constructorFields($constructor, $job, [$job->getName()]);
         $fieldNames = array_fill_keys(array_keys($fields), true);
         foreach ($job->getProperties() as $property) {
             if ($property->isStatic()) {

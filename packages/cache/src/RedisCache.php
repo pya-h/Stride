@@ -36,15 +36,17 @@ final class RedisCache implements Cache
         }
 
         $name = $this->key($key);
-        $expires = self::expiration($ttl);
-        if ($expires !== null) {
-            $now = time();
-            $seconds = $expires - $now;
+        $seconds = self::ttlSeconds($ttl);
+        if ($seconds !== null) {
             if ($seconds <= 0) {
                 // SETEX rejects a 0 timeout; an expired TTL stores nothing.
                 $this->client->del($name);
 
                 return true;
+            }
+
+            if ($seconds > self::MAX_SETEX_TTL) {
+                return (bool) $this->client->set($name, serialize(['v' => $value]));
             }
 
             return (bool) $this->client->setex($name, $seconds, serialize(['v' => $value]));
@@ -67,9 +69,19 @@ final class RedisCache implements Cache
     public function clear(): bool
     {
         // Only entries owned by this cache (prefixed) are removed.
+        $pattern = strtr($this->prefix, [
+            '\\' => '\\\\',
+            '*' => '\\*',
+            '?' => '\\?',
+            '[' => '\\[',
+            ']' => '\\]',
+        ]) . '*';
         $iterator = null;
         do {
-            $keys = $this->client->scan($iterator, $this->prefix . '*', 100);
+            $keys = $this->client->scan($iterator, $pattern, 100);
+            if ($keys === false) {
+                return false;
+            }
             if (is_array($keys) && $keys !== []) {
                 $this->client->del($keys);
             }
@@ -83,11 +95,19 @@ final class RedisCache implements Cache
         return $this->prefix . $key;
     }
 
-    private static function isStorable(mixed $value): bool
+    private const MAX_DEPTH = 64;
+
+    // redis SETEX rejects timeouts above signed 32-bit INT_MAX
+    private const MAX_SETEX_TTL = 2_147_483_647;
+
+    private static function isStorable(mixed $value, int $depth = 0): bool
     {
+        if ($depth > self::MAX_DEPTH) {
+            return false;
+        }
         if (is_array($value)) {
             foreach ($value as $item) {
-                if (!self::isStorable($item)) {
+                if (!self::isStorable($item, $depth + 1)) {
                     return false;
                 }
             }
@@ -98,21 +118,17 @@ final class RedisCache implements Cache
         return !is_object($value) && !is_resource($value);
     }
 
-    private static function expiration(null|int|\DateInterval $ttl): ?int
+    private static function ttlSeconds(null|int|\DateInterval $ttl): ?int
     {
         if ($ttl === null) {
             return null;
         }
         if ($ttl instanceof \DateInterval) {
-            return (new \DateTimeImmutable())->add($ttl)->getTimestamp();
+            $now = new \DateTimeImmutable();
+
+            return $now->add($ttl)->getTimestamp() - $now->getTimestamp();
         }
 
-        if ($ttl > PHP_INT_MAX - time()) {
-            // time() + $ttl would overflow to float; clamp to the largest
-            // possible timestamp (the entry then never expires).
-            return PHP_INT_MAX;
-        }
-
-        return time() + $ttl;
+        return $ttl;
     }
 }

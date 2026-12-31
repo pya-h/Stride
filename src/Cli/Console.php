@@ -1676,8 +1676,10 @@ final class Console
         }
         ksort($files);
 
+        $engine = (string) ($config['engine'] ?? 'auto');
+
         return [
-            'hash' => sha1((string) json_encode([Version::VERSION, PHP_VERSION, $files], JSON_THROW_ON_ERROR)),
+            'hash' => sha1((string) json_encode([Version::VERSION, PHP_VERSION, $engine, $files], JSON_THROW_ON_ERROR)),
             'version' => Version::VERSION,
             'php' => PHP_VERSION,
             'files' => $files,

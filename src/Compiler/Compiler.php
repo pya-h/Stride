@@ -555,7 +555,16 @@ final class Compiler
             return;
         }
 
-        $this->addService($listenerClass->getName(), $this->graph->appModule, 'provider');
+        $service = $this->addService($listenerClass->getName(), $this->graph->appModule, 'provider');
+        if ($service !== null && (!$service->isWorker() || $service->lazy)) {
+            $this->diagnostics->error(
+                'event listener must be an eager worker-scoped provider: ' . $listenerClass->getName(),
+                $listenerClass->getFileName() ?: null,
+                $listenerClass->getStartLine() ?: null,
+            );
+
+            return;
+        }
         $this->graph->eventListeners[$event][] = [
             'listener' => $listenerClass->getName(),
             'priority' => $attribute->priority,
@@ -580,7 +589,16 @@ final class Compiler
             return;
         }
 
-        $this->addService($handlerClass->getName(), $this->graph->appModule, 'provider');
+        $service = $this->addService($handlerClass->getName(), $this->graph->appModule, 'provider');
+        if ($service !== null && (!$service->isWorker() || $service->lazy)) {
+            $this->diagnostics->error(
+                'command handler must be an eager worker-scoped provider: ' . $handlerClass->getName(),
+                $handlerClass->getFileName() ?: null,
+                $handlerClass->getStartLine() ?: null,
+            );
+
+            return;
+        }
         $this->graph->commandHandlers[$command] = $handlerClass->getName();
     }
 
@@ -602,7 +620,16 @@ final class Compiler
             return;
         }
 
-        $this->addService($handlerClass->getName(), $this->graph->appModule, 'provider');
+        $service = $this->addService($handlerClass->getName(), $this->graph->appModule, 'provider');
+        if ($service !== null && (!$service->isWorker() || $service->lazy)) {
+            $this->diagnostics->error(
+                'query handler must be an eager worker-scoped provider: ' . $handlerClass->getName(),
+                $handlerClass->getFileName() ?: null,
+                $handlerClass->getStartLine() ?: null,
+            );
+
+            return;
+        }
         $this->graph->queryHandlers[$query] = $handlerClass->getName();
     }
 
@@ -2035,6 +2062,26 @@ final class Compiler
         $coreRoots = $this->graph->globalMiddleware;
         if ($this->graph->exceptionHandler !== null) {
             $coreRoots[] = $this->graph->exceptionHandler;
+        }
+        foreach ([
+            \Stride\Events\EventBus::class,
+            \Stride\Events\CommandBus::class,
+            \Stride\Events\QueryBus::class,
+        ] as $busClass) {
+            if (isset($this->graph->services[$busClass])) {
+                $coreRoots[] = $busClass;
+            }
+        }
+        foreach ($this->graph->eventListeners as $entries) {
+            foreach ($entries as $entry) {
+                $coreRoots[] = $entry['listener'];
+            }
+        }
+        foreach ($this->graph->commandHandlers as $handler) {
+            $coreRoots[] = $handler;
+        }
+        foreach ($this->graph->queryHandlers as $handler) {
+            $coreRoots[] = $handler;
         }
         $coreReachable = $reachable($coreRoots);
 

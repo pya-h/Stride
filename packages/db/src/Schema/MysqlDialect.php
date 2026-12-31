@@ -41,7 +41,7 @@ final class MysqlDialect implements Dialect
 
     public function literal(mixed $value): string
     {
-        return Literal::render($value, false);
+        return Literal::render($value, false, escapeBackslash: true);
     }
 
     /** @param array<string, mixed> $options */

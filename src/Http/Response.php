@@ -40,17 +40,29 @@ final class Response
             throw new \RuntimeException('Cannot encode response as JSON: ' . $error->getMessage(), 0, $error);
         }
 
-        return new self($status, ['content-type' => 'application/json; charset=utf-8'], $body);
+        $response = new self($status);
+        $response->headers = ['content-type' => 'application/json; charset=utf-8'];
+        $response->body = $body;
+
+        return $response;
     }
 
     public static function text(string $text, int $status = 200): self
     {
-        return new self($status, ['content-type' => 'text/plain; charset=utf-8'], $text);
+        $response = new self($status);
+        $response->headers = ['content-type' => 'text/plain; charset=utf-8'];
+        $response->body = $text;
+
+        return $response;
     }
 
     public static function html(string $html, int $status = 200): self
     {
-        return new self($status, ['content-type' => 'text/html; charset=utf-8'], $html);
+        $response = new self($status);
+        $response->headers = ['content-type' => 'text/html; charset=utf-8'];
+        $response->body = $html;
+
+        return $response;
     }
 
     public static function empty(int $status = 204): self

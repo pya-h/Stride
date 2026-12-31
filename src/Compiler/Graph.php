@@ -61,12 +61,14 @@ final class Graph
     {
         $types = [];
         foreach ($this->services as $class => $service) {
-            if ($service->isWorker()) {
-                $types[$class] = $class;
+            if (!$service->isWorker() || $this->isRequestScopeMiddleware($service)) {
+                continue;
             }
+            $types[$class] = $class;
         }
         foreach ($this->bindings as $type => $implementation) {
-            if (($this->services[$implementation] ?? null)?->isWorker()) {
+            $service = $this->services[$implementation] ?? null;
+            if ($service !== null && $service->isWorker() && !$this->isRequestScopeMiddleware($service)) {
                 $types[$type] = $implementation;
             }
         }
@@ -74,5 +76,20 @@ final class Graph
         ksort($types);
 
         return $types;
+    }
+
+    private function isRequestScopeMiddleware(ServiceDefinition $service): bool
+    {
+        if (!is_a($service->class, \Stride\Http\MiddlewareInterface::class, true)) {
+            return false;
+        }
+        foreach ($service->dependencies as $dependency) {
+            $target = $this->services[$dependency->target] ?? null;
+            if ($target !== null && !$target->isWorker()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

@@ -58,7 +58,7 @@ final class ArrayOutboxStore implements OutboxStore
 
     public function acknowledge(string $id): void
     {
-        unset($this->messages[$id]);
+        unset($this->messages[$id], $this->leases[$id]);
     }
 
     public function retry(string $id, int $attempts, int $availableAt, string $error): void

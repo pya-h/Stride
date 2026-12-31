@@ -47,7 +47,10 @@ final class HttpClientGenerator
 
         /** @var array<string, string> $classMap schema name => DTO class */
         $classMap = [];
-        $usedClasses = [];
+        $usedClasses = [
+            strtolower($clientName) => true,
+            'httpclientexception' => true,
+        ];
         foreach ($namedSchemas as $name => $schema) {
             if (isset($schema['$ref']) || !$this->isDtoSchema($schema)) {
                 continue;
@@ -185,6 +188,35 @@ final class HttpClientGenerator
         $source .= "    private ?\\Closure \$transport;\n\n";
         $source .= "    public function __construct(private readonly string \$baseUrl, ?\\Closure \$transport = null)\n";
         $source .= "    {\n        \$this->transport = \$transport;\n    }\n\n";
+        $source .= "    /** @param array<string,string> \$headers @return array{status:int,headers:array<string,string>,body:mixed} */\n";
+        $source .= "    private function send(string \$method, string \$uri, array \$headers, mixed \$body): array\n";
+        $source .= "    {\n";
+        $source .= "        if (\$this->transport !== null) {\n";
+        $source .= "            return (\$this->transport)(\$method, \$uri, \$headers, \$body);\n";
+        $source .= "        }\n";
+        $source .= "        \$streamHeaders = [];\n";
+        $source .= "        foreach (\$headers as \$name => \$value) {\n";
+        $source .= "            if (preg_match('/[\\r\\n]/', \$name . \$value) === 1) {\n";
+        $source .= "                throw new \\InvalidArgumentException('Invalid HTTP header: line breaks are not allowed.');\n";
+        $source .= "            }\n";
+        $source .= "            \$streamHeaders[] = \$name . ': ' . \$value;\n";
+        $source .= "        }\n";
+        $source .= "        \$context = stream_context_create(['http' => [\n";
+        $source .= "            'method' => \$method,\n";
+        $source .= "            'header' => implode(\"\\r\\n\", \$streamHeaders),\n";
+        $source .= "            'content' => \$body === null ? '' : json_encode(\$body, JSON_THROW_ON_ERROR),\n";
+        $source .= "            'ignore_errors' => true,\n";
+        $source .= "        ]]);\n";
+        $source .= "        \$raw = @file_get_contents(\$uri, false, \$context);\n";
+        $source .= "        \$status = 0;\n";
+        $source .= "        foreach (\$http_response_header ?? [] as \$header) {\n";
+        $source .= "            if (preg_match('/^HTTP\\/\\S+\\s+(\\d+)/', \$header, \$match)) {\n";
+        $source .= "                \$status = (int) \$match[1];\n";
+        $source .= "            }\n";
+        $source .= "        }\n";
+        $source .= "        \$decoded = json_decode((string) \$raw, true);\n";
+        $source .= "        return ['status' => \$status, 'headers' => [], 'body' => json_last_error() === JSON_ERROR_NONE ? \$decoded : (string) \$raw];\n";
+        $source .= "    }\n\n";
         $source .= implode("\n\n", $methods);
         $source .= "\n}\n";
 
@@ -245,7 +277,7 @@ final class HttpClientGenerator
             $info = $this->typeInfo($schema, $document, $classMap);
             if (!in_array($info['kind'], ['scalar', 'array'], true)
                 || ($info['kind'] === 'array' && $location !== 'query')
-                || ($info['kind'] === 'array' && isset($info['item']) && $info['item']['kind'] !== 'scalar')) {
+                || ($info['kind'] === 'array' && (!isset($info['item']) || $info['item']['kind'] !== 'scalar'))) {
                 throw new InvalidArgumentException("unsupported schema for {$location} parameter {$parameterName} in {$context}");
             }
             $phpName = $this->uniqueName($this->phpIdentifier($parameterName), $usedVariables);
@@ -303,6 +335,9 @@ final class HttpClientGenerator
             foreach ($queryEntries as $entry) {
                 $lines = array_merge($lines, $this->queryLines($entry));
             }
+            $lines[] = '        if ($query !== []) {';
+            $lines[] = "            \$uri .= (str_contains(\$uri, '?') ? '&' : '?') . implode('&', \$query);";
+            $lines[] = '        }';
         }
 
         $lines[] = '        $headers = [];';
@@ -345,27 +380,7 @@ final class HttpClientGenerator
             $lines[] = '        }';
         }
 
-        $lines[] = '        $response = ($this->transport ?? static function (string $method, string $uri, array $headers, mixed $body): array {';
-        $lines[] = '            $streamHeaders = [];';
-        $lines[] = '            foreach ($headers as $name => $value) {';
-        $lines[] = "                \$streamHeaders[] = \$name . ': ' . \$value;";
-        $lines[] = '            }';
-        $lines[] = '            $context = stream_context_create([\'http\' => [';
-        $lines[] = "                'method' => \$method,";
-        $lines[] = "                'header' => implode(\"\\r\\n\", \$streamHeaders),";
-        $lines[] = "                'content' => \$body === null ? '' : json_encode(\$body, JSON_THROW_ON_ERROR),";
-        $lines[] = "                'ignore_errors' => true,";
-        $lines[] = '            ]]);';
-        $lines[] = '            $raw = @file_get_contents($uri, false, $context);';
-        $lines[] = '            $status = 0;';
-        $lines[] = '            foreach ($http_response_header ?? [] as $header) {';
-        $lines[] = "                if (preg_match('/^HTTP\\/\\S+\\s+(\\d+)/', \$header, \$match)) {";
-        $lines[] = '                    $status = (int) $match[1];';
-        $lines[] = '                }';
-        $lines[] = '            }';
-        $lines[] = '            $decoded = json_decode((string) $raw, true);';
-        $lines[] = "            return ['status' => \$status, 'headers' => [], 'body' => json_last_error() === JSON_ERROR_NONE ? \$decoded : (string) \$raw];";
-        $lines[] = '        })(' . var_export(strtoupper($httpMethod), true) . ', $uri, $headers, '
+        $lines[] = '        $response = $this->send(' . var_export(strtoupper($httpMethod), true) . ', $uri, $headers, '
             . ($body !== null ? '$payload' : 'null') . ');';
         $lines[] = "        if (\$response['status'] < 200 || \$response['status'] >= 300) {";
         $lines[] = "            throw new HttpClientException('HTTP request failed', \$response['status'], \$response['body']);";
@@ -465,15 +480,12 @@ final class HttpClientGenerator
     /** @param array{php: string, info: array<string, mixed>, required: bool} $body */
     private function bodyPayloadExpression(array $body): string
     {
+        $maybeNull = !$body['required'] || (bool) $body['info']['nullable'];
         if ($body['info']['kind'] === 'dto') {
-            if ($body['required'] && !$body['info']['nullable']) {
-                return '$body->toArray()';
-            }
-
-            return '$body === null ? null : $body->toArray()';
+            return $maybeNull ? '($body === null ? null : $body->toArray())' : '$body->toArray()';
         }
 
-        return '$body';
+        return $this->toArrayExpression($body['info'], '$body', $maybeNull);
     }
 
     /** @return array<string, mixed> */

@@ -17,6 +17,10 @@ final class DatabaseQueueDriver implements QueueDriver
 {
     private readonly string $table;
 
+    private ?string $driver = null;
+
+    private ?string $quotedTable = null;
+
     public function __construct(private readonly Database $database, Config $config)
     {
         $queueConfig = $config->get('queue', []);
@@ -195,7 +199,7 @@ final class DatabaseQueueDriver implements QueueDriver
 
     private function tableSql(): string
     {
-        return self::quoteIdentifier($this->table, $this->driverName());
+        return $this->quotedTable ??= self::quoteIdentifier($this->table, $this->driverName());
     }
 
     private static function quoteIdentifier(string $identifier, string $driver): string
@@ -207,9 +211,12 @@ final class DatabaseQueueDriver implements QueueDriver
 
     private function driverName(): string
     {
-        $driver = $this->database->connection()->getAttribute(PDO::ATTR_DRIVER_NAME);
+        if ($this->driver === null) {
+            $driver = $this->database->connection()->getAttribute(PDO::ATTR_DRIVER_NAME);
+            $this->driver = is_string($driver) ? $driver : '';
+        }
 
-        return is_string($driver) ? $driver : '';
+        return $this->driver;
     }
 
     /** @param array<string, mixed> $row */

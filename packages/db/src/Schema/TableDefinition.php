@@ -52,6 +52,9 @@ final class TableDefinition
 
     public function id(string $name = 'id'): void
     {
+        if ($this->idColumn !== null) {
+            throw new \InvalidArgumentException('Table definition already has an auto-increment id primary key.');
+        }
         if ($this->primaryKeyColumns !== []) {
             throw new \InvalidArgumentException('Table definition already has an explicit primary key.');
         }

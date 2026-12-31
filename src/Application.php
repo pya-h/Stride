@@ -25,8 +25,10 @@ final class Application
 
     private Kernel $kernel;
 
-    /** @var Closure(Request): Response */
-    private Closure $pipeline;
+    /** @var (Closure(Request): Response)|null */
+    private ?Closure $pipeline;
+
+    private readonly int $maxBodyBytes;
 
     /** @param list<MiddlewareInterface> $globalMiddleware */
     private function __construct(
@@ -37,12 +39,22 @@ final class Application
         array $globalMiddleware,
     ) {
         $this->kernel = new Kernel($app, $router, $exceptionHandler);
+        $this->maxBodyBytes = (int) $config->get('http.max_body_bytes', 1_048_576);
+
+        $layers = [];
+        foreach (array_reverse($globalMiddleware) as $middleware) {
+            if ($middleware instanceof MiddlewareInterface) {
+                $layers[] = $middleware;
+            }
+        }
+        if ($layers === []) {
+            $this->pipeline = null;
+
+            return;
+        }
 
         $next = fn (Request $request): Response => $this->kernel->dispatch($request);
-        foreach (array_reverse($globalMiddleware) as $middleware) {
-            if (!$middleware instanceof MiddlewareInterface) {
-                continue;
-            }
+        foreach ($layers as $middleware) {
             $previous = $next;
             $next = static fn (Request $request): Response => $middleware->handle($request, $previous);
         }
@@ -213,21 +225,26 @@ final class Application
 
     public function handle(Request $request): Response
     {
-        $limit = (int) $this->config->get('http.max_body_bytes', 1_048_576);
-        if ($limit > 0 && strlen($request->body) > $limit) {
-            return $this->suppressHead($request, $this->kernel->renderError(
+        if ($this->maxBodyBytes > 0 && strlen($request->body) > $this->maxBodyBytes) {
+            $response = $this->kernel->renderError(
                 new HttpException(413, 'Payload too large.', 'payload_too_large'),
                 $request,
-            ));
+            );
+
+            return $request->method === 'HEAD' ? $this->suppressHead($request, $response) : $response;
         }
 
         try {
             // The outer boundary applies HEAD suppression to every path,
             // including global middleware that throws before the kernel.
-            return $this->suppressHead($request, ($this->pipeline)($request));
+            $response = $this->pipeline !== null
+                ? ($this->pipeline)($request)
+                : $this->kernel->dispatch($request);
         } catch (Throwable $error) {
-            return $this->suppressHead($request, $this->kernel->renderError($error, $request));
+            $response = $this->kernel->renderError($error, $request);
         }
+
+        return $request->method === 'HEAD' ? $this->suppressHead($request, $response) : $response;
     }
 
     private function suppressHead(Request $request, Response $response): Response
@@ -357,7 +374,10 @@ final class Application
         return function (array $request): array {
             try {
                 $query = [];
-                parse_str((string) ($request['query_string'] ?? ''), $query);
+                $queryString = (string) ($request['query_string'] ?? '');
+                if ($queryString !== '') {
+                    parse_str($queryString, $query);
+                }
 
                 $headers = [];
                 $rawHeaders = $request['headers'] ?? [];
@@ -376,6 +396,7 @@ final class Application
                     headers: $headers,
                     body: (string) ($request['body'] ?? ''),
                     remoteIp: (string) ($request['remote_addr'] ?? ''),
+                    headersNormalized: true,
                 );
                 $response = $this->handle($internal);
 

@@ -42,6 +42,8 @@ final class InMemoryQueueDriver implements QueueDriver
             throw new InvalidArgumentException('Queue name and worker must be valid, and lease must be positive.');
         }
         $now = time();
+        $selectedId = null;
+        $selectedAt = null;
         foreach ($this->messages as $id => $message) {
             if ($message['queue'] !== $queue
                 || $message['failed_at'] !== null
@@ -49,15 +51,21 @@ final class InMemoryQueueDriver implements QueueDriver
                 || ($message['reserved_until'] !== null && $message['reserved_until'] > $now)) {
                 continue;
             }
-
-            $this->messages[$id]['attempts']++;
-            $this->messages[$id]['reserved_by'] = $worker;
-            $this->messages[$id]['reserved_until'] = self::addSeconds($now, $leaseSeconds);
-
-            return new QueueMessage($id, $queue, $message['job'], $message['payload'], $this->messages[$id]['attempts']);
+            if ($selectedId === null || $message['available_at'] < $selectedAt) {
+                $selectedId = $id;
+                $selectedAt = $message['available_at'];
+            }
+        }
+        if ($selectedId === null) {
+            return null;
         }
 
-        return null;
+        $this->messages[$selectedId]['attempts']++;
+        $this->messages[$selectedId]['reserved_by'] = $worker;
+        $this->messages[$selectedId]['reserved_until'] = self::addSeconds($now, $leaseSeconds);
+        $message = $this->messages[$selectedId];
+
+        return new QueueMessage($selectedId, $queue, $message['job'], $message['payload'], $message['attempts']);
     }
 
     public function acknowledge(string $id, string $worker): void

@@ -31,7 +31,7 @@ final class SchemaDiff
         foreach ($metadataByEntity as $metadata) {
             $table = (string) $metadata['table'];
             $knownTables[$table] = true;
-            $expected = self::expectedColumns($metadata);
+            $expected = self::expectedColumns($metadata, $metadataByEntity);
 
             if (!isset($inspected[$table])) {
                 $creates[] = ['op' => 'createTable', 'metadata' => $metadata];
@@ -80,9 +80,10 @@ final class SchemaDiff
      * Expected columns keyed by column name.
      *
      * @param array<string, mixed> $metadata
+     * @param array<string, array<string, mixed>> $metadataByEntity
      * @return array<string, array<string, mixed>>
      */
-    private static function expectedColumns(array $metadata): array
+    private static function expectedColumns(array $metadata, array $metadataByEntity): array
     {
         $expected = [];
         foreach (($metadata['columns'] ?? []) as $column) {
@@ -106,16 +107,18 @@ final class SchemaDiff
             }
             $fk = (string) ($relation['column'] ?? '');
             if ($fk !== '' && !isset($expected[$fk])) {
+                $targetMeta = $metadataByEntity[(string) ($relation['target'] ?? '')] ?? null;
+                $targetId = is_array($targetMeta) ? ($targetMeta['columns'][(string) ($targetMeta['id'] ?? '')] ?? null) : null;
                 $expected[$fk] = [
                     'column' => $fk,
-                    'type' => 'integer',
+                    'type' => is_array($targetId) ? (string) ($targetId['type'] ?? 'integer') : 'integer',
                     'nullable' => (bool) ($relation['nullable'] ?? false),
                     'unique' => false,
                     'hasDefault' => false,
                     'default' => null,
-                    'length' => null,
-                    'precision' => null,
-                    'scale' => null,
+                    'length' => is_array($targetId) ? ($targetId['length'] ?? null) : null,
+                    'precision' => is_array($targetId) ? ($targetId['precision'] ?? null) : null,
+                    'scale' => is_array($targetId) ? ($targetId['scale'] ?? null) : null,
                     'isId' => false,
                     'property' => '',
                 ];

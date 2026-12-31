@@ -77,11 +77,11 @@ final class ContractDocumentLoader
      */
     private function parseYamlBlock(array $lines, int $index, int $indent): array
     {
-        $sequence = str_starts_with($lines[$index][1], '- ');
+        $sequence = $this->isSequenceLine($lines[$index][1]);
         if ($sequence) {
             $result = [];
-            while ($index < count($lines) && $lines[$index][0] === $indent && str_starts_with($lines[$index][1], '- ')) {
-                $item = substr($lines[$index][1], 2);
+            while ($index < count($lines) && $lines[$index][0] === $indent && $this->isSequenceLine($lines[$index][1])) {
+                $item = $lines[$index][1] === '-' ? '' : trim(substr($lines[$index][1], 2));
                 $index++;
                 if ($item === '') {
                     if ($index < count($lines) && $lines[$index][0] > $indent) {
@@ -92,7 +92,15 @@ final class ContractDocumentLoader
                     }
                 } elseif ($this->isYamlMappingEntry($item)) {
                     [$key, $value] = $this->splitYamlEntry($item);
-                    $entry = [$key => $this->parseYamlScalar($value)];
+                    if ($value === '') {
+                        $entry = [$key => null];
+                        if ($index < count($lines) && $lines[$index][0] > $indent) {
+                            [$child, $index] = $this->parseYamlBlock($lines, $index, $lines[$index][0]);
+                            $entry[$key] = $child;
+                        }
+                    } else {
+                        $entry = [$key => $this->parseYamlScalar($value)];
+                    }
                     if ($index < count($lines) && $lines[$index][0] > $indent) {
                         [$child, $index] = $this->parseYamlBlock($lines, $index, $lines[$index][0]);
                         if (is_array($child)) {
@@ -129,7 +137,7 @@ final class ContractDocumentLoader
 
     private function isSequenceLine(string $line): bool
     {
-        return str_starts_with($line, '- ');
+        return $line === '-' || str_starts_with($line, '- ');
     }
 
     private function isYamlMappingEntry(string $line): bool
@@ -156,6 +164,10 @@ final class ContractDocumentLoader
         for ($i = 0; $i < $length; $i++) {
             $character = $line[$i];
             if ($quote !== null) {
+                if ($quote === '"' && $character === '\\' && $i + 1 < $length) {
+                    $i++;
+                    continue;
+                }
                 if ($character === $quote) {
                     $quote = null;
                 }
@@ -167,7 +179,8 @@ final class ContractDocumentLoader
                 $depth++;
             } elseif ($character === ']' || $character === '}') {
                 $depth--;
-            } elseif ($character === ':' && $depth === 0) {
+            } elseif ($character === ':' && $depth === 0
+                && ($i + 1 === $length || $line[$i + 1] === ' ' || $line[$i + 1] === "\t")) {
                 return $i;
             }
         }
@@ -188,13 +201,13 @@ final class ContractDocumentLoader
             return false;
         }
         if (is_numeric($value)) {
-            return str_contains($value, '.') ? (float) $value : (int) $value;
+            return (str_contains($value, '.') || stripos($value, 'e') !== false) ? (float) $value : (int) $value;
         }
-        if (str_starts_with($value, '"') && str_ends_with($value, '"')) {
+        if (strlen($value) >= 2 && str_starts_with($value, '"') && str_ends_with($value, '"')) {
             return stripcslashes(substr($value, 1, -1));
         }
-        if (str_starts_with($value, "'") && str_ends_with($value, "'")) {
-            return substr($value, 1, -1);
+        if (strlen($value) >= 2 && str_starts_with($value, "'") && str_ends_with($value, "'")) {
+            return str_replace("''", "'", substr($value, 1, -1));
         }
         if (str_starts_with($value, '[') && str_ends_with($value, ']')) {
             $inner = trim(substr($value, 1, -1));
@@ -202,7 +215,10 @@ final class ContractDocumentLoader
                 return [];
             }
 
-            return array_map(fn (string $item): mixed => $this->parseYamlScalar(trim($item)), explode(',', $inner));
+            return array_map(
+                fn (string $item): mixed => $this->parseYamlScalar(trim($item)),
+                $this->splitYamlInlineArray($inner),
+            );
         }
         if (str_starts_with($value, '{') && str_ends_with($value, '}')) {
             $decoded = json_decode($value, true);
@@ -214,6 +230,50 @@ final class ContractDocumentLoader
         return $value;
     }
 
+    /** @return list<string> */
+    private function splitYamlInlineArray(string $inner): array
+    {
+        $items = [];
+        $current = '';
+        $quote = null;
+        $depth = 0;
+        $length = strlen($inner);
+        for ($i = 0; $i < $length; $i++) {
+            $ch = $inner[$i];
+            if ($quote !== null) {
+                $current .= $ch;
+                if ($quote === '"' && $ch === '\\' && $i + 1 < $length) {
+                    $current .= $inner[++$i];
+                    continue;
+                }
+                if ($ch === $quote) {
+                    $quote = null;
+                }
+                continue;
+            }
+            if ($ch === '"' || $ch === "'") {
+                $quote = $ch;
+                $current .= $ch;
+            } elseif ($ch === '[' || $ch === '{') {
+                $depth++;
+                $current .= $ch;
+            } elseif ($ch === ']' || $ch === '}') {
+                $depth--;
+                $current .= $ch;
+            } elseif ($ch === ',' && $depth === 0) {
+                $items[] = $current;
+                $current = '';
+            } else {
+                $current .= $ch;
+            }
+        }
+        if ($current !== '') {
+            $items[] = $current;
+        }
+
+        return $items;
+    }
+
     private function stripYamlComment(string $line): string
     {
         $quote = null;
@@ -221,6 +281,10 @@ final class ContractDocumentLoader
         for ($i = 0, $count = strlen($line); $i < $count; $i++) {
             $character = $line[$i];
             if ($quote !== null) {
+                if ($quote === '"' && $character === '\\' && $i + 1 < $count) {
+                    $i++;
+                    continue;
+                }
                 if ($character === $quote) {
                     $quote = null;
                 }

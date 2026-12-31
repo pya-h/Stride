@@ -12,19 +12,24 @@ final class PgsqlSchemaInspector implements SchemaInspector
     public function inspect(Database $db): array
     {
         $schema = [];
-        foreach ($db->fetchAll("SELECT table_name AS name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' ORDER BY table_name") as $row) {
-            $table = (string) ($row['name'] ?? '');
+        $rows = $db->fetchAll(
+            'SELECT t.table_name AS table_name, c.column_name AS column_name, c.data_type AS column_type'
+            . ' FROM information_schema.tables t'
+            . ' LEFT JOIN information_schema.columns c'
+            . ' ON c.table_schema = t.table_schema AND c.table_name = t.table_name'
+            . " WHERE t.table_schema = current_schema() AND t.table_type = 'BASE TABLE'"
+            . ' ORDER BY t.table_name, c.ordinal_position',
+        );
+        foreach ($rows as $row) {
+            $table = (string) ($row['table_name'] ?? '');
             if ($table === '') {
                 continue;
             }
-            $columns = [];
-            foreach ($db->fetchAll('SELECT column_name AS name, data_type AS type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position', [$table]) as $column) {
-                $name = (string) ($column['name'] ?? '');
-                if ($name !== '') {
-                    $columns[$name] = (string) ($column['type'] ?? '');
-                }
+            $schema[$table] ??= [];
+            $column = (string) ($row['column_name'] ?? '');
+            if ($column !== '') {
+                $schema[$table][$column] = (string) ($row['column_type'] ?? '');
             }
-            $schema[$table] = $columns;
         }
 
         return $schema;

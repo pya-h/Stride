@@ -9,12 +9,13 @@ final class Ints
     /** Parses a decimal integer only when it fits in a PHP int; overflow is not clamped. */
     public static function parse(string $value): ?int
     {
-        if (preg_match('/^-?\d+$/', $value) !== 1) {
+        $negative = str_starts_with($value, '-');
+        $raw = $negative ? substr($value, 1) : $value;
+        if ($raw === '' || !ctype_digit($raw)) {
             return null;
         }
 
-        $negative = str_starts_with($value, '-');
-        $digits = ltrim($negative ? substr($value, 1) : $value, '0');
+        $digits = ltrim($raw, '0');
         if ($digits === '') {
             return 0;
         }

@@ -24,6 +24,7 @@ use stride_http::{Limits, RequestHead};
 pub struct Server;
 
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+const LISTEN_BACKLOG: libc::c_int = 1024;
 
 #[cfg(unix)]
 extern "C" fn on_signal(_signal: libc::c_int) {
@@ -33,8 +34,10 @@ extern "C" fn on_signal(_signal: libc::c_int) {
 #[cfg(unix)]
 fn install_signal_handlers() {
     // SAFETY: `on_signal` is a plain extern fn that only stores to an atomic;
-    // that is the whole handler contract.
+    // that is the whole handler contract. Ignore SIGPIPE so a client disconnect
+    // mid-write returns EPIPE instead of killing the worker process.
     unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
         libc::signal(libc::SIGTERM, on_signal as *const () as usize);
         libc::signal(libc::SIGINT, on_signal as *const () as usize);
     }
@@ -93,9 +96,9 @@ impl Server {
             PhpException::from_message(format!("cannot bind {host}:{port}: {error}"))
         })?;
 
+        SHUTDOWN.store(false, Ordering::Relaxed);
         #[cfg(unix)]
         install_signal_handlers();
-        SHUTDOWN.store(false, Ordering::Relaxed);
 
         serve(
             listener,
@@ -139,13 +142,19 @@ fn request_zval(
         None => (head.target.as_str(), ""),
     };
 
-    let mut headers: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut headers: Vec<(String, Vec<u8>)> = Vec::with_capacity(head.headers.len());
+    let mut header_index: HashMap<&str, usize> = HashMap::with_capacity(head.headers.len());
     for (name, value) in &head.headers {
-        if let Some(existing) = headers.iter_mut().find(|(key, _)| key == name) {
-            existing.1.push(b',');
-            existing.1.push(b' ');
-            existing.1.extend_from_slice(value);
+        if let Some(&idx) = header_index.get(name.as_str()) {
+            let existing = &mut headers[idx].1;
+            if name == "cookie" {
+                existing.extend_from_slice(b"; ");
+            } else {
+                existing.extend_from_slice(b", ");
+            }
+            existing.extend_from_slice(value);
         } else {
+            header_index.insert(name.as_str(), headers.len());
             headers.push((name.clone(), value.clone()));
         }
     }
@@ -179,7 +188,7 @@ fn parse_response(returned: &Zval) -> Option<Response> {
     let status = u16::try_from(table.get(0_i64)?.long()?).ok()?;
 
     let header_table = table.get(1_i64)?.array()?;
-    let mut headers = Vec::new();
+    let mut headers = Vec::with_capacity(header_table.len());
     for (_key, pair) in header_table.iter() {
         let pair = pair.array()?;
         headers.push((
@@ -200,42 +209,61 @@ fn bind_listener(host: &str, port: u16) -> std::io::Result<std::net::TcpListener
     use std::net::ToSocketAddrs;
     use std::os::unix::io::FromRawFd;
 
-    let address = (host, port).to_socket_addrs()?.next().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::AddrNotAvailable, "host did not resolve")
-    })?;
-
-    let socket = unsafe { libc::socket(address_ip_family(&address), libc::SOCK_STREAM, 0) };
-    if socket < 0 {
-        return Err(std::io::Error::last_os_error());
+    let addresses: Vec<std::net::SocketAddr> = (host, port).to_socket_addrs()?.collect();
+    if addresses.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AddrNotAvailable,
+            "host did not resolve",
+        ));
     }
 
-    let option = |name: libc::c_int, value: libc::c_int| -> std::io::Result<()> {
-        let result = unsafe {
-            libc::setsockopt(
-                socket,
-                libc::SOL_SOCKET,
-                name,
-                &raw const value as *const libc::c_void,
-                std::mem::size_of::<libc::c_int>() as u32,
-            )
-        };
-        if result != 0 {
-            return Err(std::io::Error::last_os_error());
+    let mut last_error = None;
+    for address in addresses {
+        let socket = unsafe { libc::socket(address_ip_family(&address), libc::SOCK_STREAM, 0) };
+        if socket < 0 {
+            last_error = Some(std::io::Error::last_os_error());
+            continue;
         }
-        Ok(())
-    };
 
-    let bind_result = option(libc::SO_REUSEADDR, 1)
-        .and_then(|()| option(libc::SO_REUSEPORT, 1))
-        .and_then(|()| unsafe { bind_and_listen(socket, &address) });
-
-    match bind_result {
-        Ok(()) => Ok(unsafe { std::net::TcpListener::from_raw_fd(socket) }),
-        Err(error) => {
+        let cloexec = unsafe { libc::fcntl(socket, libc::F_SETFD, libc::FD_CLOEXEC) };
+        if cloexec != 0 {
+            last_error = Some(std::io::Error::last_os_error());
             unsafe { libc::close(socket) };
-            Err(error)
+            continue;
+        }
+
+        let option = |name: libc::c_int, value: libc::c_int| -> std::io::Result<()> {
+            let result = unsafe {
+                libc::setsockopt(
+                    socket,
+                    libc::SOL_SOCKET,
+                    name,
+                    &raw const value as *const libc::c_void,
+                    std::mem::size_of::<libc::c_int>() as u32,
+                )
+            };
+            if result != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        };
+
+        let bind_result = option(libc::SO_REUSEADDR, 1)
+            .and_then(|()| option(libc::SO_REUSEPORT, 1))
+            .and_then(|()| unsafe { bind_and_listen(socket, &address) });
+
+        match bind_result {
+            Ok(()) => return Ok(unsafe { std::net::TcpListener::from_raw_fd(socket) }),
+            Err(error) => {
+                unsafe { libc::close(socket) };
+                last_error = Some(error);
+            }
         }
     }
+
+    Err(last_error.unwrap_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::AddrNotAvailable, "cannot bind address")
+    }))
 }
 
 #[cfg(unix)]
@@ -277,7 +305,7 @@ unsafe fn bind_and_listen(
             sockaddr.sin6_addr = libc::in6_addr {
                 s6_addr: v6.ip().octets(),
             };
-            sockaddr.sin6_flowinfo = v6.flowinfo();
+            sockaddr.sin6_flowinfo = v6.flowinfo().to_be();
             sockaddr.sin6_scope_id = v6.scope_id();
             unsafe {
                 libc::bind(
@@ -289,7 +317,7 @@ unsafe fn bind_and_listen(
         }
     };
 
-    if result == 0 && unsafe { libc::listen(socket, 128) } != 0 {
+    if result == 0 && unsafe { libc::listen(socket, LISTEN_BACKLOG) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
     if result != 0 {

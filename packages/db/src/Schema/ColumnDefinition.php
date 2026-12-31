@@ -72,7 +72,12 @@ final class ColumnDefinition
             $sql .= ' UNIQUE';
         }
         if ($this->hasDefault) {
-            $sql .= ' DEFAULT ' . $dialect->literal($this->default);
+            $rendered = $dialect->literal($this->default);
+            // mysql 8.0+ requires expression syntax DEFAULT (...) for TEXT/BLOB/JSON defaults
+            if ($dialect->name() === 'mysql' && $this->default !== null && in_array($this->type, ['text', 'json', 'binary'], true)) {
+                $rendered = '(' . $rendered . ')';
+            }
+            $sql .= ' DEFAULT ' . $rendered;
         }
 
         return $sql;

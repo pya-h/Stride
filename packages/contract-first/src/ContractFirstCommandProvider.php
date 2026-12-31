@@ -133,6 +133,9 @@ final class ContractFirstCommandProvider implements CommandProvider
         return 1;
     }
 
+    /** @var array<string, array<string, mixed>> */
+    private array $canonicalCache = [];
+
     /**
      * @param array<string, mixed> $contract
      * @param array<string, mixed> $implementationPaths
@@ -141,6 +144,7 @@ final class ContractFirstCommandProvider implements CommandProvider
      */
     private function contractDrift(array $contract, array $implementationPaths, array $implementation): array
     {
+        $this->canonicalCache = [];
         $drift = [];
         $contractPaths = is_array($contract['paths'] ?? null) ? $contract['paths'] : [];
         $contractRoutes = $this->routeOperations($contractPaths, $contract);
@@ -222,8 +226,8 @@ final class ContractFirstCommandProvider implements CommandProvider
     ): array {
         $drift = [];
 
-        $contractParameters = $this->parameterSignatures($contractOperation, $contract);
-        $implementationParameters = $this->parameterSignatures($implementationOperation, $implementation);
+        $contractParameters = $this->parameterSignatures($contractOperation, $contract, 'c');
+        $implementationParameters = $this->parameterSignatures($implementationOperation, $implementation, 'i');
         foreach (array_diff(array_keys($contractParameters), array_keys($implementationParameters)) as $parameter) {
             $drift[] = "{$route}: missing implementation parameter {$parameter}";
         }
@@ -236,8 +240,8 @@ final class ContractFirstCommandProvider implements CommandProvider
             }
         }
 
-        $contractRequest = $this->requestBodySignature($contractOperation, $contract);
-        $implementationRequest = $this->requestBodySignature($implementationOperation, $implementation);
+        $contractRequest = $this->requestBodySignature($contractOperation, $contract, 'c');
+        $implementationRequest = $this->requestBodySignature($implementationOperation, $implementation, 'i');
         if ($contractRequest !== null && $implementationRequest === null) {
             $drift[] = "{$route}: missing implementation request body";
         } elseif ($contractRequest === null && $implementationRequest !== null) {
@@ -405,8 +409,8 @@ final class ContractFirstCommandProvider implements CommandProvider
             && in_array((int) $implementationStatus, [204, 205, 304], true)) {
             return [];
         }
-        $contractResponseSchema = $this->responseSchema($contractResponse, $contract);
-        $implementationResponseSchema = $this->responseSchema($implementationResponse, $implementation);
+        $contractResponseSchema = $this->responseSchema($contractResponse, $contract, 'c');
+        $implementationResponseSchema = $this->responseSchema($implementationResponse, $implementation, 'i');
         if ($contractResponseSchema !== null && $implementationResponseSchema === null) {
             return ["{$route}: missing implementation response {$label} schema"];
         }
@@ -454,7 +458,7 @@ final class ContractFirstCommandProvider implements CommandProvider
      * @param array<string, mixed> $document
      * @return array<string, string|false>
      */
-    private function parameterSignatures(array $operation, array $document): array
+    private function parameterSignatures(array $operation, array $document, string $cacheScope = ''): array
     {
         $parameters = [];
         foreach (is_array($operation['parameters'] ?? null) ? $operation['parameters'] : [] as $parameter) {
@@ -463,7 +467,7 @@ final class ContractFirstCommandProvider implements CommandProvider
                 continue;
             }
             $name = $parameter['name'] . ':' . $parameter['in'];
-            $schema = is_array($parameter['schema'] ?? null) ? $this->canonicalSchema($parameter['schema'], $document) : 'missing';
+            $schema = is_array($parameter['schema'] ?? null) ? $this->canonicalSchema($parameter['schema'], $document, [], $cacheScope) : 'missing';
             $parameters[$name] = json_encode([
                 'required' => (bool) ($parameter['required'] ?? false),
                 'schema' => $schema,
@@ -478,17 +482,22 @@ final class ContractFirstCommandProvider implements CommandProvider
      */
     private function resolveParameterReference(mixed $parameter, array $document): mixed
     {
-        if (!is_array($parameter) || !is_string($parameter['$ref'] ?? null)) {
-            return $parameter;
+        $seen = [];
+        while (is_array($parameter) && is_string($parameter['$ref'] ?? null)) {
+            $ref = $parameter['$ref'];
+            if (!str_starts_with($ref, '#/components/parameters/') || isset($seen[$ref])) {
+                return $parameter;
+            }
+            $seen[$ref] = true;
+            $name = substr($ref, strlen('#/components/parameters/'));
+            $target = $document['components']['parameters'][$name] ?? null;
+            if (!is_array($target)) {
+                return $parameter;
+            }
+            $parameter = $target;
         }
-        $ref = $parameter['$ref'];
-        if (!str_starts_with($ref, '#/components/parameters/')) {
-            return $parameter;
-        }
-        $name = substr($ref, strlen('#/components/parameters/'));
-        $target = $document['components']['parameters'][$name] ?? null;
 
-        return is_array($target) ? $target : $parameter;
+        return $parameter;
     }
 
     /**
@@ -496,7 +505,7 @@ final class ContractFirstCommandProvider implements CommandProvider
      * @param array<string, mixed> $document
      * @return array{required: bool, json: bool, schema: array<string, mixed>|null}|null
      */
-    private function requestBodySignature(array $operation, array $document): ?array
+    private function requestBodySignature(array $operation, array $document, string $cacheScope = ''): ?array
     {
         $requestBody = $operation['requestBody'] ?? null;
         if (!is_array($requestBody)) {
@@ -524,7 +533,7 @@ final class ContractFirstCommandProvider implements CommandProvider
         return [
             'required' => (bool) ($requestBody['required'] ?? false),
             'json' => $json,
-            'schema' => $schema === null ? null : $this->canonicalSchema($schema, $document),
+            'schema' => $schema === null ? null : $this->canonicalSchema($schema, $document, [], $cacheScope),
         ];
     }
 
@@ -533,7 +542,7 @@ final class ContractFirstCommandProvider implements CommandProvider
      * @param array<string, mixed> $document
      * @return array<string, mixed>|null
      */
-    private function responseSchema(array $response, array $document): ?array
+    private function responseSchema(array $response, array $document, string $cacheScope = ''): ?array
     {
         $content = $response['content'] ?? null;
         if (!is_array($content)) {
@@ -541,7 +550,7 @@ final class ContractFirstCommandProvider implements CommandProvider
         }
         $schema = $this->jsonSchema($content);
 
-        return $schema === null ? null : $this->canonicalSchema($schema, $document);
+        return $schema === null ? null : $this->canonicalSchema($schema, $document, [], $cacheScope);
     }
 
     /**
@@ -595,7 +604,7 @@ final class ContractFirstCommandProvider implements CommandProvider
      * @param array<string, bool> $seenReferences
      * @return array<string, mixed>
      */
-    private function canonicalSchema(array $schema, array $document, array $seenReferences = []): array
+    private function canonicalSchema(array $schema, array $document, array $seenReferences = [], string $cacheScope = ''): array
     {
         $ref = $schema['$ref'] ?? null;
         if (is_string($ref) && str_starts_with($ref, '#/components/schemas/')) {
@@ -606,9 +615,32 @@ final class ContractFirstCommandProvider implements CommandProvider
             $components = is_array($document['components']['schemas'] ?? null) ? $document['components']['schemas'] : [];
             $target = $components[$name] ?? null;
             if (is_array($target)) {
-                $seenReferences[$ref] = true;
-                $schema = array_replace($this->canonicalSchema($target, $document, $seenReferences), $schema);
+                $nextSeen = $seenReferences;
+                $nextSeen[$ref] = true;
+                $fullKey = $cacheScope !== '' ? $cacheScope . ':' . $ref : '';
+                if ($fullKey !== '' && $seenReferences === [] && isset($this->canonicalCache[$fullKey])) {
+                    $resolved = $this->canonicalCache[$fullKey];
+                } else {
+                    $resolved = $this->canonicalSchema($target, $document, $nextSeen, $cacheScope);
+                    if ($fullKey !== '' && $seenReferences === [] && !str_contains(json_encode($resolved) ?: '', '"$ref"')) {
+                        $this->canonicalCache[$fullKey] = $resolved;
+                    }
+                }
+                $schema = array_replace($resolved, $schema);
                 unset($schema['$ref']);
+            }
+        }
+
+        if (array_key_exists('nullable', $schema)) {
+            $nullable = $schema['nullable'] === true;
+            unset($schema['nullable']);
+            if ($nullable) {
+                $type = $schema['type'] ?? null;
+                if (is_string($type)) {
+                    $schema['type'] = $type === 'null' ? 'null' : [$type, 'null'];
+                } elseif (is_array($type)) {
+                    $schema['type'] = [...$type, 'null'];
+                }
             }
         }
 
@@ -621,18 +653,26 @@ final class ContractFirstCommandProvider implements CommandProvider
         );
         ksort($schema);
         foreach ($schema as $key => $value) {
-            if (is_array($value) && in_array($key, ['required', 'enum', 'type'], true)) {
+            if (is_array($value) && in_array($key, ['required', 'type'], true)) {
                 $schema[$key] = array_values(array_unique($value));
                 sort($schema[$key], SORT_REGULAR);
+            } elseif (is_array($value) && $key === 'enum') {
+                $unique = [];
+                foreach ($value as $item) {
+                    $itemKey = get_debug_type($item) . ':' . json_encode($item, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                    $unique[$itemKey] = $item;
+                }
+                ksort($unique, SORT_STRING);
+                $schema[$key] = array_values($unique);
             }
             if (is_array($value) && in_array($key, ['items', 'not', 'additionalProperties'], true)) {
-                $schema[$key] = $this->canonicalSchema($value, $document, $seenReferences);
+                $schema[$key] = $this->canonicalSchema($value, $document, $seenReferences, $cacheScope);
             } elseif (is_array($value) && in_array($key, ['allOf', 'oneOf', 'anyOf'], true)) {
-                $schema[$key] = array_map(fn (mixed $item): mixed => is_array($item) ? $this->canonicalSchema($item, $document, $seenReferences) : $item, $value);
+                $schema[$key] = array_map(fn (mixed $item): mixed => is_array($item) ? $this->canonicalSchema($item, $document, $seenReferences, $cacheScope) : $item, $value);
             } elseif (is_array($value) && in_array($key, ['properties'], true)) {
                 $properties = [];
                 foreach ($value as $propertyName => $propertySchema) {
-                    $properties[$propertyName] = is_array($propertySchema) ? $this->canonicalSchema($propertySchema, $document, $seenReferences) : $propertySchema;
+                    $properties[$propertyName] = is_array($propertySchema) ? $this->canonicalSchema($propertySchema, $document, $seenReferences, $cacheScope) : $propertySchema;
                 }
                 ksort($properties);
                 $schema[$key] = $properties;

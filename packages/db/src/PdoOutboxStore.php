@@ -60,7 +60,7 @@ final class PdoOutboxStore implements OutboxStore
             [$now, $now, $limit],
         );
 
-        $claimed = [];
+        $claimedIds = [];
         foreach ($rows as $row) {
             $id = (string) ($row['id'] ?? '');
             if ($id === '') {
@@ -69,23 +69,37 @@ final class PdoOutboxStore implements OutboxStore
             $updated = $this->database->execute(
                 'UPDATE stride_outbox SET lease_owner = ?, lease_until = ? '
                 . 'WHERE id = ? AND processed_at IS NULL AND failed_at IS NULL '
-                . 'AND (lease_until IS NULL OR lease_until <= ?)',
-                [$owner, $leaseUntil, $id, $now],
+                . 'AND available_at <= ? AND (lease_until IS NULL OR lease_until <= ?)',
+                [$owner, $leaseUntil, $id, $now, $now],
             );
             if ($updated !== 1) {
                 continue;
             }
-
-            $stored = $this->database->fetchOne(
-                'SELECT id, event_class, payload, headers, created_at, available_at, attempts '
-                . 'FROM stride_outbox WHERE id = ?',
-                [$id],
-            );
-            if ($stored !== null) {
-                $claimed[] = $this->messageFromRow($stored);
-            }
-            if (count($claimed) >= $limit) {
+            $claimedIds[] = $id;
+            if (count($claimedIds) >= $limit) {
                 break;
+            }
+        }
+
+        if ($claimedIds === []) {
+            return [];
+        }
+
+        $placeholders = implode(', ', array_fill(0, count($claimedIds), '?'));
+        $storedRows = $this->database->fetchAll(
+            'SELECT id, event_class, payload, headers, created_at, available_at, attempts '
+            . 'FROM stride_outbox WHERE id IN (' . $placeholders . ')',
+            $claimedIds,
+        );
+        $byId = [];
+        foreach ($storedRows as $stored) {
+            $byId[(string) ($stored['id'] ?? '')] = $stored;
+        }
+
+        $claimed = [];
+        foreach ($claimedIds as $id) {
+            if (isset($byId[$id])) {
+                $claimed[] = $this->messageFromRow($byId[$id]);
             }
         }
 
@@ -167,24 +181,50 @@ final class PdoOutboxStore implements OutboxStore
                 . 'event_class VARCHAR(255) NOT NULL, '
                 . 'payload TEXT NOT NULL, '
                 . 'headers TEXT NOT NULL, '
-                . 'created_at INTEGER NOT NULL, '
-                . 'available_at INTEGER NOT NULL, '
+                . 'created_at BIGINT NOT NULL, '
+                . 'available_at BIGINT NOT NULL, '
                 . 'attempts INTEGER NOT NULL DEFAULT 0, '
                 . 'lease_owner VARCHAR(64), '
-                . 'lease_until INTEGER, '
-                . 'processed_at INTEGER, '
-                . 'failed_at INTEGER, '
+                . 'lease_until BIGINT, '
+                . 'processed_at BIGINT, '
+                . 'failed_at BIGINT, '
                 . 'last_error TEXT'
                 . ')',
             );
-            $this->database->execute(
-                'CREATE INDEX IF NOT EXISTS stride_outbox_claim_idx '
-                . 'ON stride_outbox (processed_at, failed_at, available_at, lease_until, created_at)',
-            );
+            $this->ensureIndex();
         } catch (Throwable $error) {
             throw new \RuntimeException('Cannot initialize the event outbox schema.', previous: $error);
         }
 
         $this->schemaReady = true;
+    }
+
+    private function ensureIndex(): void
+    {
+        $driver = $this->database->connection()->getAttribute(\PDO::ATTR_DRIVER_NAME);
+        $driver = is_string($driver) ? $driver : '';
+        $index = 'stride_outbox_claim_idx';
+        $exists = match ($driver) {
+            'sqlite' => $this->database->fetchOne(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ? AND tbl_name = 'stride_outbox'",
+                [$index],
+            ) !== null,
+            'pgsql' => ((int) (($this->database->fetchOne(
+                "SELECT COUNT(*) AS count FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'stride_outbox' AND indexname = ?",
+                [$index],
+            ))['count'] ?? 0)) > 0,
+            'mysql' => ((int) (($this->database->fetchOne(
+                'SELECT COUNT(*) AS count FROM information_schema.statistics'
+                . " WHERE table_schema = DATABASE() AND table_name = 'stride_outbox' AND index_name = ?",
+                [$index],
+            ))['count'] ?? 0)) > 0,
+            default => false,
+        };
+        if (!$exists) {
+            $this->database->execute(
+                'CREATE INDEX stride_outbox_claim_idx '
+                . 'ON stride_outbox (processed_at, failed_at, available_at, lease_until, created_at)',
+            );
+        }
     }
 }

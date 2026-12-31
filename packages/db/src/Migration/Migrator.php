@@ -247,12 +247,8 @@ final class Migrator
         $down = [];
         $section = 'up';
         foreach (preg_split('/\R/', $sql) ?: [] as $line) {
-            $trim = trim($line);
-            if (preg_match('/^--\s*migrate:(up|down)\s*$/i', $trim, $m) === 1) {
+            if (preg_match('/^\s*--\s*migrate:(up|down)\s*$/i', $line, $m) === 1) {
                 $section = strtolower($m[1]);
-                continue;
-            }
-            if ($trim === '' || str_starts_with($trim, '--')) {
                 continue;
             }
             if ($section === 'down') {
@@ -273,8 +269,8 @@ final class Migrator
 
     /**
      * Split a SQL script on top-level semicolons. Semicolons inside quotes
-     * or comments do not split, and neither do the ones inside a
-     * BEGIN ... END block (triggers/procedures), tracked by keyword depth.
+     * (including backslash escapes and PostgreSQL dollar-quoted strings),
+     * comments, or compound BEGIN ... END blocks do not split.
      *
      * @return list<string>
      */
@@ -284,36 +280,79 @@ final class Migrator
         $buffer = '';
         $length = strlen($sql);
         $quote = null; // "'", '"', '`', or null
+        $dollarTag = null;
         $inLineComment = false;
         $inBlockComment = false;
-        $blockDepth = 0;
+        $blockStack = [];
         $word = '';
+        $prevWord = '';
+
+        $flushWord = static function (string $nextChar) use (&$word, &$prevWord, &$blockStack): void {
+            if ($word === '') {
+                return;
+            }
+            $upper = strtoupper($word);
+            if ($upper === 'BEGIN') {
+                $blockStack[] = 'BEGIN';
+            } elseif ($upper === 'CASE') {
+                $blockStack[] = 'CASE';
+            } elseif ($upper === 'IF' && $nextChar !== '(' && $prevWord !== 'END' && $prevWord !== 'EXISTS' && $prevWord !== 'NOT') {
+                // only treat compound IF...END IF inside BEGIN blocks; skip IF(...) calls
+                if (in_array('BEGIN', $blockStack, true)) {
+                    $blockStack[] = 'IF';
+                }
+            } elseif ($upper === 'LOOP' && $prevWord !== 'END') {
+                if (in_array('BEGIN', $blockStack, true)) {
+                    $blockStack[] = 'LOOP';
+                }
+            } elseif ($upper === 'END') {
+                if ($blockStack !== []) {
+                    array_pop($blockStack);
+                }
+            }
+            $prevWord = $upper;
+            $word = '';
+        };
 
         for ($i = 0; $i < $length; $i++) {
             $char = $sql[$i];
             $next = $sql[$i + 1] ?? '';
 
             if ($inLineComment) {
-                $buffer .= $char;
                 if ($char === "\n") {
                     $inLineComment = false;
+                    $buffer .= $char;
                 }
                 continue;
             }
             if ($inBlockComment) {
-                $buffer .= $char;
                 if ($char === '*' && $next === '/') {
-                    $buffer .= $next;
                     $i++;
                     $inBlockComment = false;
                 }
                 continue;
             }
+            if ($dollarTag !== null) {
+                $tagLen = strlen($dollarTag);
+                if ($char === '$' && substr($sql, $i, $tagLen) === $dollarTag) {
+                    $buffer .= $dollarTag;
+                    $i += $tagLen - 1;
+                    $dollarTag = null;
+                } else {
+                    $buffer .= $char;
+                }
+                continue;
+            }
             if ($quote !== null) {
                 $buffer .= $char;
+                if ($char === '\\' && $quote !== '`' && $next !== '') {
+                    // mysql-style backslash escape inside string literal
+                    $buffer .= $next;
+                    $i++;
+                    continue;
+                }
                 if ($char === $quote) {
                     if ($next === $quote) {
-                        // doubled quote = escaped quote inside the literal
                         $buffer .= $next;
                         $i++;
                     } else {
@@ -323,25 +362,31 @@ final class Migrator
                 continue;
             }
 
+            if ($char === '$') {
+                if (preg_match('/\G\$([A-Za-z_][A-Za-z0-9_]*)?\$/', $sql, $tagMatch, 0, $i) === 1) {
+                    $flushWord($char);
+                    $dollarTag = $tagMatch[0];
+                    $buffer .= $dollarTag;
+                    $i += strlen($dollarTag) - 1;
+                    continue;
+                }
+            }
             if ($char === "'" || $char === '"' || $char === '`') {
-                $blockDepth = self::blockDepthAfterWord($word, $blockDepth);
-                $word = '';
+                $flushWord($char);
                 $quote = $char;
                 $buffer .= $char;
                 continue;
             }
             if ($char === '-' && $next === '-') {
-                $blockDepth = self::blockDepthAfterWord($word, $blockDepth);
-                $word = '';
+                $flushWord($char);
                 $inLineComment = true;
-                $buffer .= $char;
+                $i++;
                 continue;
             }
             if ($char === '/' && $next === '*') {
-                $blockDepth = self::blockDepthAfterWord($word, $blockDepth);
-                $word = '';
+                $flushWord($char);
                 $inBlockComment = true;
-                $buffer .= $char;
+                $i++;
                 continue;
             }
             if (ctype_alpha($char) || $char === '_') {
@@ -349,14 +394,14 @@ final class Migrator
                 $buffer .= $char;
                 continue;
             }
-            $blockDepth = self::blockDepthAfterWord($word, $blockDepth);
-            $word = '';
-            if ($char === ';' && $blockDepth === 0) {
+            $flushWord($char);
+            if ($char === ';' && $blockStack === []) {
                 $statement = trim($buffer);
                 if ($statement !== '') {
                     $statements[] = $statement;
                 }
                 $buffer = '';
+                $prevWord = '';
                 continue;
             }
             $buffer .= $char;
@@ -367,19 +412,6 @@ final class Migrator
         }
 
         return $statements;
-    }
-
-    private static function blockDepthAfterWord(string $word, int $depth): int
-    {
-        $upper = strtoupper($word);
-        if ($upper === 'BEGIN') {
-            return $depth + 1;
-        }
-        if ($upper === 'END' && $depth > 0) {
-            return $depth - 1;
-        }
-
-        return $depth;
     }
 
     private function tableName(): string

@@ -372,3 +372,25 @@ test('queue worker reports stale leases from acknowledge, release and fail witho
     assertSame('stale', $failed?->outcome);
     assertSame('job-fail', $failed?->id);
 });
+
+test('queue catalog rejects scalar json payloads and non-canonical datetimes', function (): void {
+    $catalog = queueTestCatalog();
+    assertThrows(\Stride\Queue\QueuePayloadException::class, static fn () => $catalog->decode(
+        QueueTestSendMail::class,
+        '{"userId":7,"details":{"region":"us-east"},"status":"ready","sendAt":{"__stride_datetime":1,"value":"2026-01-02T03:04:05.000000+00:00","timezone":"UTC"},"labels":"not-an-array"}',
+    ));
+    assertThrows(\Stride\Queue\QueuePayloadException::class, static fn () => $catalog->decode(
+        QueueTestSendMail::class,
+        '{"userId":7,"details":{"region":"us-east"},"status":"ready","sendAt":{"__stride_datetime":1,"value":"now","timezone":"UTC"},"labels":[]}',
+    ));
+});
+
+test('in-memory queue driver reserves earliest available_at first', function (): void {
+    $driver = new InMemoryQueueDriver();
+    $now = time();
+    $driver->enqueue('later', 'mail', QueueTestEmpty::class, '{}', $now - 1);
+    $driver->enqueue('earlier', 'mail', QueueTestEmpty::class, '{}', $now - 10);
+
+    assertSame('earlier', $driver->reserve('mail', 'w1', 30)?->id);
+    assertSame('later', $driver->reserve('mail', 'w1', 30)?->id);
+});

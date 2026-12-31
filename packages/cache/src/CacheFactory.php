@@ -47,11 +47,15 @@ final class CacheFactory
         }
         $password = $config->get('cache.password');
         if (is_string($password) && $password !== '') {
-            $client->auth($password);
+            if (!$client->auth($password)) {
+                throw new \RuntimeException('Redis authentication failed.');
+            }
         }
         $database = $config->get('cache.database');
         if (is_int($database) && $database > 0) {
-            $client->select($database);
+            if (!$client->select($database)) {
+                throw new \RuntimeException("Cannot select Redis database {$database}.");
+            }
         }
 
         return $client;

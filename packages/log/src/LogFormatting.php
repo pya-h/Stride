@@ -13,6 +13,17 @@ use Psr\Log\LogLevel;
  */
 trait LogFormatting
 {
+    private const VALID_LEVELS = [
+        LogLevel::EMERGENCY => true,
+        LogLevel::ALERT => true,
+        LogLevel::CRITICAL => true,
+        LogLevel::ERROR => true,
+        LogLevel::WARNING => true,
+        LogLevel::NOTICE => true,
+        LogLevel::INFO => true,
+        LogLevel::DEBUG => true,
+    ];
+
     /**
      * @param array<string, mixed> $context
      */
@@ -24,13 +35,17 @@ trait LogFormatting
 
         $replacements = [];
         foreach ($context as $key => $value) {
+            $token = '{' . $key . '}';
+            if (!str_contains($message, $token)) {
+                continue;
+            }
             $rendered = self::renderContextValue($value);
             if ($rendered !== null) {
-                $replacements['{' . $key . '}'] = $rendered;
+                $replacements[$token] = $rendered;
             }
         }
 
-        return strtr($message, $replacements);
+        return $replacements === [] ? $message : strtr($message, $replacements);
     }
 
     private static function assertValidLevel(mixed $level): string
@@ -46,11 +61,7 @@ trait LogFormatting
         } else {
             throw new \InvalidArgumentException('Invalid log level: ' . get_debug_type($level));
         }
-        $valid = [
-            LogLevel::EMERGENCY, LogLevel::ALERT, LogLevel::CRITICAL, LogLevel::ERROR,
-            LogLevel::WARNING, LogLevel::NOTICE, LogLevel::INFO, LogLevel::DEBUG,
-        ];
-        if (!in_array($normalized, $valid, true)) {
+        if (!isset(self::VALID_LEVELS[$normalized])) {
             throw new \InvalidArgumentException("Invalid log level: {$normalized}");
         }
 
@@ -118,7 +129,10 @@ trait LogFormatting
     /** Max nesting depth before a context value is truncated. */
     private const SANITIZE_MAX_DEPTH = 64;
 
-    private static function sanitizeValue(mixed $value, int $depth = 0): mixed
+    /**
+     * @param array<int, true> $visiting
+     */
+    private static function sanitizeValue(mixed $value, int $depth = 0, array $visiting = []): mixed
     {
         if ($depth > self::SANITIZE_MAX_DEPTH) {
             return ['__truncated' => true];
@@ -136,12 +150,18 @@ trait LogFormatting
         if (is_array($value)) {
             $out = [];
             foreach ($value as $key => $item) {
-                $out[$key] = self::sanitizeValue($item, $depth + 1);
+                $out[$key] = self::sanitizeValue($item, $depth + 1, $visiting);
             }
 
             return $out;
         }
         if (is_object($value)) {
+            $id = spl_object_id($value);
+            if (isset($visiting[$id])) {
+                return ['__class' => $value::class, '__circular' => true];
+            }
+            $visiting[$id] = true;
+
             if ($value instanceof \Stringable) {
                 try {
                     return (string) $value;
@@ -152,8 +172,11 @@ trait LogFormatting
             if ($value instanceof \JsonSerializable) {
                 try {
                     $data = $value->jsonSerialize();
+                    if ($data === $value) {
+                        return ['__class' => $value::class, '__circular' => true];
+                    }
 
-                    return is_array($data) ? self::sanitizeValue($data, $depth + 1) : $data;
+                    return self::sanitizeValue($data, $depth + 1, $visiting);
                 } catch (\Throwable) {
                     return ['__class' => $value::class, '__jsonSerialize' => 'failed'];
                 }
@@ -166,35 +189,43 @@ trait LogFormatting
                 }
             }
 
-            // Read all properties (private/protected included) by binding
-            // the extraction closure to every class in the hierarchy.
+            // array cast reads all visibility levels without Closure::bind() overhead
             $properties = [];
             try {
-                $objectVars = [];
-                $scopes = [get_class($value)];
-                foreach (class_parents($value) ?: [] as $parent) {
-                    $scopes[] = $parent;
-                }
-                foreach ($scopes as $scope) {
-                    $extract = @\Closure::bind(
-                        function (object $object): array {
-                            return get_object_vars($object);
-                        },
-                        null,
-                        $scope,
-                    );
-                    if ($extract instanceof \Closure) {
-                        foreach ($extract($value) as $propertyName => $propertyValue) {
-                            $objectVars[$propertyName] = $propertyValue;
+                $class = $value::class;
+                $ownWins = [];
+                foreach ((array) $value as $rawName => $propertyValue) {
+                    $raw = (string) $rawName;
+                    $isOwn = true;
+                    if (str_starts_with($raw, "\0*\0")) {
+                        $name = substr($raw, 3);
+                    } elseif (str_starts_with($raw, "\0")) {
+                        $sep = strpos($raw, "\0", 1);
+                        if ($sep !== false) {
+                            $owner = substr($raw, 1, $sep - 1);
+                            $name = substr($raw, $sep + 1);
+                            $isOwn = $owner === $class;
+                        } else {
+                            $name = $raw;
                         }
+                    } else {
+                        $name = $raw;
+                    }
+                    if (!$isOwn && array_key_exists($name, $properties)) {
+                        continue;
+                    }
+                    if (isset($ownWins[$name]) && !$isOwn) {
+                        continue;
+                    }
+                    $properties[$name] = self::sanitizeValue($propertyValue, $depth + 1, $visiting);
+                    if ($isOwn) {
+                        $ownWins[$name] = true;
                     }
                 }
-                foreach ($objectVars as $propertyName => $propertyValue) {
-                    $properties[$propertyName] = self::sanitizeValue($propertyValue, $depth + 1);
-                }
             } catch (\Throwable) {
-                // Some objects cannot be bound; log what is visible.
+                // some internal objects cannot be cast cleanly; log what is visible
             }
+
             return ['__class' => $value::class, 'properties' => $properties];
         }
         if (is_float($value) && !is_finite($value)) {

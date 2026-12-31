@@ -16,11 +16,15 @@ use Stride\Scheduler\ScheduleStore;
 final class PdoScheduleStore implements ScheduleStore
 {
     private readonly string $table;
+    private const MAX_ERROR_BYTES = 4096;
+
     private readonly string $driver;
     private readonly PdoDatabase $lockDatabase;
 
     /** @var array<string, true> */
     private array $heldLocks = [];
+
+    private ?int $lockConnectionId = null;
 
     public function __construct(private readonly PdoDatabase $database, Config $config)
     {
@@ -39,7 +43,7 @@ final class PdoScheduleStore implements ScheduleStore
             throw new RuntimeException('Database scheduler does not support PDO driver: ' . $driver);
         }
         $this->driver = $driver;
-        $this->lockDatabase = $driver === 'sqlite' ? $database : PdoDatabase::fromConfig($config);
+        $this->lockDatabase = $driver === 'sqlite' ? $database : $database->withNewConnection();
     }
 
     public function install(): void
@@ -75,6 +79,13 @@ final class PdoScheduleStore implements ScheduleStore
             return true;
         }
 
+        $connectionId = spl_object_id($this->lockDatabase->connection());
+        if ($this->heldLocks !== [] && $this->lockConnectionId !== null && $this->lockConnectionId !== $connectionId) {
+            $this->heldLocks = [];
+            $this->lockConnectionId = null;
+            throw new RuntimeException('Database scheduler lock session was reset; previously held locks were lost.');
+        }
+
         if ($this->driver === 'mysql') {
             $row = $this->lockDatabase->fetchOne(
                 'SELECT GET_LOCK(?, 0) AS acquired',
@@ -87,12 +98,19 @@ final class PdoScheduleStore implements ScheduleStore
                 [$first, $second],
             );
         }
+        $afterConnectionId = spl_object_id($this->lockDatabase->connection());
+        if ($this->heldLocks !== [] && $afterConnectionId !== $connectionId) {
+            $this->heldLocks = [];
+            $this->lockConnectionId = null;
+            throw new RuntimeException('Database scheduler lock session reconnected; previously held locks were lost.');
+        }
         if ($row === null) {
             throw new RuntimeException('Database did not return a scheduler lock result.');
         }
         $value = $row['acquired'] ?? null;
         if (self::isTrue($value)) {
             $this->heldLocks[$scheduleId] = true;
+            $this->lockConnectionId = $afterConnectionId;
 
             return true;
         }
@@ -113,6 +131,13 @@ final class PdoScheduleStore implements ScheduleStore
             return;
         }
 
+        $connectionId = spl_object_id($this->lockDatabase->connection());
+        if ($this->lockConnectionId !== null && $this->lockConnectionId !== $connectionId) {
+            $this->heldLocks = [];
+            $this->lockConnectionId = null;
+            throw new RuntimeException('Database scheduler lock ownership was lost: ' . $scheduleId);
+        }
+
         if ($this->driver === 'mysql') {
             $row = $this->lockDatabase->fetchOne(
                 'SELECT RELEASE_LOCK(?) AS released',
@@ -124,6 +149,9 @@ final class PdoScheduleStore implements ScheduleStore
                 'SELECT pg_advisory_unlock(?, ?) AS released',
                 [$first, $second],
             );
+        }
+        if ($this->heldLocks === []) {
+            $this->lockConnectionId = null;
         }
         if ($row === null || !self::isTrue($row['released'] ?? null)) {
             throw new RuntimeException('Database scheduler lock ownership was lost: ' . $scheduleId);
@@ -263,7 +291,7 @@ final class PdoScheduleStore implements ScheduleStore
                 $retryAt === null ? null : self::toMicroseconds($retryAt),
                 $completedAt,
                 $timestamp,
-                substr($error, 0, 4096),
+                self::truncateUtf8($error, self::MAX_ERROR_BYTES),
                 $attempt->runId,
                 'running',
                 $attempt->attempt,
@@ -288,7 +316,7 @@ final class PdoScheduleStore implements ScheduleStore
                 'failed',
                 $timestamp,
                 $timestamp,
-                substr($reason, 0, 4096),
+                self::truncateUtf8($reason, self::MAX_ERROR_BYTES),
                 $record->runId,
                 $record->attempts,
                 'running',
@@ -425,6 +453,25 @@ final class PdoScheduleStore implements ScheduleStore
         }
 
         return $utc;
+    }
+
+    private static function truncateUtf8(string $value, int $maxBytes): string
+    {
+        if (strlen($value) <= $maxBytes) {
+            return $value;
+        }
+        if (function_exists('mb_strcut')) {
+            return mb_strcut($value, 0, $maxBytes, 'UTF-8');
+        }
+        $truncated = substr($value, 0, $maxBytes);
+        while ($truncated !== '' && (ord($truncated[-1]) & 0xC0) === 0x80) {
+            $truncated = substr($truncated, 0, -1);
+        }
+        if ($truncated !== '' && (ord($truncated[-1]) & 0xC0) === 0xC0) {
+            $truncated = substr($truncated, 0, -1);
+        }
+
+        return $truncated;
     }
 
     /** @param array<string, mixed> $row */

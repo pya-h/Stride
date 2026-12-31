@@ -228,10 +228,11 @@ final class ContractGenerator
                     );
                     if ($bodyClass !== null) {
                         $bodyType = $bodyClass;
-                        if ($requestBody['required'] && !$this->schemaNullable($requestBody['schema'])) {
-                            $bodyArg = '        #[Body] ' . $bodyType . ' $body,';
+                        $bodyNullable = (bool) $this->typeInfo($requestBody['schema'], $document, $classMap)['nullable'];
+                        if ($requestBody['required'] && !$bodyNullable) {
+                            $bodyArg = '#[Body] ' . $bodyType . ' $body,';
                         } else {
-                            $bodyArg = '        #[Body] ?' . $bodyType . ' $body = null,';
+                            $bodyArg = '#[Body] ?' . $bodyType . ' $body = null,';
                         }
                     } else {
                         $needsRequest = true;
@@ -258,6 +259,8 @@ final class ContractGenerator
                         $info = ['kind' => 'scalar', 'php' => 'string', 'nullable' => $info['nullable']];
                     } elseif ($info['kind'] !== 'scalar') {
                         throw new InvalidArgumentException("unsupported {$location} parameter schema for {$parameterName} in {$context}");
+                    } elseif ($location === 'path' && $info['php'] !== 'int') {
+                        $info = ['kind' => 'scalar', 'php' => 'string', 'nullable' => $info['nullable']];
                     }
                     $variable = $location === 'path'
                         ? ($pathParameterVars[$parameterName] ?? $this->phpIdentifier($parameterName))
@@ -392,6 +395,9 @@ final class ContractGenerator
     }
 
     /**
+     * @param array<string, mixed> $operation
+     * @param array<string, mixed> $document
+     * @param array<string, string> $classMap
      * @return array{required: bool, schema: array<string,mixed>}|null
      */
     private function requestBodySchema(array $operation, array $document, string $context): ?array
@@ -480,8 +486,10 @@ final class ContractGenerator
     }
 
     /**
-     * @param array<string, mixed> $schema
+     * @param array<string, mixed> $operation
+     * @param array<string, mixed> $document
      * @param array<string, string> $classMap
+     * @return array{status: int, annotate: bool, php: string, body: string}
      */
     private function responseContract(array $operation, array $document, array $classMap, string $context): array
     {
@@ -985,7 +993,7 @@ final class ContractGenerator
 
     private function identifier(string $name): string
     {
-        $identifier = preg_replace('/[^A-Za-z0-9_]/', '_', $name) ?? $name;
+        $identifier = trim(preg_replace('/[^A-Za-z0-9_]/', '_', $name) ?? $name, '_');
         if ($identifier === '' || ctype_digit($identifier[0])) {
             $identifier = 'Schema_' . $identifier;
         }

@@ -192,10 +192,6 @@ final class OpenApiEmitter
     /** @return array<string, mixed>|null */
     private function requestBody(RouteDefinition $route): ?array
     {
-        if (!in_array(strtoupper($route->method), ['POST', 'PUT', 'PATCH'], true)) {
-            return null;
-        }
-
         foreach ($route->bindings as $binding) {
             if ($binding->kind !== 'body' || $binding->dto === null) {
                 continue;

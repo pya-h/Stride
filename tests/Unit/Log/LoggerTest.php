@@ -270,3 +270,53 @@ test('log: json logger records inherited private and protected object properties
     assertSame('child', $data['context']['value']['properties']['childSecret'] ?? null);
     fclose($stream);
 });
+
+class ShadowedParentProp
+{
+    private string $same = 'parent';
+
+    public function parentSame(): string
+    {
+        return $this->same;
+    }
+}
+
+final class ShadowedChildProp extends ShadowedParentProp
+{
+    private string $same = 'child';
+
+    public function childSame(): string
+    {
+        return $this->same;
+    }
+}
+
+final class NonArrayJsonSerializable implements JsonSerializable
+{
+    public function jsonSerialize(): mixed
+    {
+        return INF;
+    }
+}
+
+test('log: json logger handles double-self-reference cycle, non-array JsonSerializable and shadowed private props', function (): void {
+    $dir = tempDirectory('log-json-reg-fixes');
+    $stream = fopen($dir . '/log.json', 'w+');
+    if (!is_resource($stream)) {
+        fail('cannot open stream');
+    }
+
+    $logger = new JsonLogger($stream);
+    $node = new stdClass();
+    $node->a = $node;
+    $node->b = $node;
+    $logger->info('cycle', ['node' => $node, 'js' => new NonArrayJsonSerializable(), 'shadow' => new ShadowedChildProp()]);
+    rewind($stream);
+    $data = json_decode(trim((string) stream_get_contents($stream)), true);
+    assertSame(true, $data['context']['node']['properties']['a']['__circular'] ?? null);
+    assertSame(true, $data['context']['node']['properties']['b']['__circular'] ?? null);
+    assertSame('INF', $data['context']['js'] ?? null);
+    // PHP's (array) cast yields child private property over parent private property.
+    assertSame('child', $data['context']['shadow']['properties']['same'] ?? null);
+    fclose($stream);
+});

@@ -41,6 +41,8 @@ pub enum TableError {
     UnknownType { id: u32, name: String, kind: String },
     #[error("route {id} parameter '{name}' has min/max constraints but is not an int")]
     Constraint { id: u32, name: String },
+    #[error("route {id} parameter '{name}' has min greater than max")]
+    ConstraintRange { id: u32, name: String },
     #[error("route {id} {method} {path} has the same shape as an earlier route")]
     DuplicateShape {
         id: u32,
@@ -76,26 +78,40 @@ impl RouteTable {
             if !ids.insert(route.id) {
                 return Err(TableError::DuplicateId(route.id));
             }
-            if !shapes.insert((route.method.clone(), route_shape(&route.path))) {
-                return Err(TableError::DuplicateShape {
-                    id: route.id,
-                    method: route.method.clone(),
-                    path: route.path.clone(),
-                });
-            }
             if !METHODS.contains(&route.method.as_str()) {
                 return Err(TableError::Method {
                     id: route.id,
                     method: route.method.clone(),
                 });
             }
-            if !route.path.starts_with('/') {
+            if !route.path.starts_with('/')
+                || route.path.contains('\0')
+                || route.path.bytes().any(|byte| byte.is_ascii_whitespace())
+            {
                 return Err(TableError::Path {
                     id: route.id,
                     path: route.path.clone(),
                 });
             }
-            validate_params(route)?;
+            let has_optional = validate_params(route)?;
+            let shape = route_shape(&route.path);
+            if !shapes.insert((route.method.clone(), shape.clone())) {
+                return Err(TableError::DuplicateShape {
+                    id: route.id,
+                    method: route.method.clone(),
+                    path: route.path.clone(),
+                });
+            }
+            if has_optional {
+                let parent = parent_shape(&shape);
+                if !shapes.insert((route.method.clone(), parent)) {
+                    return Err(TableError::DuplicateShape {
+                        id: route.id,
+                        method: route.method.clone(),
+                        path: route.path.clone(),
+                    });
+                }
+            }
         }
 
         Ok(Self {
@@ -112,7 +128,7 @@ impl RouteTable {
     }
 }
 
-fn validate_params(route: &Route) -> Result<(), TableError> {
+fn validate_params(route: &Route) -> Result<bool, TableError> {
     let declared = path_param_names(route)?;
 
     let mut seen = BTreeSet::new();
@@ -145,15 +161,19 @@ fn validate_params(route: &Route) -> Result<(), TableError> {
         route.path[1..].split('/').count()
     };
     let last_segment = segment_count.saturating_sub(1);
+    let mut has_optional = false;
     for (name, segment_index) in &declared {
         let Some(spec) = route.params.get(name) else {
             continue;
         };
-        if spec.optional && *segment_index != last_segment {
-            return Err(TableError::OptionalParam {
-                id: route.id,
-                name: name.clone(),
-            });
+        if spec.optional {
+            if *segment_index != last_segment {
+                return Err(TableError::OptionalParam {
+                    id: route.id,
+                    name: name.clone(),
+                });
+            }
+            has_optional = true;
         }
         if !TYPES.contains(&spec.kind.as_str()) {
             return Err(TableError::UnknownType {
@@ -168,9 +188,24 @@ fn validate_params(route: &Route) -> Result<(), TableError> {
                 name: name.clone(),
             });
         }
+        if let (Some(min), Some(max)) = (spec.min, spec.max)
+            && min > max
+        {
+            return Err(TableError::ConstraintRange {
+                id: route.id,
+                name: name.clone(),
+            });
+        }
     }
 
-    Ok(())
+    Ok(has_optional)
+}
+
+fn parent_shape(shape: &str) -> String {
+    match shape.rsplit_once('/') {
+        Some(("", _)) | None => "/".to_string(),
+        Some((parent, _)) => parent.to_string(),
+    }
 }
 
 fn route_shape(path: &str) -> String {
@@ -206,7 +241,7 @@ fn path_param_names(route: &Route) -> Result<Vec<(String, usize)>, TableError> {
             });
         }
         if !segment.starts_with('{') {
-            if segment.contains('}') {
+            if segment.contains('{') || segment.contains('}') {
                 return Err(TableError::MalformedParam {
                     id: route.id,
                     path: route.path.clone(),
@@ -400,6 +435,49 @@ mod tests {
         assert!(matches!(
             RouteTable::parse(&constraint),
             Err(TableError::Constraint { id: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn rejects_empty_non_ascii_stray_brace_bad_range_and_optional_parent_conflict() {
+        assert!(matches!(
+            RouteTable::parse(&document(SCHEMA_VERSION, &route(1, "GET", "", ""))),
+            Err(TableError::Path { id: 1, .. })
+        ));
+        assert!(matches!(
+            RouteTable::parse(&document(SCHEMA_VERSION, &route(1, "GET", "é", ""))),
+            Err(TableError::Path { id: 1, .. })
+        ));
+        assert!(matches!(
+            RouteTable::parse(&document(SCHEMA_VERSION, &route(1, "GET", "/a{b", ""))),
+            Err(TableError::MalformedParam { id: 1, .. })
+        ));
+        assert!(matches!(
+            RouteTable::parse(&document(
+                SCHEMA_VERSION,
+                &route(
+                    1,
+                    "GET",
+                    "/a/{x:int}",
+                    r#""x": {"type": "int", "min": 10, "max": 2}"#
+                )
+            )),
+            Err(TableError::ConstraintRange { id: 1, .. })
+        ));
+        let conflict = document(
+            SCHEMA_VERSION,
+            &(route(1, "GET", "/posts", "")
+                + ","
+                + &route(
+                    2,
+                    "GET",
+                    "/posts/{page?}",
+                    r#""page": {"type": "int", "optional": true}"#,
+                )),
+        );
+        assert!(matches!(
+            RouteTable::parse(&conflict),
+            Err(TableError::DuplicateShape { id: 2, .. })
         ));
     }
 }

@@ -8,14 +8,17 @@ final class ApcuCache implements Cache
 {
     private readonly string $prefix;
 
+    private readonly bool $available;
+
     public function __construct(string $prefix = 'stride:')
     {
         $this->prefix = $prefix;
+        $this->available = function_exists('apcu_fetch');
     }
 
     public function get(string $key, mixed $default = null): mixed
     {
-        if (!function_exists('apcu_fetch')) {
+        if (!$this->available) {
             throw new \RuntimeException('The apcu extension is not loaded.');
         }
 
@@ -31,7 +34,7 @@ final class ApcuCache implements Cache
 
     public function set(string $key, mixed $value, null|int|\DateInterval $ttl = null): bool
     {
-        if (!function_exists('apcu_store')) {
+        if (!$this->available) {
             throw new \RuntimeException('The apcu extension is not loaded.');
         }
 
@@ -51,7 +54,7 @@ final class ApcuCache implements Cache
 
     public function delete(string $key): bool
     {
-        if (!function_exists('apcu_delete')) {
+        if (!$this->available) {
             throw new \RuntimeException('The apcu extension is not loaded.');
         }
 
@@ -60,7 +63,7 @@ final class ApcuCache implements Cache
 
     public function has(string $key): bool
     {
-        if (!function_exists('apcu_exists')) {
+        if (!$this->available) {
             throw new \RuntimeException('The apcu extension is not loaded.');
         }
 
@@ -69,7 +72,7 @@ final class ApcuCache implements Cache
 
     public function clear(): bool
     {
-        if (!function_exists('apcu_clear_cache')) {
+        if (!$this->available) {
             throw new \RuntimeException('The apcu extension is not loaded.');
         }
 
@@ -91,9 +94,9 @@ final class ApcuCache implements Cache
         }
 
         if ($ttl instanceof \DateInterval) {
-            return (int) round(
-                $ttl->d * 86400 + $ttl->h * 3600 + $ttl->i * 60 + $ttl->s + $ttl->f,
-            );
+            $now = new \DateTimeImmutable();
+
+            return $now->add($ttl)->getTimestamp() - $now->getTimestamp();
         }
 
         return $ttl;

@@ -176,3 +176,27 @@ test('file adapter removes existing values on non-positive TTL even for unstorea
     assertFalse($cache->has('k'));
     assertNull($cache->get('k'));
 });
+
+test('cache: array adapter removes existing entry on negative TTL', function (): void {
+    $cache = new ArrayCache();
+    $cache->set('k', 'v');
+    $cache->set('k', 'expired', -1);
+    assertFalse($cache->has('k'));
+    assertNull($cache->get('k'));
+});
+
+test('cache: file adapter clear skips fresh tmp files and removes stale tmp files', function (): void {
+    $dir = tempDirectory('cache-file-clear-tmp');
+    $cache = new FileCache($dir);
+    $cache->set('k', 'v');
+    $freshTmp = $dir . '/fresh.tmp';
+    $staleTmp = $dir . '/stale.tmp';
+    file_put_contents($freshTmp, 'wip');
+    file_put_contents($staleTmp, 'old');
+    touch($staleTmp, time() - 120);
+
+    assertTrue($cache->clear());
+    assertFalse($cache->has('k'));
+    assertTrue(is_file($freshTmp), 'fresh .tmp file must be preserved during clear()');
+    assertFalse(is_file($staleTmp), 'stale .tmp file must be removed during clear()');
+});

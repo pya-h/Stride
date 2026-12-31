@@ -7,7 +7,7 @@ namespace Stride\Db\Schema;
 /** @internal SQL literal rendering for DEFAULT clauses. */
 final class Literal
 {
-    public static function render(mixed $value, bool $nativeBooleans): string
+    public static function render(mixed $value, bool $nativeBooleans, bool $escapeBackslash = false): string
     {
         if ($value instanceof \BackedEnum) {
             $value = $value->value;
@@ -32,6 +32,10 @@ final class Literal
             return (string) $value;
         }
         if (is_string($value)) {
+            if ($escapeBackslash) {
+                $value = str_replace('\\', '\\\\', $value);
+            }
+
             return "'" . str_replace("'", "''", $value) . "'";
         }
 

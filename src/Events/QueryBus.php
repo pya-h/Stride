@@ -14,6 +14,9 @@ final class QueryBus
     /** @var list<QueryMiddleware> */
     private array $middleware;
 
+    /** @var (\Closure(object): mixed)|null prebuilt middleware chain */
+    private ?\Closure $pipeline = null;
+
     /**
      * @param array<class-string, callable(object): mixed> $handlers
      * @param list<QueryMiddleware> $middleware
@@ -22,6 +25,21 @@ final class QueryBus
     {
         $this->handlers = $handlers;
         $this->middleware = array_values($middleware);
+        if ($this->middleware !== []) {
+            $next = function (object $query): mixed {
+                $handler = $this->handlers[$query::class] ?? null;
+                if ($handler === null) {
+                    throw new InvalidArgumentException('No query handler registered for ' . $query::class);
+                }
+
+                return $handler($query);
+            };
+            foreach (array_reverse($this->middleware) as $mw) {
+                $previous = $next;
+                $next = static fn (object $query): mixed => $mw->handle($query, static fn (): mixed => $previous($query));
+            }
+            $this->pipeline = $next;
+        }
     }
 
     public function ask(object $query): mixed
@@ -31,16 +49,10 @@ final class QueryBus
             throw new InvalidArgumentException('No query handler registered for ' . $query::class);
         }
 
-        if ($this->middleware === []) {
+        if ($this->pipeline === null) {
             return $handler($query);
         }
 
-        $next = static fn (): mixed => $handler($query);
-        foreach (array_reverse($this->middleware) as $middleware) {
-            $previous = $next;
-            $next = static fn (): mixed => $middleware->handle($query, $previous);
-        }
-
-        return $next();
+        return ($this->pipeline)($query);
     }
 }

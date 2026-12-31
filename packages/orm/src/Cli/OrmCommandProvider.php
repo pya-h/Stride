@@ -171,9 +171,10 @@ final class OrmCommandProvider implements CommandProvider
             return 1;
         }
 
-        $filename = gmdate('Ymd_His') . '_' . $slug . '.php';
-        $file = $this->uniquePath($dir, $filename);
-        $class = self::migrationClassName($slug, $file);
+        $timestamp = gmdate('Ymd_His');
+        $filename = $timestamp . '_' . $slug . '.php';
+        [$file, $dedupSuffix] = $this->uniquePath($dir, $filename);
+        $class = self::migrationClassName($slug, str_replace('_', '', $timestamp), $dedupSuffix);
         $template = $this->migrationTemplate($class, $diff['operations'], $metadataByEntity);
         if (file_put_contents($file, $template) === false) {
             fwrite(STDERR, 'error: cannot write ' . $file . "\n");
@@ -331,15 +332,34 @@ final class OrmCommandProvider implements CommandProvider
                 continue;
             }
             $fkColumn = (string) $relation['column'];
-            $targetTable = (string) ($metadataByEntity[(string) $relation['target']]['table'] ?? '');
+            $targetMeta = $metadataByEntity[(string) $relation['target']] ?? null;
+            if (!is_array($targetMeta)) {
+                continue;
+            }
+            $targetTable = (string) ($targetMeta['table'] ?? '');
             if ($targetTable === '') {
                 continue;
             }
+            $targetIdProperty = (string) ($targetMeta['id'] ?? 'id');
+            $targetIdMeta = $targetMeta['columns'][$targetIdProperty] ?? null;
+            $targetIdColumn = is_array($targetIdMeta) ? (string) ($targetIdMeta['column'] ?? 'id') : 'id';
+            $targetIdType = is_array($targetIdMeta) ? (string) ($targetIdMeta['type'] ?? 'integer') : 'integer';
             if (isset($declaredColumns[$fkColumn])) {
-                $lines[] = '            $table->foreign(' . var_export($fkColumn, true) . ', ' . var_export($targetTable, true) . ');';
-            } else {
+                $lines[] = '            $table->foreign(' . var_export($fkColumn, true) . ', ' . var_export($targetTable, true)
+                    . ($targetIdColumn === 'id' ? '' : ', ' . var_export($targetIdColumn, true)) . ');';
+            } elseif ($targetIdType === 'integer' && $targetIdColumn === 'id') {
                 $options = (bool) ($relation['nullable'] ?? false) ? '->nullable()' : '';
                 $lines[] = '            $table->foreignId(' . var_export($fkColumn, true) . ', ' . var_export($targetTable, true) . ')' . $options . ';';
+            } else {
+                $fkDef = is_array($targetIdMeta) ? $targetIdMeta : ['type' => 'integer'];
+                $fkDef['column'] = $fkColumn;
+                $fkDef['nullable'] = (bool) ($relation['nullable'] ?? false);
+                $fkDef['unique'] = false;
+                $fkDef['hasDefault'] = false;
+                $fkDef['default'] = null;
+                $lines[] = '            $table->' . $this->columnMethodCall($fkDef);
+                $lines[] = '            $table->foreign(' . var_export($fkColumn, true) . ', ' . var_export($targetTable, true)
+                    . ($targetIdColumn === 'id' ? '' : ', ' . var_export($targetIdColumn, true)) . ');';
             }
         }
         $lines[] = '        });';
@@ -374,7 +394,7 @@ final class OrmCommandProvider implements CommandProvider
      */
     private function columnCodeArguments(array $column): string
     {
-        $options = $this->columnOptionsCode($column);
+        $options = $this->columnOptionsCode($column, includeSizeOptions: true);
 
         return var_export((string) $column['column'], true) . ', '
             . var_export((string) $column['type'], true)
@@ -382,16 +402,16 @@ final class OrmCommandProvider implements CommandProvider
     }
 
     /** @param array<string, mixed> $column */
-    private function columnOptionsCode(array $column): string
+    private function columnOptionsCode(array $column, bool $includeSizeOptions = false): string
     {
         $options = [];
-        if (is_int($column['length'] ?? null) && ($column['type'] ?? null) !== 'string') {
+        if (is_int($column['length'] ?? null) && ($includeSizeOptions || ($column['type'] ?? null) !== 'string')) {
             $options[] = "'length' => " . $column['length'];
         }
-        if (is_int($column['precision'] ?? null) && ($column['type'] ?? null) !== 'decimal') {
+        if (is_int($column['precision'] ?? null) && ($includeSizeOptions || ($column['type'] ?? null) !== 'decimal')) {
             $options[] = "'precision' => " . $column['precision'];
         }
-        if (is_int($column['scale'] ?? null) && ($column['type'] ?? null) !== 'decimal') {
+        if (is_int($column['scale'] ?? null) && ($includeSizeOptions || ($column['type'] ?? null) !== 'decimal')) {
             $options[] = "'scale' => " . $column['scale'];
         }
         if (($column['nullable'] ?? false) === true) {
@@ -417,11 +437,12 @@ final class OrmCommandProvider implements CommandProvider
         return 'add column ' . (string) ($operation['table'] ?? '?') . '.' . (string) ($operation['column']['column'] ?? '?');
     }
 
-    private function uniquePath(string $dir, string $filename): string
+    /** @return array{0: string, 1: ?int} */
+    private function uniquePath(string $dir, string $filename): array
     {
         $path = $dir . '/' . $filename;
         if (!is_file($path)) {
-            return $path;
+            return [$path, null];
         }
         $stem = (string) preg_replace('/\.[^.]+$/', '', $filename);
         $extension = (string) substr($filename, (int) strrpos($filename, '.'));
@@ -430,22 +451,19 @@ final class OrmCommandProvider implements CommandProvider
             $suffix++;
         }
 
-        return $dir . '/' . $stem . '_' . $suffix . $extension;
+        return [$dir . '/' . $stem . '_' . $suffix . $extension, $suffix];
     }
 
-    private static function migrationClassName(string $slug, string $file): string
+    private static function migrationClassName(string $slug, string $timestamp, ?int $dedupSuffix): string
     {
         $parts = array_filter(explode('_', $slug), static fn (string $part): bool => $part !== '');
         $base = implode('', array_map(static fn (string $part): string => ucfirst($part), $parts));
         if ($base === '' || ctype_digit($base[0])) {
             $base = 'Migration' . $base;
         }
-        $suffix = '';
-        if (preg_match('/_(\d+)\.php$/', $file, $matches) === 1) {
-            $suffix = '_' . $matches[1];
-        }
+        $suffix = $dedupSuffix === null ? '' : '_' . $dedupSuffix;
 
-        return $base . gmdate('YmdHis') . $suffix;
+        return $base . $timestamp . $suffix;
     }
 
     private function relative(string $root, string $file): string

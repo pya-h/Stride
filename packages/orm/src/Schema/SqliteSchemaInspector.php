@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Stride\Orm\Schema;
 
 use Stride\Db\Database;
-use Stride\Orm\OrmException;
 
 final class SqliteSchemaInspector implements SchemaInspector
 {
@@ -21,11 +20,9 @@ final class SqliteSchemaInspector implements SchemaInspector
             if ($table === '') {
                 continue;
             }
-            if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $table) !== 1) {
-                throw new OrmException('Refusing to introspect unexpected table name: ' . $table);
-            }
+            $quoted = '"' . str_replace('"', '""', $table) . '"';
             $columns = [];
-            foreach ($db->fetchAll('PRAGMA table_info("' . $table . '")') as $column) {
+            foreach ($db->fetchAll('PRAGMA table_info(' . $quoted . ')') as $column) {
                 $name = (string) ($column['name'] ?? '');
                 if ($name !== '') {
                     $columns[$name] = (string) ($column['type'] ?? '');

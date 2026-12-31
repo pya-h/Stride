@@ -10,6 +10,8 @@ use Throwable;
 
 final class Scheduler
 {
+    private const MAX_ERROR_BYTES = 4096;
+
     public static function timezone(string $name): DateTimeZone
     {
         if ($name !== 'UTC' && !in_array($name, DateTimeZone::listIdentifiers(DateTimeZone::ALL_WITH_BC), true)) {
@@ -378,6 +380,10 @@ final class Scheduler
             + intdiv($nanoseconds, 1_000);
         $seconds = intdiv($totalMicroseconds, 1_000_000);
         $microseconds = $totalMicroseconds % 1_000_000;
+        if ($microseconds < 0) {
+            $seconds--;
+            $microseconds += 1_000_000;
+        }
         $utc = DateTimeImmutable::createFromFormat(
             'U.u',
             $seconds . '.' . str_pad((string) $microseconds, 6, '0', STR_PAD_LEFT),
@@ -392,6 +398,22 @@ final class Scheduler
 
     private static function errorMessage(Throwable $error): string
     {
-        return substr($error::class . ': ' . $error->getMessage(), 0, 4096);
+        $message = $error::class . ': ' . $error->getMessage();
+        if (strlen($message) <= self::MAX_ERROR_BYTES) {
+            return $message;
+        }
+        if (function_exists('mb_strcut')) {
+            return mb_strcut($message, 0, self::MAX_ERROR_BYTES, 'UTF-8');
+        }
+
+        $truncated = substr($message, 0, self::MAX_ERROR_BYTES);
+        while ($truncated !== '' && (ord($truncated[-1]) & 0xC0) === 0x80) {
+            $truncated = substr($truncated, 0, -1);
+        }
+        if ($truncated !== '' && (ord($truncated[-1]) & 0xC0) === 0xC0) {
+            $truncated = substr($truncated, 0, -1);
+        }
+
+        return $truncated;
     }
 }

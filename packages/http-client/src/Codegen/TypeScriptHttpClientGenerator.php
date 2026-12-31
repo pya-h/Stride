@@ -41,9 +41,10 @@ final class TypeScriptHttpClientGenerator
             'String' => true,
         ];
         foreach ($schemas as $name => $schema) {
-            if (!is_string($name) || !is_array($schema)) {
+            if (!is_array($schema)) {
                 continue;
             }
+            $name = (string) $name;
             $namedSchemas[$name] = $schema;
             $this->schemaTypes[$name] = $this->uniqueIdentifier($name, $usedTypeNames);
         }
@@ -251,7 +252,7 @@ final class TypeScriptHttpClientGenerator
             }
             $wire = (string) $param['wireName'];
             $ts = (string) $param['tsName'];
-            $lines[] = '      url = url.split(' . json_encode('{' . $wire . '}', JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+            $lines[] = '      url = url.split(' . json_encode('{' . $wire . '}', JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)
                 . ').join(encodeURIComponent(String(params.' . $ts . ')));';
         }
 
@@ -264,7 +265,7 @@ final class TypeScriptHttpClientGenerator
                 $queryLines = array_merge($queryLines, $this->queryLines($ts, $wire, $param));
             } elseif ($param['in'] === 'header') {
                 $headerLines[] = '      if (params.' . $ts . ' !== undefined && params.' . $ts . ' !== null) {';
-                $headerLines[] = '        headers[' . json_encode($wire, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+                $headerLines[] = '        headers[' . json_encode($wire, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)
                     . '] = String(params.' . $ts . ');';
                 $headerLines[] = '      }';
             } elseif ($param['in'] === 'cookie') {
@@ -274,11 +275,12 @@ final class TypeScriptHttpClientGenerator
             }
         }
 
+        $pathLiteral = str_starts_with($path, '/') ? $path : '/' . $path;
         $parameter = $hasParams
             ? ($entry['paramsOptional'] ? 'params: ' . (string) $entry['paramsType'] . ' = {}' : 'params: ' . (string) $entry['paramsType'])
             : '';
         $source = '    ' . $name . ': async (' . $parameter . '): Promise<' . $returnType . "> => {\n"
-            . '      let url = options.baseUrl.replace(/\\/+$/, \'\') + ' . json_encode($path, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ";\n"
+            . '      let url = options.baseUrl.replace(/\\/+$/, \'\') + ' . json_encode($pathLiteral, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . ";\n"
             . ($lines === [] ? '' : implode("\n", $lines) . "\n");
         if ($queryLines !== []) {
             $source .= "      const query = new URLSearchParams();\n"
@@ -316,7 +318,7 @@ final class TypeScriptHttpClientGenerator
             'pipeDelimited' => '|',
             default => ',',
         };
-        $encodedWire = json_encode($wire, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        $encodedWire = json_encode($wire, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         $lines = [];
         $lines[] = '      {';
         $lines[] = '        const value = params.' . $ts . ';';
@@ -332,7 +334,7 @@ final class TypeScriptHttpClientGenerator
         } else {
             $lines[] = '          if (Array.isArray(value)) {';
             $lines[] = '            const items = value.filter((item) => item !== undefined && item !== null).map((item) => String(item));';
-            $lines[] = '            if (items.length > 0) query.append(' . $encodedWire . ', items.join(' . json_encode($delimiter) . '));';
+            $lines[] = '            if (items.length > 0) query.append(' . $encodedWire . ', items.join(' . json_encode($delimiter, JSON_THROW_ON_ERROR) . '));';
             $lines[] = '          } else {';
             $lines[] = '            query.append(' . $encodedWire . ', String(value));';
             $lines[] = '          }';
@@ -554,7 +556,9 @@ final class TypeScriptHttpClientGenerator
         $this->assertSupportedConstructs($schema);
         $nullable = $this->isNullable($schema);
         $types = $this->schemaTypes($schema);
-        $isObject = in_array('object', $types, true) || (!isset($schema['type']) && is_array($schema['properties'] ?? null));
+        $nonNullTypes = array_values(array_filter($types, static fn (string $type): bool => $type !== 'null'));
+        $isObject = !isset($schema['$ref']) && !isset($schema['enum'])
+            && ($nonNullTypes === ['object'] || ($nonNullTypes === [] && !isset($schema['type']) && is_array($schema['properties'] ?? null)));
         if ($isObject && is_array($schema['properties'] ?? null)) {
             $body = $this->objectLiteralBody($schema, $document, '  ');
             if ($nullable) {
@@ -659,6 +663,7 @@ final class TypeScriptHttpClientGenerator
                     'boolean' => 'boolean',
                     'string' => 'string',
                     'null' => 'null',
+                    'unknown' => 'unknown',
                     default => throw new InvalidArgumentException('unsupported TypeScript HTTP client schema type: ' . $type),
                 };
             }

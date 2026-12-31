@@ -384,21 +384,21 @@ PHP;
         if (isset($this->graph->services[\Stride\Events\EventBus::class])) {
             $lines[] = '    public function eventBus(): \\Stride\\Events\\EventBus';
             $lines[] = '    {';
-            $lines[] = '        return $this->eventBus;';
+            $lines[] = '        return $this->' . $this->serviceProperties[\Stride\Events\EventBus::class] . ';';
             $lines[] = '    }';
             $lines[] = '';
         }
         if (isset($this->graph->services[\Stride\Events\CommandBus::class])) {
             $lines[] = '    public function commandBus(): \\Stride\\Events\\CommandBus';
             $lines[] = '    {';
-            $lines[] = '        return $this->commandBus;';
+            $lines[] = '        return $this->' . $this->serviceProperties[\Stride\Events\CommandBus::class] . ';';
             $lines[] = '    }';
             $lines[] = '';
         }
         if (isset($this->graph->services[\Stride\Events\QueryBus::class])) {
             $lines[] = '    public function queryBus(): \\Stride\\Events\\QueryBus';
             $lines[] = '    {';
-            $lines[] = '        return $this->queryBus;';
+            $lines[] = '        return $this->' . $this->serviceProperties[\Stride\Events\QueryBus::class] . ';';
             $lines[] = '    }';
             $lines[] = '';
         }
@@ -743,6 +743,28 @@ PHP;
 
     private function generateRouteMethods(RouteDefinition $route): string
     {
+        $hasProviderBinding = false;
+        foreach ($route->bindings as $binding) {
+            if ($binding->kind === 'provider') {
+                $hasProviderBinding = true;
+                break;
+            }
+        }
+
+        // inline zero-middleware routes to avoid closure and pipeline cache overhead
+        if ($route->middleware === []) {
+            $lines = [];
+            $lines[] = '    private function handle' . $route->id . '(Request $request, array $params): Response';
+            $lines[] = '    {';
+            if ($hasProviderBinding) {
+                $lines[] = '        $scope = [];';
+            }
+            $this->appendInvocationBody($lines, $route);
+            $lines[] = '    }';
+
+            return implode("\n", $lines);
+        }
+
         $needsScope = $this->routeNeedsScope($route);
         $lines = [];
         $lines[] = '    private function handle' . $route->id . '(Request $request, array $params): Response';
@@ -796,9 +818,18 @@ PHP;
         $lines[] = '';
         $lines[] = '    private function invoke' . $route->id . '(Request $request, array $params' . ($needsScope ? ', array &$scope' : '') . '): Response';
         $lines[] = '    {';
-        if (!$needsScope) {
+        if (!$needsScope && $hasProviderBinding) {
             $lines[] = '        $scope = [];';
         }
+        $this->appendInvocationBody($lines, $route);
+        $lines[] = '    }';
+
+        return implode("\n", $lines);
+    }
+
+    /** @param list<string> $lines */
+    private function appendInvocationBody(array &$lines, RouteDefinition $route): void
+    {
         foreach ($route->bindings as $binding) {
             $code = $this->bindingCode($binding);
             if ($code !== '') {
@@ -834,9 +865,6 @@ PHP;
         foreach (explode("\n", $this->finishCode($route)) as $line) {
             $lines[] = '        ' . $line;
         }
-        $lines[] = '    }';
-
-        return implode("\n", $lines);
     }
 
     private function bindingCode(HandlerBinding $binding): string
@@ -985,13 +1013,13 @@ PHP;
         $lines = [];
         $lines[] = 'final class ' . $class;
         $lines[] = '{';
-        $lines[] = '    public function validate(mixed $data, bool $coerce = false, string $root = \'body\'): \\' . $dto->class;
+        $lines[] = '    public function validate(mixed $__strideData, bool $__strideCoerce = false, string $__strideRoot = \'body\'): \\' . $dto->class;
         $lines[] = '    {';
-        $lines[] = '        if (!is_array($data)) {';
-        $lines[] = '            throw new \\Stride\\Validation\\ValidationException([$root => [\'object\']]);';
+        $lines[] = '        if (!is_array($__strideData)) {';
+        $lines[] = '            throw new \\Stride\\Validation\\ValidationException([$__strideRoot => [\'object\']]);';
         $lines[] = '        }';
         $lines[] = '';
-        $lines[] = '        $errors = [];';
+        $lines[] = '        $__strideErrors = [];';
         foreach ($dto->properties as $property) {
             $lines[] = '';
             foreach (explode("\n", $this->validatorPropertyCode($property)) as $line) {
@@ -999,13 +1027,13 @@ PHP;
             }
         }
         $lines[] = '';
-        $lines[] = '        if ($errors !== []) {';
-        $lines[] = '            throw new \\Stride\\Validation\\ValidationException($errors);';
+        $lines[] = '        if ($__strideErrors !== []) {';
+        $lines[] = '            throw new \\Stride\\Validation\\ValidationException($__strideErrors);';
         $lines[] = '        }';
         $lines[] = '';
         $lines[] = '        return new \\' . $dto->class . '(';
         foreach ($dto->properties as $property) {
-            $lines[] = '            ' . $property->name . ': $' . $property->name . ',';
+            $lines[] = '            ' . $property->name . ': $__stride_' . $property->name . ',';
         }
         $lines[] = '        );';
         $lines[] = '    }';
@@ -1016,17 +1044,17 @@ PHP;
 
     private function validatorPropertyCode(DtoProperty $property): string
     {
-        $var = '$' . $property->name;
+        $var = '$__stride_' . $property->name;
         $key = var_export($property->name, true);
         $lines = [];
-        $lines[] = $var . ' = $data[' . $key . '] ?? null;';
+        $lines[] = $var . ' = $__strideData[' . $key . '] ?? null;';
         $lines[] = 'if (' . $var . ' === null) {';
         if ($property->hasDefault) {
             $lines[] = '    ' . $var . ' = ' . $this->literal($property->default) . ';';
         } elseif ($property->nullable) {
             $lines[] = '    // nullable';
         } else {
-            $lines[] = '    $errors[' . $key . '][] = \'required\';';
+            $lines[] = '    $__strideErrors[' . $key . '][] = \'required\';';
         }
         $lines[] = '}';
         $lines[] = 'if (' . $var . ' !== null) {';
@@ -1036,21 +1064,21 @@ PHP;
             $lines[] = '        ' . $var . ' = \\Stride\\Validation\\Enums::from(' . $var . ', \\' . $property->enumClass . '::class);';
             $lines[] = '    }';
             $lines[] = '    if (!' . $var . ' instanceof \\' . $property->enumClass . ') {';
-            $lines[] = '        $errors[' . $key . '][] = \'enum\';';
+            $lines[] = '        $__strideErrors[' . $key . '][] = \'enum\';';
             $lines[] = '    } else {';
             $this->ruleLines($property, $var, $key, $lines, '        ');
             $lines[] = '    }';
         } else {
             if ($property->type === 'int') {
-                $lines[] = '    if ($coerce && is_string(' . $var . ')) {';
+                $lines[] = '    if ($__strideCoerce && is_string(' . $var . ')) {';
                 $lines[] = '        ' . $var . ' = \\Stride\\Validation\\Ints::parse(' . $var . ') ?? ' . $var . ';';
                 $lines[] = '    }';
             } elseif ($property->type === 'float') {
-                $lines[] = '    if ($coerce && is_string(' . $var . ') && is_numeric(' . $var . ') && is_finite((float) ' . $var . ')) {';
+                $lines[] = '    if ($__strideCoerce && is_string(' . $var . ') && is_numeric(' . $var . ') && is_finite((float) ' . $var . ')) {';
                 $lines[] = '        ' . $var . ' = (float) ' . $var . ';';
                 $lines[] = '    }';
             } elseif ($property->type === 'bool') {
-                $lines[] = '    if ($coerce && is_string(' . $var . ')) {';
+                $lines[] = '    if ($__strideCoerce && is_string(' . $var . ')) {';
                 $lines[] = '        ' . $var . ' = match (strtolower(' . $var . ')) {';
                 $lines[] = '            \'1\', \'true\', \'on\', \'yes\' => true,';
                 $lines[] = '            \'0\', \'false\', \'off\', \'no\' => false,';
@@ -1068,7 +1096,7 @@ PHP;
                 default => 'true',
             };
             $lines[] = '    if (' . $check . ') {';
-            $lines[] = '        $errors[' . $key . '][] = \'' . $property->type . '\';';
+            $lines[] = '        $__strideErrors[' . $key . '][] = \'' . $property->type . '\';';
             $lines[] = '    } else {';
             $this->ruleLines($property, $var, $key, $lines, '        ');
             $lines[] = '    }';
@@ -1096,7 +1124,7 @@ PHP;
                 default => 'false',
             };
             $lines[] = $indent . 'if (' . $code . ') {';
-            $lines[] = $indent . '    $errors[' . $key . '][] = ' . var_export($ruleName . ($ruleName === 'min' || $ruleName === 'max' || $ruleName === 'minLength' || $ruleName === 'maxLength' ? ':' . $arg : ''), true) . ';';
+            $lines[] = $indent . '    $__strideErrors[' . $key . '][] = ' . var_export($ruleName . ($ruleName === 'min' || $ruleName === 'max' || $ruleName === 'minLength' || $ruleName === 'maxLength' ? ':' . $arg : ''), true) . ';';
             $lines[] = $indent . '}';
         }
     }

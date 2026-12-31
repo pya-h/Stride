@@ -424,3 +424,82 @@ test('contract-first: generator rejects operations with multiple successful resp
     });
     assertContains('multiple successful responses', $error->getMessage());
 });
+
+test('contract-first: YAML subset parses nested sequence mappings, escapes, scientific floats and URLs', function (): void {
+    $dir = tempDirectory('contract-first-yaml-fixes');
+    $yaml = $dir . '/api.yaml';
+    file_put_contents($yaml, implode("\n", [
+        'openapi: 3.1.0',
+        'info:',
+        '  title: "Quoted \\"Title\\""',
+        '  url: https://example.test:8443/api',
+        '  eps: 1e-5',
+        '  tags: ["a,b", c]',
+        '  items:',
+        '    - schema:',
+        '        type: string',
+        '      name: id',
+        '    -',
+        '      nested: ok',
+        '  bare_quote: "\'"',
+        '',
+    ]));
+    $doc = (new ContractDocumentLoader())->load($yaml);
+    assertSame('Quoted "Title"', $doc['info']['title']);
+    assertSame('https://example.test:8443/api', $doc['info']['url']);
+    assertSame(1e-5, $doc['info']['eps']);
+    assertSame(['a,b', 'c'], $doc['info']['tags']);
+    assertSame(['schema' => ['type' => 'string'], 'name' => 'id'], $doc['info']['items'][0]);
+    assertSame(['nested' => 'ok'], $doc['info']['items'][1]);
+});
+
+test('contract-first: generator handles underscore names, nullable ref body and number/bool path params', function (): void {
+    $document = [
+        'openapi' => '3.1.0',
+        'paths' => [
+            '/items/{ratio}/{flag}' => [
+                'post' => [
+                    'operationId' => 'updateItem',
+                    'parameters' => [
+                        ['name' => 'ratio', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'number']],
+                        ['name' => 'flag', 'in' => 'path', 'required' => true, 'schema' => ['type' => 'boolean']],
+                    ],
+                    'requestBody' => [
+                        'required' => true,
+                        'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/NullPayload']]],
+                    ],
+                    'responses' => ['204' => ['description' => 'ok']],
+                ],
+            ],
+        ],
+        'components' => ['schemas' => [
+            '___123' => [
+                'type' => 'object',
+                'properties' => ['x' => ['type' => 'integer']],
+            ],
+            'NullPayload' => [
+                'type' => ['object', 'null'],
+                'properties' => ['name' => ['type' => 'string']],
+            ],
+        ]],
+    ];
+
+    $files = (new ContractGenerator())->generate($document, 'App\\CfReg');
+    assertTrue(isset($files['Dtos/Schema123.php']), 'underscore-only prefix before digits must produce valid class name');
+    $controller = $files['ContractController.php'];
+    assertContains('string $ratio,', $controller);
+    assertContains('string $flag,', $controller);
+    assertContains('        #[Body] ?NullPayload $body = null,', $controller);
+});
+
+test('contract-first: canonical schema preserves distinct typed enums and normalizes OAS 3.0 nullable', function (): void {
+    $provider = new ContractFirstCommandProvider();
+    $canonical = new ReflectionMethod($provider, 'canonicalSchema');
+
+    $a = $canonical->invoke($provider, ['enum' => [false, null, '', 1, '1', true]], []);
+    assertSame(6, count($a['enum']));
+
+    $oas30 = $canonical->invoke($provider, ['type' => 'string', 'nullable' => true], []);
+    $oas31 = $canonical->invoke($provider, ['type' => ['string', 'null']], []);
+    assertSame($oas31, $oas30);
+});

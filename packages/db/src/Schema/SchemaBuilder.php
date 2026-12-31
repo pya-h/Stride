@@ -60,7 +60,7 @@ final class SchemaBuilder
         $define($definition);
         $this->db->execute($definition->toSql($this->dialect, $ifNotExists));
         foreach ($definition->indexes() as $index) {
-            $this->executeIndex($table, $index);
+            $this->executeIndex($table, $index, $ifNotExists);
         }
     }
 
@@ -139,8 +139,11 @@ final class SchemaBuilder
     }
 
     /** @param array{name: string, columns: list<string>, unique: bool} $index */
-    private function executeIndex(string $table, array $index): void
+    private function executeIndex(string $table, array $index, bool $ifNotExists = false): void
     {
+        if ($ifNotExists && $this->indexExists($table, $index['name'])) {
+            return;
+        }
         $columns = [];
         foreach ($index['columns'] as $column) {
             Literal::assertIdentifier($column, 'column');
@@ -152,5 +155,25 @@ final class SchemaBuilder
             . ' ON ' . $this->dialect->quoteIdentifier($table)
             . ' (' . implode(', ', $columns) . ')',
         );
+    }
+
+    private function indexExists(string $table, string $name): bool
+    {
+        return match ($this->dialect->name()) {
+            'sqlite' => $this->db->fetchOne(
+                "SELECT name FROM sqlite_master WHERE type = 'index' AND name = ? AND tbl_name = ?",
+                [$name, $table],
+            ) !== null,
+            'pgsql' => ((int) (($this->db->fetchOne(
+                'SELECT COUNT(*) AS count FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ? AND indexname = ?',
+                [$table, $name],
+            ))['count'] ?? 0)) > 0,
+            'mysql' => ((int) (($this->db->fetchOne(
+                'SELECT COUNT(*) AS count FROM information_schema.statistics'
+                . ' WHERE table_schema = DATABASE() AND table_name = ? AND index_name = ?',
+                [$table, $name],
+            ))['count'] ?? 0)) > 0,
+            default => false,
+        };
     }
 }

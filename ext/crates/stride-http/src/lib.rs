@@ -49,8 +49,23 @@ impl RequestHead {
     }
 
     pub fn expects_continue(&self) -> bool {
+        if self.http_10 {
+            return false;
+        }
         self.header("expect")
-            .is_some_and(|value| value.eq_ignore_ascii_case(b"100-continue"))
+            .is_some_and(|value| value.trim_ascii().eq_ignore_ascii_case(b"100-continue"))
+    }
+
+    pub fn has_unsupported_expect(&self) -> bool {
+        if self.http_10 {
+            return false;
+        }
+        self.headers.iter().any(|(name, value)| {
+            name == "expect" && {
+                let trimmed = value.trim_ascii();
+                !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(b"100-continue")
+            }
+        })
     }
 }
 
@@ -75,8 +90,15 @@ pub fn parse_head(
     buffer: &[u8],
     limits: &Limits,
 ) -> Result<Option<(RequestHead, usize)>, ParseError> {
-    let mut headers = vec![EMPTY_HEADER; limits.max_headers];
-    let mut request = Request::new(&mut headers);
+    let mut stack_headers = [EMPTY_HEADER; MAX_HEADERS];
+    let mut heap_headers;
+    let header_slots = if limits.max_headers <= MAX_HEADERS {
+        &mut stack_headers[..limits.max_headers]
+    } else {
+        heap_headers = vec![EMPTY_HEADER; limits.max_headers];
+        heap_headers.as_mut_slice()
+    };
+    let mut request = Request::new(header_slots);
 
     let status = match request.parse(buffer) {
         Ok(status) => status,
@@ -111,37 +133,43 @@ pub fn parse_head(
         .version
         .ok_or(ParseError::Invalid("missing HTTP version"))?;
 
+    let http_10 = version == 0;
     let mut parsed = Vec::with_capacity(request.headers.len());
     for header in request.headers {
         parsed.push((header.name.to_ascii_lowercase(), header.value.to_vec()));
     }
 
-    let head = RequestHead {
-        method: method.to_string(),
-        target: target.to_string(),
-        http_10: version == 0,
-        keep_alive: keep_alive(version == 0, &parsed),
-        content_length: body_length(&parsed, limits)?,
-        headers: parsed,
-    };
-
-    let hosts: Vec<&[u8]> = head
-        .headers
-        .iter()
-        .filter(|(name, _)| name == "host")
-        .map(|(_, value)| value.as_slice())
-        .collect();
-    if hosts.len() > 1 {
+    // validate Host before framing errors so malformed HTTP/1.1 requests get 400
+    let mut host_count = 0usize;
+    let mut first_host: Option<&[u8]> = None;
+    for (name, value) in &parsed {
+        if name == "host" {
+            host_count += 1;
+            if first_host.is_none() {
+                first_host = Some(value.as_slice());
+            }
+        }
+    }
+    if host_count > 1 {
         return Err(ParseError::Invalid("multiple Host headers"));
     }
-    if !head.http_10 && hosts.is_empty() {
+    if !http_10 && host_count == 0 {
         return Err(ParseError::Invalid("HTTP/1.1 requires a Host header"));
     }
-    if let Some(host) = hosts.first()
+    if let Some(host) = first_host
         && host.trim_ascii().is_empty()
     {
         return Err(ParseError::Invalid("empty Host header"));
     }
+
+    let head = RequestHead {
+        method: method.to_string(),
+        target: target.to_string(),
+        http_10,
+        keep_alive: keep_alive(http_10, &parsed),
+        content_length: body_length(&parsed, limits)?,
+        headers: parsed,
+    };
 
     Ok(Some((head, consumed)))
 }
@@ -159,7 +187,8 @@ fn invalid(error: httparse::Error, limits: &Limits) -> ParseError {
 }
 
 fn keep_alive(http_10: bool, headers: &[(String, Vec<u8>)]) -> bool {
-    let mut keep_alive = !http_10;
+    let mut saw_close = false;
+    let mut saw_keep_alive = false;
     for (name, value) in headers {
         if name != "connection" {
             continue;
@@ -167,18 +196,27 @@ fn keep_alive(http_10: bool, headers: &[(String, Vec<u8>)]) -> bool {
         for token in value.split(|byte| *byte == b',') {
             let token = token.trim_ascii();
             if token.eq_ignore_ascii_case(b"close") {
-                keep_alive = false;
+                saw_close = true;
             } else if token.eq_ignore_ascii_case(b"keep-alive") {
-                keep_alive = true;
+                saw_keep_alive = true;
             }
         }
     }
 
-    keep_alive
+    if saw_close {
+        false
+    } else if saw_keep_alive {
+        true
+    } else {
+        !http_10
+    }
 }
 
 fn body_length(headers: &[(String, Vec<u8>)], limits: &Limits) -> Result<usize, ParseError> {
     let mut declared: Option<usize> = None;
+    let mut saw_transfer_encoding = false;
+    let mut saw_chunked = false;
+
     for (name, value) in headers {
         match name.as_str() {
             "content-length" => {
@@ -197,24 +235,29 @@ fn body_length(headers: &[(String, Vec<u8>)], limits: &Limits) -> Result<usize, 
                 declared = Some(length);
             }
             "transfer-encoding" => {
-                if declared.is_some() {
-                    return Err(ParseError::Invalid(
-                        "Content-Length and Transfer-Encoding together",
-                    ));
-                }
-
-                let chunked = value.split(|byte| *byte == b',').any(|token| {
+                saw_transfer_encoding = true;
+                if value.split(|byte| *byte == b',').any(|token| {
                     let token = token.split(|byte| *byte == b';').next().unwrap_or(token);
                     token.trim_ascii().eq_ignore_ascii_case(b"chunked")
-                });
-                if chunked {
-                    return Err(ParseError::ChunkedBody);
+                }) {
+                    saw_chunked = true;
                 }
-
-                return Err(ParseError::Invalid("unsupported Transfer-Encoding"));
             }
             _ => {}
         }
+    }
+
+    if saw_transfer_encoding {
+        if declared.is_some() {
+            return Err(ParseError::Invalid(
+                "Content-Length and Transfer-Encoding together",
+            ));
+        }
+        if saw_chunked {
+            return Err(ParseError::ChunkedBody);
+        }
+
+        return Err(ParseError::Invalid("unsupported Transfer-Encoding"));
     }
 
     let length = declared.unwrap_or(0);
@@ -437,7 +480,35 @@ mod tests {
             head("POST / HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 1\r\n\r\n");
 
         assert!(parsed.expects_continue());
+        assert!(!parsed.has_unsupported_expect());
         assert!(!head("GET / HTTP/1.1\r\nHost: x\r\n\r\n").expects_continue());
+        assert!(
+            !head("POST / HTTP/1.0\r\nExpect: 100-continue\r\nContent-Length: 1\r\n\r\n")
+                .expects_continue()
+        );
+        assert!(
+            head("POST / HTTP/1.1\r\nHost: x\r\nExpect: unknown\r\nContent-Length: 1\r\n\r\n")
+                .has_unsupported_expect()
+        );
+    }
+
+    #[test]
+    fn connection_close_wins_and_te_cl_order_is_independent() {
+        assert!(
+            !head("GET / HTTP/1.1\r\nHost: x\r\nConnection: close, keep-alive\r\n\r\n").keep_alive
+        );
+        assert_eq!(
+            Err(ParseError::Invalid(
+                "Content-Length and Transfer-Encoding together"
+            )),
+            parse(
+                "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nContent-Length: 1\r\n\r\n"
+            ),
+        );
+        assert_eq!(
+            Err(ParseError::Invalid("HTTP/1.1 requires a Host header")),
+            parse("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"),
+        );
     }
 
     #[test]

@@ -17,6 +17,9 @@ final class EventBus
     /** @var list<EventMiddleware> */
     private array $middleware;
 
+    /** @var (\Closure(object): void)|null prebuilt middleware chain */
+    private ?\Closure $pipeline = null;
+
     /**
      * @param array<class-string, list<callable|array{listener: callable, priority: int}>> $listeners
      * @param list<EventMiddleware> $middleware
@@ -24,6 +27,18 @@ final class EventBus
     public function __construct(array $listeners = [], array $middleware = [])
     {
         $this->middleware = array_values($middleware);
+        if ($this->middleware !== []) {
+            $next = function (object $_event): void {
+                $this->dispatch($_event, $this->listenersFor($_event::class));
+            };
+            foreach (array_reverse($this->middleware) as $mw) {
+                $previous = $next;
+                $next = static function (object $_event) use ($mw, $previous): void {
+                    $mw->handle($_event, $previous);
+                };
+            }
+            $this->pipeline = $next;
+        }
         foreach ($listeners as $event => $eventListeners) {
             foreach ($eventListeners as $listener) {
                 if (is_array($listener) && array_key_exists('listener', $listener) && array_key_exists('priority', $listener)) {
@@ -56,22 +71,13 @@ final class EventBus
             return;
         }
 
-        if ($this->middleware === []) {
+        if ($this->pipeline === null) {
             $this->dispatch($event, $listeners);
 
             return;
         }
 
-        $next = function (object $_event): void {
-            $this->dispatch($_event, $this->listenersFor($_event::class));
-        };
-        foreach (array_reverse($this->middleware) as $middleware) {
-            $previous = $next;
-            $next = static function (object $_event) use ($middleware, $previous): void {
-                $middleware->handle($_event, $previous);
-            };
-        }
-        $next($event);
+        ($this->pipeline)($event);
     }
 
     /** @param iterable<object> $events */

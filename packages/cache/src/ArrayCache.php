@@ -27,9 +27,16 @@ final class ArrayCache implements Cache
 
     public function set(string $key, mixed $value, null|int|\DateInterval $ttl = null): bool
     {
+        $expires = self::expiration($ttl);
+        if ($expires !== null && $expires <= time()) {
+            unset($this->entries[$key]);
+
+            return true;
+        }
+
         $this->entries[$key] = [
             'value' => $value,
-            'expires' => self::expiration($ttl),
+            'expires' => $expires,
         ];
 
         return true;

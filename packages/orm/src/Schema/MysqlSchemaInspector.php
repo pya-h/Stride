@@ -12,19 +12,24 @@ final class MysqlSchemaInspector implements SchemaInspector
     public function inspect(Database $db): array
     {
         $schema = [];
-        foreach ($db->fetchAll("SELECT TABLE_NAME AS name FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME") as $row) {
-            $table = (string) ($row['name'] ?? '');
+        $rows = $db->fetchAll(
+            'SELECT t.TABLE_NAME AS table_name, c.COLUMN_NAME AS column_name, c.COLUMN_TYPE AS column_type'
+            . ' FROM INFORMATION_SCHEMA.TABLES t'
+            . ' LEFT JOIN INFORMATION_SCHEMA.COLUMNS c'
+            . ' ON c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME'
+            . " WHERE t.TABLE_SCHEMA = DATABASE() AND t.TABLE_TYPE = 'BASE TABLE'"
+            . ' ORDER BY t.TABLE_NAME, c.ORDINAL_POSITION',
+        );
+        foreach ($rows as $row) {
+            $table = (string) ($row['table_name'] ?? '');
             if ($table === '') {
                 continue;
             }
-            $columns = [];
-            foreach ($db->fetchAll('SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION', [$table]) as $column) {
-                $name = (string) ($column['name'] ?? '');
-                if ($name !== '') {
-                    $columns[$name] = (string) ($column['type'] ?? '');
-                }
+            $schema[$table] ??= [];
+            $column = (string) ($row['column_name'] ?? '');
+            if ($column !== '') {
+                $schema[$table][$column] = (string) ($row['column_type'] ?? '');
             }
-            $schema[$table] = $columns;
         }
 
         return $schema;

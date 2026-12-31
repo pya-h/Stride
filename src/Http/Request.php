@@ -24,14 +24,19 @@ final class Request
         public string $body = '',
         public array $params = [],
         public string $remoteIp = '',
+        bool $headersNormalized = false,
     ) {
         $this->method = strtoupper($method);
 
-        $normalized = [];
-        foreach ($headers as $name => $value) {
-            $normalized[strtolower((string) $name)] = is_scalar($value) ? (string) $value : '';
+        if ($headersNormalized) {
+            $this->headers = $headers;
+        } else {
+            $normalized = [];
+            foreach ($headers as $name => $value) {
+                $normalized[strtolower((string) $name)] = is_scalar($value) ? (string) $value : '';
+            }
+            $this->headers = $normalized;
         }
-        $this->headers = $normalized;
     }
 
     public static function fromGlobals(): self
@@ -63,6 +68,7 @@ final class Request
             headers: $headers,
             body: (string) file_get_contents('php://input'),
             remoteIp: (string) ($_SERVER['REMOTE_ADDR'] ?? ''),
+            headersNormalized: true,
         );
     }
 

@@ -62,7 +62,7 @@ final class PathParser
             }
 
             $match = [];
-            if (preg_match('/^\{([A-Za-z_][A-Za-z0-9_]*)(?::([a-z]+))?(\([^)]*\))?(\?)?(?:=([^}]*))?\}$/', $segment, $match, PREG_UNMATCHED_AS_NULL) !== 1) {
+            if (preg_match('/^\{([A-Za-z_][A-Za-z0-9_]*)(?::([a-z]+))?(\([^)]*\))?(\?)?(?:=([^}]*))?\}\z/', $segment, $match, PREG_UNMATCHED_AS_NULL) !== 1) {
                 $error = 'malformed route parameter: ' . $segment;
 
                 return null;
@@ -140,7 +140,7 @@ final class PathParser
 
             if ($defaultText !== null) {
                 if ($type === 'int') {
-                    if (preg_match('/^-?\d+$/', $defaultText) !== 1) {
+                    if (preg_match('/^-?\d+\z/', $defaultText) !== 1) {
                         $error = "default for int parameter '{$name}' must be an integer";
 
                         return null;
@@ -158,10 +158,10 @@ final class PathParser
                     }
                 } else {
                     $valid = match ($type) {
-                        'uuid' => preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/', $defaultText) === 1,
-                        'slug' => preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $defaultText) === 1,
-                        'alpha' => preg_match('/^[a-zA-Z]+$/', $defaultText) === 1,
-                        'alnum' => preg_match('/^[a-zA-Z0-9]+$/', $defaultText) === 1,
+                        'uuid' => preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z/', $defaultText) === 1,
+                        'slug' => preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*\z/', $defaultText) === 1,
+                        'alpha' => preg_match('/^[a-zA-Z]+\z/', $defaultText) === 1,
+                        'alnum' => preg_match('/^[a-zA-Z0-9]+\z/', $defaultText) === 1,
                         default => true,
                     };
                     if (!$valid) {

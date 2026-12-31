@@ -31,6 +31,18 @@ final class Repository
 {
     private readonly Database $db;
     private ?Dialect $dialect = null;
+    private ?string $selectPrefix = null;
+
+    /** @var array<string, array{0: string, 1: array<string, mixed>}>|null */
+    private ?array $columnLookup = null;
+
+    private static ?\DateTimeZone $utc = null;
+
+    /** @var \WeakMap<object, array<string, mixed>> hydrated FK column => raw DB value */
+    private \WeakMap $hydratedFks;
+
+    /** @var \WeakMap<object, array<string, true>> relation properties populated or explicitly assigned */
+    private \WeakMap $loadedRelations;
 
     /** @var class-string<T> */
     private readonly string $entityClass;
@@ -46,6 +58,13 @@ final class Repository
     ) {
         $this->db = $orm->database();
         $this->entityClass = $entityClass;
+        $this->hydratedFks = new \WeakMap();
+        $this->loadedRelations = new \WeakMap();
+    }
+
+    private static function utc(): \DateTimeZone
+    {
+        return self::$utc ??= new \DateTimeZone('UTC');
     }
 
     /** Resolved lazily so constructing a repository does not force a connection. */
@@ -69,7 +88,7 @@ final class Repository
      */
     public function findOne(array $where = [], array $with = []): ?object
     {
-        $rows = $this->select($where, [], null, 0);
+        $rows = $this->select($where, [], 1, 0);
         if ($rows === []) {
             return null;
         }
@@ -90,7 +109,10 @@ final class Repository
     public function findMany(array $where = [], array $orderBy = [], ?int $limit = null, int $offset = 0, array $with = []): array
     {
         $rows = $this->select($where, $orderBy, $limit, $offset);
-        $entities = array_map(fn (array $row): object => $this->hydrate($row), $rows);
+        $entities = [];
+        foreach ($rows as $row) {
+            $entities[] = $this->hydrate($row);
+        }
         if ($with !== [] && $entities !== []) {
             $this->loadRelations($entities, $rows, $with);
         }
@@ -146,6 +168,8 @@ final class Repository
         // MySQL reports 0 affected rows for an UPDATE that changes nothing;
         // only insert when the row is actually gone.
         if ($updated === 0 && !$this->exists([$this->idProperty() => $id])) {
+            $this->touch($entity, creating: true);
+
             return $this->insertEntity($entity);
         }
 
@@ -212,7 +236,15 @@ final class Repository
     /** @param array<string, mixed> $where */
     public function exists(array $where = []): bool
     {
-        return $this->count($where) > 0;
+        [$fragment, $params] = $this->compileWhere($where);
+        $row = $this->db->fetchOne(
+            'SELECT 1 FROM ' . $this->dialect()->quoteIdentifier($this->table())
+            . ($fragment !== '' ? ' WHERE ' . $fragment : '')
+            . ' LIMIT 1',
+            $params,
+        );
+
+        return $row !== null;
     }
 
     // ------------------------------------------------------------------ SQL
@@ -225,21 +257,26 @@ final class Repository
     private function select(array $where, array $orderBy, ?int $limit, int $offset): array
     {
         [$fragment, $params] = $this->compileWhere($where);
-        $columns = [];
-        $selected = [];
-        foreach ($this->metadata['columns'] as $column) {
-            $columns[] = $this->dialect()->quoteIdentifier((string) $column['column']);
-            $selected[(string) $column['column']] = true;
-        }
-        foreach (($this->metadata['relations'] ?? []) as $relation) {
-            if (($relation['kind'] ?? null) === 'manyToOne' && is_string($relation['column'] ?? null)
-                && !isset($selected[$relation['column']])) {
-                $columns[] = $this->dialect()->quoteIdentifier($relation['column']);
-                $selected[$relation['column']] = true;
+        if ($this->selectPrefix === null) {
+            $dialect = $this->dialect();
+            $columns = [];
+            $selected = [];
+            foreach ($this->metadata['columns'] as $column) {
+                $colName = (string) $column['column'];
+                $columns[] = $dialect->quoteIdentifier($colName);
+                $selected[$colName] = true;
             }
+            foreach (($this->metadata['relations'] ?? []) as $relation) {
+                if (($relation['kind'] ?? null) === 'manyToOne' && is_string($relation['column'] ?? null)
+                    && !isset($selected[$relation['column']])) {
+                    $columns[] = $dialect->quoteIdentifier($relation['column']);
+                    $selected[$relation['column']] = true;
+                }
+            }
+            $this->selectPrefix = 'SELECT ' . implode(', ', $columns)
+                . ' FROM ' . $dialect->quoteIdentifier($this->table());
         }
-        $sql = 'SELECT ' . implode(', ', $columns)
-            . ' FROM ' . $this->dialect()->quoteIdentifier($this->table());
+        $sql = $this->selectPrefix;
         if ($fragment !== '') {
             $sql .= ' WHERE ' . $fragment;
         }
@@ -291,7 +328,10 @@ final class Repository
             if (is_array($value) && array_is_list($value) && isset($value[0]) && is_string($value[0])
                 && in_array(strtolower($value[0]), ['=', '!=', '<>', '>', '>=', '<', '<=', 'like', 'not like', 'in', 'not in', 'between'], true)) {
                 $operator = strtolower($value[0]);
-                $operand = $value[1] ?? null;
+                if (!array_key_exists(1, $value)) {
+                    throw new OrmException("Operator '{$operator}' requires a value for {$key}.");
+                }
+                $operand = $value[1];
                 if ($operand === null) {
                     if ($operator === '=') {
                         $parts[] = $quoted . ' IS NULL';
@@ -303,7 +343,10 @@ final class Repository
                     }
                 }
                 if ($operator === 'in' || $operator === 'not in') {
-                    if (!is_array($operand) || $operand === []) {
+                    if (!is_array($operand)) {
+                        throw new OrmException("{$operator} expects an array of values for {$key}");
+                    }
+                    if ($operand === []) {
                         $parts[] = $operator === 'in' ? '1 = 0' : '1 = 1';
                         continue;
                     }
@@ -345,35 +388,33 @@ final class Repository
     /** @return array{0: string, 1: array<string, mixed>} column name, column definition */
     private function resolveColumn(string $key): array
     {
-        $columns = $this->metadata['columns'];
-        if (isset($columns[$key])) {
-            return [(string) $columns[$key]['column'], $columns[$key]];
-        }
-        foreach ($columns as $column) {
-            if ((string) $column['column'] === $key) {
-                return [$key, $column];
+        if ($this->columnLookup === null) {
+            $lookup = [];
+            $columns = $this->metadata['columns'];
+            foreach ($columns as $property => $column) {
+                $colName = (string) $column['column'];
+                $lookup[$property] = [$colName, $column];
+                $lookup[$colName] ??= [$colName, $column];
             }
-        }
-        $relations = $this->metadata['relations'] ?? [];
-        foreach ($relations as $relation) {
-            if (($relation['kind'] ?? null) === 'manyToOne' && ($relation['column'] ?? null) === $key) {
-                return [$key, ['column' => $key, 'type' => 'integer', 'phpType' => 'int']];
-            }
-        }
-        if (isset($relations[$key]) && ($relations[$key]['kind'] ?? null) === 'manyToOne') {
-            $fk = (string) $relations[$key]['column'];
-            foreach ($columns as $column) {
-                if ((string) $column['column'] === $fk) {
-                    return [$fk, $column];
+            foreach (($this->metadata['relations'] ?? []) as $property => $relation) {
+                if (($relation['kind'] ?? null) !== 'manyToOne') {
+                    continue;
                 }
+                $fk = (string) $relation['column'];
+                $entry = $lookup[$fk] ?? [$fk, ['column' => $fk, 'type' => 'integer', 'phpType' => 'int']];
+                $lookup[$fk] ??= $entry;
+                $lookup[$property] ??= $entry;
             }
-            // Synthetic FK column (no scalar property declared).
-            return [$fk, ['column' => $fk, 'type' => 'integer', 'phpType' => 'int']];
+            $this->columnLookup = $lookup;
+        }
+
+        if (isset($this->columnLookup[$key])) {
+            return $this->columnLookup[$key];
         }
 
         throw new OrmException(
             'Unknown property or column \'' . $key . '\' for ' . $this->entityClass
-            . '. Known: ' . implode(', ', array_keys($columns)),
+            . '. Known: ' . implode(', ', array_keys($this->metadata['columns'])),
         );
     }
 
@@ -399,6 +440,21 @@ final class Repository
             }
             $entity->{$column['property']} = $this->cast($row[$columnName], $column);
         }
+        $relations = $this->metadata['relations'] ?? [];
+        if ($relations !== []) {
+            $fks = [];
+            foreach ($relations as $relation) {
+                if (($relation['kind'] ?? null) === 'manyToOne' && is_string($relation['column'] ?? null)) {
+                    $fkColumn = $relation['column'];
+                    if (array_key_exists($fkColumn, $row)) {
+                        $fks[$fkColumn] = $row[$fkColumn];
+                    }
+                }
+            }
+            if ($fks !== []) {
+                $this->hydratedFks[$entity] = $fks;
+            }
+        }
 
         return $entity;
     }
@@ -423,8 +479,8 @@ final class Repository
             'bool' => self::toBool($value),
             'array' => self::decodeJson($value, $column, true),
             'string' => ($column['type'] ?? null) === 'json' ? $value : (is_scalar($value) ? (string) $value : $value),
-            'DateTimeImmutable', 'DateTimeInterface' => new DateTimeImmutable((string) $value, new \DateTimeZone('UTC')),
-            'DateTime' => new DateTime((string) $value, new \DateTimeZone('UTC')),
+            'DateTimeImmutable', 'DateTimeInterface' => new DateTimeImmutable((string) $value, self::utc()),
+            'DateTime' => new DateTime((string) $value, self::utc()),
             default => ($column['type'] ?? null) === 'json'
                 ? self::decodeJson($value, $column, false)
                 : $value,
@@ -528,6 +584,7 @@ final class Repository
                     );
                 }
                 $entity->{$name} = null;
+                $this->markRelationLoaded($entity, $name);
                 continue;
             }
             $target = $targets[(string) $value] ?? null;
@@ -537,7 +594,15 @@ final class Repository
                 );
             }
             $entity->{$name} = $target;
+            $this->markRelationLoaded($entity, $name);
         }
+    }
+
+    private function markRelationLoaded(object $entity, string $property): void
+    {
+        $loaded = $this->loadedRelations->offsetExists($entity) ? $this->loadedRelations[$entity] : [];
+        $loaded[$property] = true;
+        $this->loadedRelations[$entity] = $loaded;
     }
 
     /**
@@ -593,14 +658,31 @@ final class Repository
         $columns = array_keys($data);
         $quotedColumns = array_map(fn (string $column): string => $this->dialect()->quoteIdentifier($column), $columns);
         $placeholders = implode(', ', array_fill(0, count($columns), '?'));
-        $id = $this->db->insert(
-            'INSERT INTO ' . $this->dialect()->quoteIdentifier($this->table())
-            . ' (' . implode(', ', $quotedColumns) . ') VALUES (' . $placeholders . ')',
-            array_values($data),
-        );
-        if ($this->idValue($entity) === null && (bool) ($this->metadata['idGenerated'] ?? true)) {
+        $sql = 'INSERT INTO ' . $this->dialect()->quoteIdentifier($this->table())
+            . ' (' . implode(', ', $quotedColumns) . ') VALUES (' . $placeholders . ')';
+        $needsGeneratedId = $id === null && (bool) ($this->metadata['idGenerated'] ?? true);
+        if ($needsGeneratedId) {
+            $insertedId = $this->db->insert($sql, array_values($data));
             $idColumn = $this->metadata['columns'][$this->idProperty()];
-            $entity->{$this->idProperty()} = $this->cast($id, $idColumn);
+            $entity->{$this->idProperty()} = $this->cast($insertedId, $idColumn);
+        } else {
+            $this->db->execute($sql, array_values($data));
+        }
+
+        $relations = $this->metadata['relations'] ?? [];
+        if ($relations !== []) {
+            $fks = [];
+            foreach ($relations as $relation) {
+                if (($relation['kind'] ?? null) === 'manyToOne' && is_string($relation['column'] ?? null)) {
+                    $fkColumn = $relation['column'];
+                    if (array_key_exists($fkColumn, $data)) {
+                        $fks[$fkColumn] = $data[$fkColumn];
+                    }
+                }
+            }
+            if ($fks !== []) {
+                $this->hydratedFks[$entity] = $fks;
+            }
         }
 
         return $entity;
@@ -652,7 +734,10 @@ final class Repository
             $out[(string) $column['column']] = $this->convertValue($vars[$property], $column);
         }
         // ManyToOne relations contribute their FK (object id wins over a
-        // possibly stale scalar FK property).
+        // possibly stale scalar FK property). An unloaded null relation on a
+        // hydrated entity must NOT overwrite the existing DB foreign key.
+        $hydratedFks = $this->hydratedFks->offsetExists($entity) ? $this->hydratedFks[$entity] : null;
+        $loadedRelations = $this->loadedRelations->offsetExists($entity) ? $this->loadedRelations[$entity] : [];
         foreach (($this->metadata['relations'] ?? []) as $property => $relation) {
             if (($relation['kind'] ?? null) !== 'manyToOne' || !array_key_exists($property, $vars)) {
                 continue;
@@ -663,7 +748,11 @@ final class Repository
                 $targetRepository = $this->orm->repositoryForName((string) $relation['target']);
                 $out[$fkColumn] = $targetRepository->idValue($value);
             } elseif ($value === null && !isset($out[$fkColumn])) {
-                $out[$fkColumn] = null;
+                if ($hydratedFks !== null && array_key_exists($fkColumn, $hydratedFks) && !isset($loadedRelations[$property])) {
+                    $out[$fkColumn] = $hydratedFks[$fkColumn];
+                } else {
+                    $out[$fkColumn] = null;
+                }
             }
         }
 
@@ -678,7 +767,9 @@ final class Repository
         }
         if ($value instanceof \DateTimeInterface) {
             // Store naive UTC datetimes, matching CreatedAt/UpdatedAt.
-            $utc = (new DateTimeImmutable('@' . $value->getTimestamp()))->setTimezone(new \DateTimeZone('UTC'));
+            $utc = $value->getTimezone()->getName() === 'UTC'
+                ? $value
+                : DateTimeImmutable::createFromInterface($value)->setTimezone(self::utc());
 
             return ($column['type'] ?? null) === 'date' ? $utc->format('Y-m-d') : $utc->format('Y-m-d H:i:s');
         }
@@ -721,6 +812,7 @@ final class Repository
             }
             if (isset($relations[$key])) {
                 $entity->{$key} = $this->relationValue($key, $relations[$key], $value);
+                $this->markRelationLoaded($entity, $key);
                 continue;
             }
             foreach ($columns as $property => $column) {
@@ -732,6 +824,7 @@ final class Repository
             foreach ($relations as $property => $relation) {
                 if (($relation['kind'] ?? null) === 'manyToOne' && (string) ($relation['column'] ?? '') === $key) {
                     $entity->{$property} = $this->relationValue($property, $relation, $value);
+                    $this->markRelationLoaded($entity, $property);
                     continue 2;
                 }
             }
@@ -805,8 +898,8 @@ final class Repository
             $column = $this->metadata['columns'][$property] ?? null;
             $phpType = is_array($column) ? (string) ($column['phpType'] ?? 'string') : 'string';
             $entity->{$property} = match ($phpType) {
-                'DateTimeImmutable', 'DateTimeInterface' => new DateTimeImmutable('now', new \DateTimeZone('UTC')),
-                'DateTime' => new DateTime('now', new \DateTimeZone('UTC')),
+                'DateTimeImmutable', 'DateTimeInterface' => new DateTimeImmutable('now', self::utc()),
+                'DateTime' => new DateTime('now', self::utc()),
                 default => gmdate('Y-m-d H:i:s'),
             };
         }

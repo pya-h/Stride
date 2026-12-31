@@ -18,6 +18,9 @@ final class Router
 
     private readonly bool $native;
 
+    /** @var list<string> HTTP methods that have at least one registered route */
+    private readonly array $methods;
+
     /** @var \Stride\Rt\Router|null the per-instance native router; each app loads its own table */
     private mixed $nativeHandler = null;
 
@@ -32,6 +35,14 @@ final class Router
         private readonly array $routes,
         string $engine = 'auto',
     ) {
+        $methods = [];
+        foreach (['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as $method) {
+            if (isset($this->static[$method]) || isset($this->tree[$method])) {
+                $methods[] = $method;
+            }
+        }
+        $this->methods = $methods;
+
         $this->native = $engine !== 'php'
             && extension_loaded(\Stride\Engine\NativeEngine::EXTENSION)
             && class_exists(self::NATIVE);
@@ -95,7 +106,7 @@ final class Router
         }
 
         $allowed = [];
-        foreach (['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as $method) {
+        foreach ($this->methods as $method) {
             if ($this->matchMethod($method, $path) !== null) {
                 $allowed[] = $method;
                 if ($method === 'GET') {
@@ -232,19 +243,8 @@ final class Router
             return false;
         }
 
-        $valid = match ($spec['type'] ?? 'string') {
-            'int' => preg_match('/^-?\d+$/', $value) === 1,
-            'uuid' => preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/', $value) === 1,
-            'slug' => preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*$/', $value) === 1,
-            'alpha' => preg_match('/^[a-zA-Z]+$/', $value) === 1,
-            'alnum' => preg_match('/^[a-zA-Z0-9]+$/', $value) === 1,
-            default => true,
-        };
-        if (!$valid) {
-            return false;
-        }
-
-        if (($spec['type'] ?? 'string') === 'int') {
+        $type = $spec['type'] ?? 'string';
+        if ($type === 'int') {
             $number = Ints::parse($value);
             if ($number === null) {
                 return false;
@@ -255,8 +255,16 @@ final class Router
             if (isset($spec['max']) && $number > $spec['max']) {
                 return false;
             }
+
+            return true;
         }
 
-        return true;
+        return match ($type) {
+            'uuid' => preg_match('/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\z/', $value) === 1,
+            'slug' => preg_match('/^[a-z0-9]+(?:-[a-z0-9]+)*\z/', $value) === 1,
+            'alpha' => preg_match('/^[a-zA-Z]+\z/', $value) === 1,
+            'alnum' => preg_match('/^[a-zA-Z0-9]+\z/', $value) === 1,
+            default => true,
+        };
     }
 }

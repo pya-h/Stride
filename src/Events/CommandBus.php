@@ -14,6 +14,9 @@ final class CommandBus
     /** @var list<CommandMiddleware> */
     private array $middleware;
 
+    /** @var (\Closure(object): mixed)|null prebuilt middleware chain */
+    private ?\Closure $pipeline = null;
+
     /**
      * @param array<class-string, callable(object): mixed> $handlers
      * @param list<CommandMiddleware> $middleware
@@ -22,6 +25,21 @@ final class CommandBus
     {
         $this->handlers = $handlers;
         $this->middleware = array_values($middleware);
+        if ($this->middleware !== []) {
+            $next = function (object $command): mixed {
+                $handler = $this->handlers[$command::class] ?? null;
+                if ($handler === null) {
+                    throw new InvalidArgumentException('No command handler registered for ' . $command::class);
+                }
+
+                return $handler($command);
+            };
+            foreach (array_reverse($this->middleware) as $mw) {
+                $previous = $next;
+                $next = static fn (object $command): mixed => $mw->handle($command, static fn (): mixed => $previous($command));
+            }
+            $this->pipeline = $next;
+        }
     }
 
     public function dispatch(object $command): mixed
@@ -31,16 +49,10 @@ final class CommandBus
             throw new InvalidArgumentException('No command handler registered for ' . $command::class);
         }
 
-        if ($this->middleware === []) {
+        if ($this->pipeline === null) {
             return $handler($command);
         }
 
-        $next = static fn (): mixed => $handler($command);
-        foreach (array_reverse($this->middleware) as $middleware) {
-            $previous = $next;
-            $next = static fn (): mixed => $middleware->handle($command, $previous);
-        }
-
-        return $next();
+        return ($this->pipeline)($command);
     }
 }

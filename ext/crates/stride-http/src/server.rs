@@ -10,12 +10,59 @@
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::{Limits, ParseError, RequestHead, parse_head};
 
 const READ_CHUNK: usize = 8192;
+const INITIAL_WRITE_BUF: usize = 4096;
+const RESPONSE_HEAD_RESERVE: usize = 128;
 const ACCEPT_POLL: Duration = Duration::from_millis(2);
+const PENDING_SHRINK_THRESHOLD: usize = 65_536;
+const PENDING_SHRINK_TO: usize = 8_192;
+
+struct ConnectionState<'a> {
+    limits: &'a Limits,
+    timeouts: &'a Timeouts,
+    shutdown: &'a AtomicBool,
+    date_cache: &'a mut DateCache,
+    write_buf: &'a mut Vec<u8>,
+    read_chunk: &'a mut [u8; READ_CHUNK],
+}
+
+struct ResponseMeta<'a> {
+    http_10: bool,
+    head_only: bool,
+    keep_alive: bool,
+    date: &'a str,
+}
+
+struct DateCache {
+    second: u64,
+    formatted: String,
+}
+
+impl DateCache {
+    fn new() -> Self {
+        Self {
+            second: u64::MAX,
+            formatted: String::new(),
+        }
+    }
+
+    fn current(&mut self) -> &str {
+        let now = SystemTime::now();
+        let secs = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        if secs != self.second {
+            self.second = secs;
+            self.formatted = http_date(now);
+        }
+
+        &self.formatted
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Timeouts {
@@ -76,11 +123,21 @@ pub fn serve<F>(
         return;
     }
 
-    while !shutdown.load(Ordering::Relaxed) {
+    let mut date_cache = DateCache::new();
+    let mut write_buf = Vec::with_capacity(INITIAL_WRITE_BUF);
+    let mut read_chunk = [0u8; READ_CHUNK];
+    let mut state = ConnectionState {
+        limits,
+        timeouts,
+        shutdown,
+        date_cache: &mut date_cache,
+        write_buf: &mut write_buf,
+        read_chunk: &mut read_chunk,
+    };
+
+    while !state.shutdown.load(Ordering::Relaxed) {
         match listener.accept() {
-            Ok((stream, peer)) => {
-                serve_connection(stream, peer, limits, timeouts, shutdown, &mut handler)
-            }
+            Ok((stream, peer)) => serve_connection(stream, peer, &mut state, &mut handler),
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 std::thread::sleep(ACCEPT_POLL);
             }
@@ -92,35 +149,38 @@ pub fn serve<F>(
 fn serve_connection<F>(
     mut stream: TcpStream,
     remote_addr: std::net::SocketAddr,
-    limits: &Limits,
-    timeouts: &Timeouts,
-    shutdown: &AtomicBool,
+    state: &mut ConnectionState<'_>,
     handler: &mut F,
 ) where
     F: FnMut(&Incoming<'_>) -> Response,
 {
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(timeouts.read));
-    let _ = stream.set_write_timeout(Some(timeouts.write));
+    let _ = stream.set_read_timeout(Some(state.timeouts.read));
+    let _ = stream.set_write_timeout(Some(state.timeouts.write));
     let _ = stream.set_nodelay(true);
 
     let mut pending: Vec<u8> = Vec::with_capacity(READ_CHUNK);
     'connection: loop {
+        let deadline = Instant::now() + state.timeouts.read;
         let (head, head_len) = loop {
-            match parse_head(&pending, limits) {
+            match parse_head(&pending, state.limits) {
                 Ok(Some(parsed)) => break parsed,
                 Ok(None) => {
-                    if !fill(&mut stream, &mut pending) {
+                    if !fill(&mut stream, &mut pending, state.read_chunk, deadline) {
                         return;
                     }
                 }
                 Err(error) => {
-                    let _ = write_response(
+                    let meta = ResponseMeta {
+                        http_10: false,
+                        head_only: false,
+                        keep_alive: false,
+                        date: state.date_cache.current(),
+                    };
+                    let _ = write_response_into(
                         &mut stream,
-                        false,
-                        false,
-                        false,
-                        &http_date(SystemTime::now()),
+                        state.write_buf,
+                        &meta,
                         &Response::error(status_for(error)),
                     );
                     return;
@@ -128,24 +188,46 @@ fn serve_connection<F>(
             }
         };
 
+        if head.has_unsupported_expect() {
+            let meta = ResponseMeta {
+                http_10: head.http_10,
+                head_only: false,
+                keep_alive: false,
+                date: state.date_cache.current(),
+            };
+            let _ = write_response_into(&mut stream, state.write_buf, &meta, &Response::error(417));
+            return;
+        }
+
+        let Some(total) = head_len.checked_add(head.content_length) else {
+            let meta = ResponseMeta {
+                http_10: head.http_10,
+                head_only: false,
+                keep_alive: false,
+                date: state.date_cache.current(),
+            };
+            let _ = write_response_into(&mut stream, state.write_buf, &meta, &Response::error(400));
+            return;
+        };
+
         if head.expects_continue()
+            && head.content_length > 0
+            && pending.len() < total
             && (stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").is_err()
                 || stream.flush().is_err())
         {
             return;
         }
 
-        let total = head_len + head.content_length;
         while pending.len() < total {
-            if !fill(&mut stream, &mut pending) {
+            if !fill(&mut stream, &mut pending, state.read_chunk, deadline) {
                 return;
             }
         }
 
-        let body: Vec<u8> = pending.drain(..total).skip(head_len).collect();
         let response = handler(&Incoming {
             head: &head,
-            body: &body,
+            body: &pending[head_len..total],
             remote_addr,
         });
         let response = if valid_response(&response) {
@@ -154,20 +236,23 @@ fn serve_connection<F>(
             Response::error(500)
         };
 
-        let keep_alive = head.keep_alive && !shutdown.load(Ordering::Relaxed);
-        let head_only = head.method == "HEAD";
-        let date = http_date(SystemTime::now());
-        if write_response(
-            &mut stream,
-            head.http_10,
-            head_only,
+        let keep_alive = head.keep_alive && !state.shutdown.load(Ordering::Relaxed);
+        let meta = ResponseMeta {
+            http_10: head.http_10,
+            head_only: head.method == "HEAD",
             keep_alive,
-            &date,
-            &response,
-        )
-        .is_err()
-        {
+            date: state.date_cache.current(),
+        };
+        if write_response_into(&mut stream, state.write_buf, &meta, &response).is_err() {
             return;
+        }
+        if pending.len() == total {
+            pending.clear();
+        } else {
+            pending.drain(..total);
+        }
+        if pending.capacity() > PENDING_SHRINK_THRESHOLD && pending.len() < PENDING_SHRINK_TO {
+            pending.shrink_to(PENDING_SHRINK_TO);
         }
         if !keep_alive {
             break 'connection;
@@ -178,15 +263,29 @@ fn serve_connection<F>(
 /// Returns `false` when the connection should be dropped: EOF, timeout, or
 /// any read error. Dropping (rather than answering `408`) is the documented
 /// experimental behaviour for slow or vanished clients.
-fn fill(stream: &mut TcpStream, pending: &mut Vec<u8>) -> bool {
-    let mut chunk = [0u8; READ_CHUNK];
-    match stream.read(&mut chunk) {
-        Ok(0) => false,
-        Ok(read) => {
-            pending.extend_from_slice(&chunk[..read]);
-            true
+fn fill(
+    stream: &mut TcpStream,
+    pending: &mut Vec<u8>,
+    chunk: &mut [u8; READ_CHUNK],
+    deadline: Instant,
+) -> bool {
+    loop {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            return false;
+        };
+        if remaining.is_zero() {
+            return false;
         }
-        Err(_) => false,
+        let _ = stream.set_read_timeout(Some(remaining));
+        match stream.read(chunk) {
+            Ok(0) => return false,
+            Ok(read) => {
+                pending.extend_from_slice(&chunk[..read]);
+                return true;
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return false,
+        }
     }
 }
 
@@ -200,7 +299,7 @@ fn status_for(error: ParseError) -> u16 {
 }
 
 fn valid_response(response: &Response) -> bool {
-    (100..=599).contains(&response.status)
+    (200..=599).contains(&response.status)
         && response
             .headers
             .iter()
@@ -234,10 +333,27 @@ pub fn write_response<W: Write>(
     date: &str,
     response: &Response,
 ) -> io::Result<()> {
-    let version = if http_10 { "HTTP/1.0" } else { "HTTP/1.1" };
+    let mut out = Vec::with_capacity(RESPONSE_HEAD_RESERVE + response.body.len());
+    let meta = ResponseMeta {
+        http_10,
+        head_only,
+        keep_alive,
+        date,
+    };
+    write_response_into(writer, &mut out, &meta, response)
+}
+
+fn write_response_into<W: Write>(
+    writer: &mut W,
+    out: &mut Vec<u8>,
+    meta: &ResponseMeta<'_>,
+    response: &Response,
+) -> io::Result<()> {
+    let version = if meta.http_10 { "HTTP/1.0" } else { "HTTP/1.1" };
     // one buffer, one write: a write per line would multiply syscall and
     // packet overhead on every response
-    let mut out = Vec::with_capacity(128 + response.body.len());
+    out.clear();
+    out.reserve(RESPONSE_HEAD_RESERVE + response.body.len());
     write!(
         out,
         "{version} {} {}\r\n",
@@ -246,6 +362,7 @@ pub fn write_response<W: Write>(
     )?;
     for (name, value) in &response.headers {
         if name.eq_ignore_ascii_case("content-length")
+            || name.eq_ignore_ascii_case("transfer-encoding")
             || name.eq_ignore_ascii_case("connection")
             || name.eq_ignore_ascii_case("date")
         {
@@ -253,17 +370,20 @@ pub fn write_response<W: Write>(
         }
         write!(out, "{name}: {value}\r\n")?;
     }
-    write!(out, "date: {date}\r\n")?;
-    // 1xx, 204 and 304 responses must not carry Content-Length (RFC 9110),
-    // and a handler body for them would corrupt the next keep-alive reply.
-    let bodyless =
+    write!(out, "date: {}\r\n", meta.date)?;
+    // 1xx, 204, 205 and 304 responses must not carry a body (RFC 9110);
+    // 205 Reset Content explicitly carries Content-Length: 0.
+    let omit_content_length =
         (100..200).contains(&response.status) || response.status == 204 || response.status == 304;
-    if !bodyless {
+    let bodyless = omit_content_length || response.status == 205;
+    if response.status == 205 {
+        write!(out, "content-length: 0\r\n")?;
+    } else if !omit_content_length {
         // A HEAD reply has no body bytes, so its Content-Length must describe
         // the GET representation (the PHP side suppresses the body but keeps
         // the length). Without a known length, omit the header rather than
         // send 0.
-        if head_only {
+        if meta.head_only {
             let known = response
                 .headers
                 .iter()
@@ -285,12 +405,16 @@ pub fn write_response<W: Write>(
     write!(
         out,
         "connection: {}\r\n\r\n",
-        if keep_alive { "keep-alive" } else { "close" }
+        if meta.keep_alive {
+            "keep-alive"
+        } else {
+            "close"
+        }
     )?;
-    if !head_only && !bodyless {
+    if !meta.head_only && !bodyless {
         out.extend_from_slice(&response.body);
     }
-    writer.write_all(&out)?;
+    writer.write_all(out)?;
     writer.flush()
 }
 
@@ -343,6 +467,7 @@ pub fn reason_phrase(status: u16) -> &'static str {
         201 => "Created",
         202 => "Accepted",
         204 => "No Content",
+        205 => "Reset Content",
         301 => "Moved Permanently",
         302 => "Found",
         304 => "Not Modified",
@@ -354,6 +479,7 @@ pub fn reason_phrase(status: u16) -> &'static str {
         408 => "Request Timeout",
         409 => "Conflict",
         413 => "Payload Too Large",
+        417 => "Expectation Failed",
         422 => "Unprocessable Content",
         431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
@@ -622,6 +748,44 @@ mod tests {
         assert!(
             failed.starts_with("HTTP/1.1 500 Internal Server Error\r\n"),
             "{failed}"
+        );
+
+        shutdown.store(true, Ordering::Relaxed);
+        handle.join().expect("server thread");
+    }
+
+    #[test]
+    fn strips_transfer_encoding_rejects_1xx_and_frames_205() {
+        assert!(!valid_response(&response(100, "")));
+        assert!(valid_response(&response(205, "")));
+
+        let mut value = response(205, "ignored");
+        value
+            .headers
+            .push(("Transfer-Encoding".to_string(), "chunked".to_string()));
+        let mut out = Vec::new();
+        write_response(&mut out, false, false, true, DATE, &value).expect("write");
+        let text = String::from_utf8(out).expect("utf8");
+        assert!(text.starts_with("HTTP/1.1 205 Reset Content\r\n"));
+        assert!(!text.to_ascii_lowercase().contains("transfer-encoding:"));
+        assert!(text.contains("content-length: 0\r\n"));
+        assert!(!text.contains("ignored"));
+    }
+
+    #[test]
+    fn unknown_expect_gets_417() {
+        let (port, shutdown, handle) = spawn_server(|_incoming| response(200, "ok"));
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        stream
+            .write_all(b"POST / HTTP/1.1\r\nHost: x\r\nExpect: bogus\r\nContent-Length: 1\r\n\r\n")
+            .expect("write");
+        let reply = read_response(&mut stream);
+        assert!(
+            reply.starts_with("HTTP/1.1 417 Expectation Failed\r\n"),
+            "{reply}"
         );
 
         shutdown.store(true, Ordering::Relaxed);

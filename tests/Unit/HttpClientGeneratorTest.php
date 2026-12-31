@@ -313,3 +313,84 @@ test('http client: TypeScript generator rejects unsupported path, header and que
         assertContains($location, $error->getMessage());
     }
 });
+
+test('http client: generated PHP client appends query parameters and serializes DTO arrays', function (): void {
+    $document = [
+        'openapi' => '3.1.0',
+        'paths' => [
+            '/items' => [
+                'post' => [
+                    'operationId' => 'createItems',
+                    'parameters' => [
+                        ['name' => 'q', 'in' => 'query', 'schema' => ['type' => 'string']],
+                        ['name' => 'tag', 'in' => 'query', 'schema' => ['type' => 'array', 'items' => ['type' => 'string']]],
+                    ],
+                    'requestBody' => [
+                        'required' => true,
+                        'content' => ['application/json' => [
+                            'schema' => ['type' => 'array', 'items' => ['$ref' => '#/components/schemas/Item']],
+                        ]],
+                    ],
+                    'responses' => ['200' => ['description' => 'ok']],
+                ],
+            ],
+        ],
+        'components' => ['schemas' => [
+            'Item' => [
+                'type' => 'object',
+                'required' => ['name'],
+                'properties' => ['name' => ['type' => 'string']],
+            ],
+        ]],
+    ];
+
+    $files = (new HttpClientGenerator())->generate($document, 'App\\HttpRegTest');
+    assertContains("str_contains(\$uri, '?') ? '&' : '?'", $files['ApiClient.php']);
+    assertContains('toArray()', $files['ApiClient.php']);
+    assertContains('private function send(', $files['ApiClient.php']);
+
+    $dir = tempDirectory('http-client-query-exec');
+    foreach ($files as $rel => $src) {
+        $path = $dir . '/' . $rel;
+        if (!is_dir(dirname($path))) {
+            mkdir(dirname($path), 0777, true);
+        }
+        file_put_contents($path, $src);
+    }
+    require_once $dir . '/HttpClientException.php';
+    require_once $dir . '/Dtos/Item.php';
+    require_once $dir . '/ApiClient.php';
+
+    $captured = [];
+    $client = new \App\HttpRegTest\ApiClient('https://api.test', static function (string $method, string $uri, array $headers, mixed $body) use (&$captured): array {
+        $captured = ['method' => $method, 'uri' => $uri, 'body' => $body];
+
+        return ['status' => 200, 'headers' => [], 'body' => null];
+    });
+    $client->createItems([new \App\HttpRegTest\Item('book')], 'hello world', ['a', 'b']);
+    assertSame('https://api.test/items?q=hello%20world&tag=a&tag=b', $captured['uri']);
+    assertSame([['name' => 'book']], $captured['body']);
+});
+
+test('http client: TypeScript generator handles empty schema and normalizes path slash', function (): void {
+    $document = [
+        'openapi' => '3.1.0',
+        'paths' => [
+            'ping' => [
+                'get' => [
+                    'operationId' => 'ping',
+                    'responses' => ['200' => [
+                        'content' => ['application/json' => ['schema' => ['$ref' => '#/components/schemas/AnyVal']]],
+                    ]],
+                ],
+            ],
+        ],
+        'components' => ['schemas' => [
+            'AnyVal' => [],
+        ]],
+    ];
+
+    $ts = (new TypeScriptHttpClientGenerator())->generate($document)['api.ts'];
+    assertContains('export type AnyVal = unknown;', $ts);
+    assertContains('"/ping"', $ts);
+});

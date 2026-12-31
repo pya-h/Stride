@@ -152,8 +152,12 @@ final readonly class JobCatalog
             if ($value === null) {
                 return null;
             }
+            $inner = $type['inner'] ?? null;
+            if (!is_array($inner)) {
+                throw new QueuePayloadException('Invalid compiled nullable payload type at ' . $path);
+            }
 
-            return $this->encodeValue($value, $type['inner'], $path);
+            return $this->encodeValue($value, $inner, $path);
         }
         if ($value === null) {
             throw new QueuePayloadException('Unexpected null at ' . $path);
@@ -164,7 +168,7 @@ final readonly class JobCatalog
             'float' => is_float($value) ? $value : throw self::typeError($path, 'float'),
             'string' => is_string($value) ? $value : throw self::typeError($path, 'string'),
             'bool' => is_bool($value) ? $value : throw self::typeError($path, 'bool'),
-            'json' => self::assertJsonValue($value, $path),
+            'json' => is_array($value) ? self::assertJsonValue($value, $path) : throw self::typeError($path, 'array'),
             'enum' => self::encodeEnum($value, $type, $path),
             'datetime' => self::encodeDateTime($value, $path),
             'dto' => $this->encodeDto($value, $type, $path),
@@ -180,8 +184,12 @@ final readonly class JobCatalog
             if ($value === null) {
                 return null;
             }
+            $inner = $type['inner'] ?? null;
+            if (!is_array($inner)) {
+                throw new QueuePayloadException('Invalid compiled nullable payload type at ' . $path);
+            }
 
-            return $this->decodeValue($value, $type['inner'], $path);
+            return $this->decodeValue($value, $inner, $path);
         }
         if ($value === null) {
             throw new QueuePayloadException('Unexpected null at ' . $path);
@@ -192,7 +200,7 @@ final readonly class JobCatalog
             'float' => is_float($value) || is_int($value) ? (float) $value : throw self::typeError($path, 'float'),
             'string' => is_string($value) ? $value : throw self::typeError($path, 'string'),
             'bool' => is_bool($value) ? $value : throw self::typeError($path, 'bool'),
-            'json' => self::assertJsonValue($value, $path),
+            'json' => is_array($value) ? self::assertJsonValue($value, $path) : throw self::typeError($path, 'array'),
             'enum' => self::decodeEnum($value, $type, $path),
             'datetime' => self::decodeDateTime($value, $path),
             'dto' => $this->decodeDto($value, $type, $path),
@@ -201,25 +209,27 @@ final readonly class JobCatalog
     }
 
     /** @param array<string, mixed> $type */
-    private function encodeDto(mixed $value, array $type, string $path): array
+    private function encodeDto(mixed $value, array $type, string $path): object
     {
         $class = $type['class'] ?? null;
-        if (!is_string($class) || !$value instanceof $class) {
+        $fields = $type['fields'] ?? null;
+        if (!is_string($class) || !$value instanceof $class || !is_array($fields)) {
             throw self::typeError($path, is_string($class) ? $class : 'object');
         }
 
-        return $this->encodeFields(get_object_vars($value), $type['fields'], $path);
+        return (object) $this->encodeFields(get_object_vars($value), $fields, $path);
     }
 
     /** @param array<string, mixed> $type */
     private function decodeDto(mixed $value, array $type, string $path): object
     {
         $class = $type['class'] ?? null;
-        if (!is_string($class) || !is_array($value) || !class_exists($class)) {
+        $fields = $type['fields'] ?? null;
+        if (!is_string($class) || !is_array($value) || !is_array($fields) || !class_exists($class)) {
             throw new QueuePayloadException('Invalid DTO payload at ' . $path);
         }
 
-        $arguments = $this->decodeFields($value, $type['fields'], $path);
+        $arguments = $this->decodeFields($value, $fields, $path);
         return new $class(...$arguments);
     }
 
@@ -278,7 +288,15 @@ final readonly class JobCatalog
         }
 
         try {
-            return (new DateTimeImmutable($value['value']))->setTimezone(new DateTimeZone($value['timezone']));
+            $parsed = DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s.uP', $value['value']);
+            $errors = DateTimeImmutable::getLastErrors();
+            if ($parsed === false || ($errors !== false && ($errors['warning_count'] > 0 || $errors['error_count'] > 0))) {
+                throw new QueuePayloadException('Invalid datetime value at ' . $path . ': ' . $value['value']);
+            }
+
+            return $parsed->setTimezone(new DateTimeZone($value['timezone']));
+        } catch (QueuePayloadException $error) {
+            throw $error;
         } catch (\Exception $error) {
             throw new QueuePayloadException('Invalid datetime value at ' . $path . ': ' . $error->getMessage(), 0, $error);
         }
@@ -294,9 +312,6 @@ final readonly class JobCatalog
         }
         if (is_array($value)) {
             foreach ($value as $key => $item) {
-                if (!is_int($key) && !is_string($key)) {
-                    throw new QueuePayloadException('Invalid array key in JSON payload at ' . $path);
-                }
                 self::assertJsonValue($item, $path . '[' . (string) $key . ']', $depth + 1);
             }
 
@@ -315,11 +330,7 @@ final readonly class JobCatalog
      */
     private static function assertSameKeys(array $values, array $fields, string $path): void
     {
-        $actual = array_keys($values);
-        $expected = array_keys($fields);
-        sort($actual);
-        sort($expected);
-        if ($actual !== $expected) {
+        if (count($values) !== count($fields) || array_diff_key($values, $fields) !== []) {
             throw new QueuePayloadException('Payload fields do not match the compiled contract at ' . $path);
         }
     }

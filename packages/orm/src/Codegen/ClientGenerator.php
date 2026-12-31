@@ -235,12 +235,13 @@ final class ClientGenerator implements Generator
             $entity = (string) $entry['entity'];
             $table = (string) $entry['table'];
             foreach (array_unique([$table, MetadataFactory::snake(self::shortName($entity))]) as $name) {
+                $lower = strtolower($name);
                 if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $name) !== 1
-                    || isset($seen[$name])
-                    || isset($reserved[strtolower($name)])) {
+                    || isset($seen[$lower])
+                    || isset($reserved[$lower])) {
                     continue;
                 }
-                $seen[$name] = true;
+                $seen[$lower] = true;
                 $accessors[] = ['name' => $name, 'entity' => $entity];
             }
         }

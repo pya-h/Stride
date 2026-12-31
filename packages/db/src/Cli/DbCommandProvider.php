@@ -170,9 +170,9 @@ final class DbCommandProvider implements CommandProvider
             return 1;
         }
 
-        $now = gmdate('Ymd_His');
-        $file = $this->uniquePath($dir, $now . '_' . $slug . '.php');
-        $class = self::migrationClassName($slug, $file);
+        $timestamp = gmdate('Ymd_His');
+        [$file, $dedupSuffix] = $this->uniquePath($dir, $timestamp . '_' . $slug . '.php');
+        $class = self::migrationClassName($slug, str_replace('_', '', $timestamp), $dedupSuffix);
         $template = $this->phpTemplate($class);
         if (file_put_contents($file, $template) === false) {
             fwrite(STDERR, 'error: cannot write ' . $file . "\n");
@@ -199,7 +199,7 @@ final class DbCommandProvider implements CommandProvider
             return 1;
         }
 
-        $file = $this->uniquePath($dir, gmdate('Ymd_His') . '_' . $slug . '.sql');
+        [$file] = $this->uniquePath($dir, gmdate('Ymd_His') . '_' . $slug . '.sql');
         $template = "-- migrate:up\n-- Name: {$slug}\n-- migrate:down\n";
         if (file_put_contents($file, $template) === false) {
             fwrite(STDERR, 'error: cannot write ' . $file . "\n");
@@ -234,26 +234,24 @@ final class DbCommandProvider implements CommandProvider
         return implode('', array_map(static fn (string $part): string => ucfirst($part), $parts));
     }
 
-    private static function migrationClassName(string $slug, string $file): string
+    private static function migrationClassName(string $slug, string $timestamp, ?int $dedupSuffix): string
     {
         $base = self::pascalCase($slug);
         if ($base === '' || ctype_digit($base[0])) {
             $base = 'Migration' . $base;
         }
-        $suffix = '';
-        if (preg_match('/_(\d+)\.php$/', $file, $matches) === 1) {
-            $suffix = '_' . $matches[1];
-        }
+        $suffix = $dedupSuffix === null ? '' : '_' . $dedupSuffix;
 
-        return $base . gmdate('YmdHis') . $suffix;
+        return $base . $timestamp . $suffix;
     }
 
-    private function uniquePath(string $dir, string $filename): string
+    /** @return array{0: string, 1: ?int} */
+    private function uniquePath(string $dir, string $filename): array
     {
         // Never overwrite an existing migration (two makes in one second).
         $path = $dir . '/' . $filename;
         if (!is_file($path)) {
-            return $path;
+            return [$path, null];
         }
         $stem = (string) preg_replace('/\.[^.]+$/', '', $filename);
         $extension = (string) substr($filename, (int) strrpos($filename, '.'));
@@ -262,7 +260,7 @@ final class DbCommandProvider implements CommandProvider
             $suffix++;
         }
 
-        return $dir . '/' . $stem . '_' . $suffix . $extension;
+        return [$dir . '/' . $stem . '_' . $suffix . $extension, $suffix];
     }
 
     private function phpTemplate(string $class): string

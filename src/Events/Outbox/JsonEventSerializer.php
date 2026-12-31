@@ -58,7 +58,11 @@ final readonly class JsonEventSerializer implements EventSerializer
                 if (!is_string($property) || !$reflection->hasProperty($property)) {
                     throw new \InvalidArgumentException('Unknown outbox event property: ' . (string) $property);
                 }
-                $reflection->getProperty($property)->setValue($event, $value);
+                $prop = $reflection->getProperty($property);
+                if (!$prop->isPublic() || $prop->isStatic()) {
+                    throw new \InvalidArgumentException('Outbox event property must be public and non-static: ' . $property);
+                }
+                $prop->setValue($event, $value);
             }
 
             return $event;

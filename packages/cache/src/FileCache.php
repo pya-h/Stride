@@ -6,7 +6,13 @@ namespace Stride\Cache;
 
 final class FileCache implements Cache
 {
+    private const MAX_DEPTH = 64;
+
+    private const STALE_TEMP_TTL_SECONDS = 60;
+
     private readonly string $directory;
+
+    private static int $tempSequence = 0;
 
     public function __construct(string $directory)
     {
@@ -19,10 +25,6 @@ final class FileCache implements Cache
     public function get(string $key, mixed $default = null): mixed
     {
         $file = $this->file($key);
-        if (!is_file($file)) {
-            return $default;
-        }
-
         $data = @file_get_contents($file);
         if ($data === false) {
             return $default;
@@ -41,7 +43,9 @@ final class FileCache implements Cache
 
             return $default;
         }
-        if (self::containsIncompleteClass($entry['value'])) {
+        if ((str_contains($data, 'O:') || str_contains($data, 'C:')) && self::containsIncompleteClass($entry['value'])) {
+            @unlink($file);
+
             return $default;
         }
 
@@ -71,7 +75,7 @@ final class FileCache implements Cache
             'expires' => $expires,
         ]);
         $file = $this->file($key);
-        $temp = $file . '.' . getmypid() . '.' . bin2hex(random_bytes(4)) . '.tmp';
+        $temp = $file . '.' . (getmypid() ?: 0) . '.' . (++self::$tempSequence) . '.tmp';
 
         if (file_put_contents($temp, $data) !== strlen($data)) {
             @unlink($temp);
@@ -89,21 +93,12 @@ final class FileCache implements Cache
 
     public function delete(string $key): bool
     {
-        $file = $this->file($key);
-        if (!is_file($file)) {
-            return false;
-        }
-
-        return unlink($file);
+        return @unlink($this->file($key));
     }
 
     public function has(string $key): bool
     {
         $file = $this->file($key);
-        if (!is_file($file)) {
-            return false;
-        }
-
         $data = @file_get_contents($file);
         if ($data === false) {
             return false;
@@ -120,7 +115,9 @@ final class FileCache implements Cache
 
             return false;
         }
-        if (self::containsIncompleteClass($entry['value'])) {
+        if ((str_contains($data, 'O:') || str_contains($data, 'C:')) && self::containsIncompleteClass($entry['value'])) {
+            @unlink($file);
+
             return false;
         }
 
@@ -130,11 +127,20 @@ final class FileCache implements Cache
     public function clear(): bool
     {
         $ok = true;
+        $staleBefore = time() - self::STALE_TEMP_TTL_SECONDS;
         foreach (new \DirectoryIterator($this->directory) as $item) {
-            if ($item->isFile() && (str_ends_with($item->getFilename(), '.cache') || str_ends_with($item->getFilename(), '.tmp'))) {
-                if (!@unlink($item->getPathname())) {
-                    $ok = false;
-                }
+            if (!$item->isFile()) {
+                continue;
+            }
+            $name = $item->getFilename();
+            $isCache = str_ends_with($name, '.cache');
+            $isStaleTemp = str_ends_with($name, '.tmp') && $item->getMTime() < $staleBefore;
+            if (!$isCache && !$isStaleTemp) {
+                continue;
+            }
+            $path = $item->getPathname();
+            if (!@unlink($path) && is_file($path)) {
+                $ok = false;
             }
         }
 
@@ -146,14 +152,17 @@ final class FileCache implements Cache
         return $this->directory . '/' . md5($key) . '.cache';
     }
 
-    private static function containsIncompleteClass(mixed $value): bool
+    private static function containsIncompleteClass(mixed $value, int $depth = 0): bool
     {
+        if ($depth > self::MAX_DEPTH) {
+            return false;
+        }
         if ($value instanceof \__PHP_Incomplete_Class) {
             return true;
         }
         if (is_array($value)) {
             foreach ($value as $item) {
-                if (self::containsIncompleteClass($item)) {
+                if (self::containsIncompleteClass($item, $depth + 1)) {
                     return true;
                 }
             }
@@ -162,11 +171,14 @@ final class FileCache implements Cache
         return false;
     }
 
-    private static function isStorable(mixed $value): bool
+    private static function isStorable(mixed $value, int $depth = 0): bool
     {
+        if ($depth > self::MAX_DEPTH) {
+            return false;
+        }
         if (is_array($value)) {
             foreach ($value as $item) {
-                if (!self::isStorable($item)) {
+                if (!self::isStorable($item, $depth + 1)) {
                     return false;
                 }
             }
