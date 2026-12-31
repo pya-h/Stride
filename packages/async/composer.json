@@ -1,0 +1,28 @@
+{
+    "name": "stride/async",
+    "description": "Option B coroutine runtime, structured concurrency, pooled I/O and thread pools for the Stride framework",
+    "type": "library",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "stride/framework": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Stride\\Async\\Swoole\\": "src/Swoole/",
+            "Stride\\Async\\Concurrency\\": "src/Concurrency/",
+            "Stride\\Async\\Pool\\": "src/Pool/",
+            "Stride\\Async\\Db\\": "src/Db/",
+            "Stride\\Async\\Cache\\": "src/Cache/",
+            "Stride\\Async\\Http\\": "src/Http/",
+            "Stride\\Async\\Threads\\": "src/Threads/"
+        }
+    },
+    "suggest": {
+        "ext-swoole": "Coroutine runtime, non-blocking socket hooks and HTTP server",
+        "ext-openswoole": "Alternative coroutine runtime compatible with stride/async",
+        "ext-parallel": "True PHP OS thread pool (requires a ZTS PHP build)",
+        "stride/db": "Pooled PDO database support",
+        "stride/cache": "Pooled Redis cache support"
+    }
+}

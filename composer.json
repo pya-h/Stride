@@ -43,6 +43,13 @@
             "Stride\\Log\\": "packages/log/src/",
             "Stride\\Orm\\": "packages/orm/src/",
             "Stride\\Queue\\": "packages/queue/src/",
+            "Stride\\Async\\Swoole\\": "packages/async/src/Swoole/",
+            "Stride\\Async\\Concurrency\\": "packages/async/src/Concurrency/",
+            "Stride\\Async\\Pool\\": "packages/async/src/Pool/",
+            "Stride\\Async\\Db\\": "packages/async/src/Db/",
+            "Stride\\Async\\Cache\\": "packages/async/src/Cache/",
+            "Stride\\Async\\Http\\": "packages/async/src/Http/",
+            "Stride\\Async\\Threads\\": "packages/async/src/Threads/",
             "Example\\Orm\\": "examples/orm/app/",
             "Example\\Queue\\": "examples/queue/app/"
         }
@@ -70,6 +77,7 @@
         "stride/orm": "Small ORM with entities, typed repositories and a generated client (optional package: packages/orm)",
         "stride/http-client": "Typed PHP clients generated from OpenAPI documents (optional package: packages/http-client)",
         "stride/contract-first": "Generate and verify Stride applications from OpenAPI contracts (optional package: packages/contract-first)",
-        "stride/queue": "Typed jobs, compile-time payload contracts and queue workers (optional package: packages/queue)"
+        "stride/queue": "Typed jobs, compile-time payload contracts and queue workers (optional package: packages/queue)",
+        "stride/async": "Coroutine runtime, structured concurrency, pooled I/O and thread pools (optional package: packages/async)"
     }
 }
