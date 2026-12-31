@@ -26,7 +26,7 @@ use Stride\Version\Version;
 use Throwable;
 
 /**
- * @phpstan-type CliOptions array{command: ?string, argument: ?string, root: ?string, check: bool, json: bool, boot: bool, force: bool, incremental: bool, once: bool, engine: ?string, host: string, port: int, workers: int, output: ?string, path: ?string, array: bool, openapi: ?string, namespace: ?string, target: ?string, mode: ?string, queue: string, sleep: int, max_jobs: ?int, lease: int, error: ?string}
+ * @phpstan-type CliOptions array{command: ?string, argument: ?string, root: ?string, check: bool, json: bool, boot: bool, force: bool, incremental: bool, once: bool, engine: ?string, runtime: ?string, host: string, port: int, workers: int, task_workers: ?int, max_coroutines: ?int, max_requests: ?int, output: ?string, path: ?string, array: bool, openapi: ?string, namespace: ?string, target: ?string, mode: ?string, queue: string, sleep: int, max_jobs: ?int, lease: int, error: ?string}
  */
 final class Console
 {
@@ -140,9 +140,13 @@ final class Console
             'incremental' => false,
             'once' => false,
             'engine' => null,
+            'runtime' => null,
             'host' => '127.0.0.1',
             'port' => 8080,
             'workers' => 1,
+            'task_workers' => null,
+            'max_coroutines' => null,
+            'max_requests' => null,
             'output' => null,
             'path' => null,
             'array' => false,
@@ -192,7 +196,7 @@ final class Console
                 $result['command'] = 'help';
                 continue;
             }
-            if ($arg === '--root' || $arg === '--engine' || $arg === '--host' || $arg === '--port' || $arg === '--workers' || $arg === '--output' || $arg === '--out' || $arg === '--path' || $arg === '--openapi' || $arg === '--namespace' || $arg === '--target' || $arg === '--mode' || $arg === '--queue' || $arg === '--sleep' || $arg === '--max-jobs' || $arg === '--lease') {
+            if ($arg === '--root' || $arg === '--engine' || $arg === '--runtime' || $arg === '--host' || $arg === '--port' || $arg === '--workers' || $arg === '--task-workers' || $arg === '--max-coroutines' || $arg === '--max-requests' || $arg === '--output' || $arg === '--out' || $arg === '--path' || $arg === '--openapi' || $arg === '--namespace' || $arg === '--target' || $arg === '--mode' || $arg === '--queue' || $arg === '--sleep' || $arg === '--max-jobs' || $arg === '--lease') {
                 if (!isset($args[$i + 1])) {
                     $result['error'] = $arg . ' needs a value';
 
@@ -234,6 +238,18 @@ final class Console
         if ($result['workers'] < 1) {
             $result['error'] = 'workers must be at least 1';
         }
+        if ($result['task_workers'] !== null && $result['task_workers'] < 0) {
+            $result['error'] = 'task-workers must be zero or greater';
+        }
+        if ($result['max_coroutines'] !== null && $result['max_coroutines'] < 1) {
+            $result['error'] = 'max-coroutines must be at least 1';
+        }
+        if ($result['max_requests'] !== null && $result['max_requests'] < 0) {
+            $result['error'] = 'max-requests must be zero or greater';
+        }
+        if ($result['runtime'] !== null && !in_array($result['runtime'], \Stride\Server\ServerRuntimes::VALID_NAMES, true)) {
+            $result['error'] = '--runtime must be one of: ' . implode(', ', \Stride\Server\ServerRuntimes::VALID_NAMES);
+        }
         if ($result['sleep'] < 1) {
             $result['error'] = 'sleep must be at least 1 second';
         }
@@ -257,6 +273,9 @@ final class Console
             case 'engine':
                 $result['engine'] = $value;
                 break;
+            case 'runtime':
+                $result['runtime'] = strtolower($value);
+                break;
             case 'host':
                 $result['host'] = $value;
                 break;
@@ -265,6 +284,15 @@ final class Console
                 break;
             case 'workers':
                 $result['workers'] = (int) $value;
+                break;
+            case 'task-workers':
+                $result['task_workers'] = (int) $value;
+                break;
+            case 'max-coroutines':
+                $result['max_coroutines'] = (int) $value;
+                break;
+            case 'max-requests':
+                $result['max_requests'] = (int) $value;
                 break;
             case 'output':
                 $result['output'] = $value;
@@ -1411,10 +1439,31 @@ final class Console
         $host = (string) $options['host'];
         $port = (int) $options['port'];
         $workers = (int) $options['workers'];
-        echo 'stride worker (experimental) http://' . $host . ':' . $port . ' workers=' . $workers . " (Ctrl-C to stop)\n";
+        $requestedRuntime = is_string($options['runtime'] ?? null) ? $options['runtime'] : null;
 
         try {
-            Application::create($module, root: $root)->serve(host: $host, port: $port, workers: $workers);
+            $app = Application::create($module, root: $root);
+            $serverOptions = \Stride\Server\ServerOptions::fromConfig(
+                $app->config(),
+                host: $host,
+                port: $port,
+                workers: $workers,
+                taskWorkers: is_int($options['task_workers'] ?? null) ? $options['task_workers'] : null,
+                maxCoroutines: is_int($options['max_coroutines'] ?? null) ? $options['max_coroutines'] : null,
+                maxRequests: is_int($options['max_requests'] ?? null) ? $options['max_requests'] : null,
+            );
+            $configuredRuntime = $app->config()->get('server.runtime', $app->config()->get('async.runtime', 'auto'));
+            $runtimeName = $requestedRuntime ?? (is_string($configuredRuntime) ? $configuredRuntime : 'auto');
+            $runtime = \Stride\Server\ServerRuntimes::resolve($runtimeName);
+            echo 'stride serve runtime=' . $runtime->name() . ' http://' . $host . ':' . $port . ' workers=' . $workers . " (Ctrl-C to stop)\n";
+
+            $app->serve(
+                host: $host,
+                port: $port,
+                workers: $workers,
+                runtime: $runtime,
+                options: $serverOptions,
+            );
         } catch (Throwable $error) {
             fwrite(STDERR, 'error: ' . $error->getMessage() . "\n");
 
@@ -1954,7 +2003,7 @@ final class Console
           why <class>       Explain registration, injection sites and boot position
           new <dir>         Scaffold a project from the bundled skeleton
           dev               Build and serve with php -S, rebuilding on change
-          serve             Serve with the experimental native worker (needs the stride extension)
+          serve             Serve with a long-running runtime (auto, native, swoole or fiber)
           schedule:work     Run compiled #[Every] methods in a dedicated CLI worker
           openapi           Emit a deterministic OpenAPI 3.1 document from the graph
           env:gen           Generate typed env accessors from .env
@@ -1990,6 +2039,10 @@ final class Console
           --host <host>     With dev/serve: listen host (default: 127.0.0.1)
           --port <port>     With dev/serve: listen port (default: 8080)
           --workers <n>     With serve: worker processes (default: 1)
+          --runtime <name>  With serve: auto, native, swoole or fiber (default: auto)
+          --task-workers <n> With serve: offload task worker count (default: 0)
+          --max-coroutines <n> With serve: max concurrent coroutines (default: 10000)
+          --max-requests <n> With serve: recycle worker after n requests (0 = unlimited)
           --output <file>   With openapi: write to file instead of stdout
           --path <file>     With env:gen: env file (default: .env)
           --out <file>      With env:gen: output file (default: config/env.php; - for stdout)
