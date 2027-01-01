@@ -1,0 +1,54 @@
+{
+    "date": "2027-01-01",
+    "options": {
+        "concurrency": 32,
+        "total": 100000,
+        "out": "bench/results/2027-01-01-soak"
+    },
+    "environment": {
+        "php_version": "8.4.28",
+        "php_zts": false,
+        "swoole_version": "6.3.3"
+    },
+    "total": 100000,
+    "counts": {
+        "health": 5000,
+        "read": 15000,
+        "write": 15000,
+        "tx": 15000,
+        "cache": 10000,
+        "error": 5000,
+        "sim": 25000,
+        "context": 3000,
+        "timeout": 4000,
+        "sse": 3000
+    },
+    "pool_probe": {
+        "contextBleed": false,
+        "dbClass": "Stride\\Async\\Db\\PooledPdoDatabase",
+        "cacheClass": "Stride\\Async\\Cache\\PooledRedisCache",
+        "db": {
+            "active": 0,
+            "idle": 16,
+            "waiters": 0,
+            "created": 16,
+            "discarded": 0,
+            "max": 16
+        },
+        "cache": {
+            "active": 0,
+            "idle": 10,
+            "waiters": 0,
+            "created": 10,
+            "discarded": 0,
+            "max": 16
+        },
+        "coroutineNum": 1
+    },
+    "pss_ready_kib": 18881,
+    "pss_warm_kib": 25717,
+    "pss_peak_kib": 29487,
+    "pss_after_kib": 29447,
+    "pss_growth_limit_kib": 4096,
+    "failures": []
+}

@@ -9,6 +9,8 @@
 
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
+#[cfg(unix)]
+use std::os::fd::{AsRawFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -17,10 +19,16 @@ use crate::{Limits, ParseError, RequestHead, decode_chunked, parse_head};
 const READ_CHUNK: usize = 8192;
 const INITIAL_WRITE_BUF: usize = 4096;
 const RESPONSE_HEAD_RESERVE: usize = 128;
+#[cfg(not(unix))]
 const ACCEPT_POLL: Duration = Duration::from_millis(2);
 const PENDING_SHRINK_THRESHOLD: usize = 65_536;
 const PENDING_SHRINK_TO: usize = 8_192;
 const RSS_CHECK_INTERVAL: Duration = Duration::from_millis(50);
+const POLL_MAX_TIMEOUT_MS: i32 = 50;
+const READ_BUDGET_PER_EVENT: usize = 65_536;
+const STREAM_PUMPS_PER_ADVANCE: usize = 16;
+#[cfg(unix)]
+const DRAIN_IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 
 struct RssMonitor {
     max_bytes: u64,
@@ -78,6 +86,7 @@ pub fn current_rss_bytes() -> Option<u64> {
     }
 }
 
+#[cfg(not(unix))]
 struct ConnectionState<'a> {
     limits: &'a Limits,
     timeouts: &'a Timeouts,
@@ -168,6 +177,28 @@ pub struct Incoming<'a> {
     pub remote_addr: std::net::SocketAddr,
 }
 
+/// What a streaming response producer yields on each pull.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamStep {
+    Chunk(Vec<u8>),
+    End,
+    Failed,
+}
+
+/// A response whose body is produced incrementally on the worker thread.
+pub struct StreamingResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub next: Box<dyn FnMut() -> StreamStep>,
+}
+
+/// Result of invoking the request handler: either a fully buffered response or
+/// a lazy streaming response.
+pub enum HandlerResponse {
+    Buffered(Response),
+    Stream(StreamingResponse),
+}
+
 /// Runs the accept loop until `shutdown` is set. Each accepted connection is
 /// served to completion (or timeout) before the next accept, which is what
 /// keeps the PHP handler on one thread.
@@ -221,6 +252,775 @@ pub fn serve_with_recycle_limits<F>(
 ) where
     F: FnMut(&Incoming<'_>) -> Response,
 {
+    serve_streaming(
+        listener,
+        limits,
+        timeouts,
+        shutdown,
+        max_requests,
+        max_rss_bytes,
+        |incoming| HandlerResponse::Buffered(handler(incoming)),
+    );
+}
+
+/// Like [`serve_with_recycle_limits`], but the handler may also return a lazy
+/// streaming response whose chunks are written directly to the socket with
+/// chunked transfer framing (or close-delimited framing for HTTP/1.0).
+pub fn serve_streaming<F>(
+    listener: TcpListener,
+    limits: &Limits,
+    timeouts: &Timeouts,
+    shutdown: &AtomicBool,
+    max_requests: usize,
+    max_rss_bytes: u64,
+    handler: F,
+) where
+    F: FnMut(&Incoming<'_>) -> HandlerResponse,
+{
+    #[cfg(unix)]
+    {
+        serve_multiplexed(
+            listener,
+            limits,
+            timeouts,
+            shutdown,
+            max_requests,
+            max_rss_bytes,
+            handler,
+        );
+    }
+    #[cfg(not(unix))]
+    {
+        let mut handler = handler;
+        serve_blocking(
+            listener,
+            limits,
+            timeouts,
+            shutdown,
+            max_requests,
+            max_rss_bytes,
+            move |incoming| match handler(incoming) {
+                HandlerResponse::Buffered(response) => response,
+                HandlerResponse::Stream(mut stream) => {
+                    let mut body = Vec::new();
+                    loop {
+                        match (stream.next)() {
+                            StreamStep::Chunk(chunk) => body.extend_from_slice(&chunk),
+                            StreamStep::End | StreamStep::Failed => break,
+                        }
+                    }
+                    Response {
+                        status: stream.status,
+                        headers: stream.headers,
+                        body,
+                    }
+                }
+            },
+        );
+    }
+}
+
+#[cfg(unix)]
+struct PendingHead {
+    head: RequestHead,
+    head_len: usize,
+}
+
+#[cfg(unix)]
+struct ActiveStream {
+    next: Box<dyn FnMut() -> StreamStep>,
+    http_10: bool,
+    keep_alive: bool,
+}
+
+#[cfg(unix)]
+struct Connection {
+    socket: TcpStream,
+    remote_addr: std::net::SocketAddr,
+    pending: Vec<u8>,
+    out: Vec<u8>,
+    out_pos: usize,
+    head: Option<PendingHead>,
+    interim_sent: bool,
+    response_queued: bool,
+    closing_after_write: bool,
+    close_after_stream: bool,
+    force_close: bool,
+    eof: bool,
+    closed: bool,
+    read_deadline: Instant,
+    write_deadline: Option<Instant>,
+    stream: Option<ActiveStream>,
+}
+
+#[cfg(unix)]
+impl Connection {
+    fn new(
+        stream: TcpStream,
+        remote_addr: std::net::SocketAddr,
+        now: Instant,
+        timeouts: &Timeouts,
+    ) -> Self {
+        Self {
+            socket: stream,
+            remote_addr,
+            pending: Vec::with_capacity(READ_CHUNK),
+            out: Vec::with_capacity(INITIAL_WRITE_BUF),
+            out_pos: 0,
+            head: None,
+            interim_sent: false,
+            response_queued: false,
+            closing_after_write: false,
+            close_after_stream: false,
+            force_close: false,
+            eof: false,
+            closed: false,
+            read_deadline: now + timeouts.read,
+            write_deadline: None,
+            stream: None,
+        }
+    }
+
+    fn can_read(&self) -> bool {
+        !self.closed && !self.eof && !self.response_queued
+    }
+
+    fn has_output(&self) -> bool {
+        self.out_pos < self.out.len()
+    }
+}
+
+#[cfg(unix)]
+struct Multiplexer<'a, F> {
+    limits: Limits,
+    timeouts: Timeouts,
+    shutdown: &'a AtomicBool,
+    handler: F,
+    date_cache: DateCache,
+    scratch: Vec<u8>,
+    served_requests: usize,
+    max_requests: usize,
+    rss: RssMonitor,
+    draining: bool,
+    drain_deadline: Option<Instant>,
+    recycle_requested: bool,
+}
+
+#[cfg(unix)]
+fn read_connection(conn: &mut Connection, chunk: &mut [u8; READ_CHUNK]) {
+    let mut budget = READ_BUDGET_PER_EVENT;
+    while budget > 0 && conn.can_read() {
+        let limit = budget.min(READ_CHUNK);
+        match conn.socket.read(&mut chunk[..limit]) {
+            Ok(0) => {
+                conn.eof = true;
+                break;
+            }
+            Ok(read) => {
+                conn.pending.extend_from_slice(&chunk[..read]);
+                budget = budget.saturating_sub(read);
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+            Err(_) => {
+                conn.closed = true;
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn flush_connection(conn: &mut Connection, timeouts: &Timeouts, now: Instant) -> bool {
+    while conn.has_output() {
+        match conn.socket.write(&conn.out[conn.out_pos..]) {
+            Ok(0) => return true,
+            Ok(written) => {
+                conn.out_pos += written;
+                if !conn.has_output() {
+                    conn.out.clear();
+                    conn.out_pos = 0;
+                    conn.write_deadline = None;
+                } else {
+                    conn.write_deadline = Some(now + timeouts.write);
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                if conn.write_deadline.is_none() {
+                    conn.write_deadline = Some(now + timeouts.write);
+                }
+                return false;
+            }
+            Err(_) => return true,
+        }
+    }
+    false
+}
+
+#[cfg(unix)]
+impl<F> Multiplexer<'_, F>
+where
+    F: FnMut(&Incoming<'_>) -> HandlerResponse,
+{
+    fn queue_error(&mut self, conn: &mut Connection, status: u16, now: Instant) {
+        let date = self.date_cache.current().to_string();
+        let meta = ResponseMeta {
+            http_10: false,
+            head_only: false,
+            keep_alive: false,
+            date: &date,
+        };
+        let _ = write_response_into(
+            &mut conn.out,
+            &mut self.scratch,
+            &meta,
+            &Response::error(status),
+        );
+        conn.head = None;
+        conn.pending.clear();
+        conn.interim_sent = false;
+        conn.response_queued = true;
+        conn.closing_after_write = true;
+        conn.write_deadline = Some(now + self.timeouts.write);
+    }
+
+    fn pump_stream(&mut self, conn: &mut Connection, now: Instant) -> bool {
+        let Some(mut stream) = conn.stream.take() else {
+            return false;
+        };
+        for _ in 0..STREAM_PUMPS_PER_ADVANCE {
+            match (stream.next)() {
+                StreamStep::Chunk(chunk) => {
+                    if chunk.is_empty() {
+                        continue;
+                    }
+                    if stream.http_10 {
+                        conn.out.extend_from_slice(&chunk);
+                    } else {
+                        let _ = write!(conn.out, "{:x}\r\n", chunk.len());
+                        conn.out.extend_from_slice(&chunk);
+                        conn.out.extend_from_slice(b"\r\n");
+                    }
+                    conn.write_deadline = Some(now + self.timeouts.write);
+                    conn.stream = Some(stream);
+                    return false;
+                }
+                StreamStep::End => {
+                    if !stream.http_10 {
+                        conn.out.extend_from_slice(b"0\r\n\r\n");
+                    }
+                    let close = !stream.keep_alive || conn.close_after_stream;
+                    conn.closing_after_write = close;
+                    if conn.has_output() {
+                        conn.write_deadline = Some(now + self.timeouts.write);
+                    } else if close {
+                        conn.closed = true;
+                        return true;
+                    } else {
+                        conn.response_queued = false;
+                        conn.read_deadline = now + self.timeouts.read;
+                    }
+                    return false;
+                }
+                StreamStep::Failed => {
+                    conn.closed = true;
+                    return true;
+                }
+            }
+        }
+        conn.stream = Some(stream);
+        false
+    }
+
+    fn advance(&mut self, conn: &mut Connection, now: Instant) -> bool {
+        if conn.closed {
+            return true;
+        }
+
+        if conn.response_queued && conn.stream.is_none() && !conn.has_output() {
+            conn.response_queued = false;
+            if conn.closing_after_write {
+                return true;
+            }
+            conn.read_deadline = now + self.timeouts.read;
+        }
+
+        if conn.has_output() && conn.write_deadline.is_some_and(|deadline| now >= deadline) {
+            return true;
+        }
+        if conn.stream.is_none() && !conn.response_queued && now >= conn.read_deadline {
+            return true;
+        }
+        if self.draining
+            && conn.stream.is_none()
+            && !conn.response_queued
+            && conn.head.is_none()
+            && conn.pending.is_empty()
+            && self.drain_deadline.is_some_and(|deadline| now >= deadline)
+        {
+            return true;
+        }
+
+        if conn.stream.is_some() && !conn.has_output() {
+            if self.pump_stream(conn, now) {
+                return true;
+            }
+            if conn.stream.is_some() || conn.response_queued || conn.has_output() {
+                return false;
+            }
+        }
+        if conn.response_queued {
+            return false;
+        }
+
+        if conn.head.is_none() {
+            match parse_head(&conn.pending, &self.limits) {
+                Ok(Some((head, head_len))) => {
+                    if head.has_unsupported_expect() {
+                        self.queue_error(conn, 417, now);
+                        return false;
+                    }
+                    let fixed_total = if head.chunked {
+                        None
+                    } else {
+                        match head_len.checked_add(head.content_length) {
+                            Some(total) => Some(total),
+                            None => {
+                                self.queue_error(conn, 400, now);
+                                return false;
+                            }
+                        }
+                    };
+                    let expect_continue = head.expects_continue();
+                    let need_continue = if head.chunked {
+                        matches!(
+                            decode_chunked(&conn.pending[head_len..], self.limits.max_body_bytes),
+                            Ok(None)
+                        )
+                    } else {
+                        head.content_length > 0
+                            && fixed_total.is_some_and(|total| conn.pending.len() < total)
+                    };
+                    conn.head = Some(PendingHead { head, head_len });
+                    if expect_continue && need_continue && !conn.interim_sent {
+                        conn.out.extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n");
+                        conn.interim_sent = true;
+                        if conn.write_deadline.is_none() {
+                            conn.write_deadline = Some(now + self.timeouts.write);
+                        }
+                    }
+                }
+                Ok(None) => {
+                    return conn.eof;
+                }
+                Err(error) => {
+                    self.queue_error(conn, status_for(error), now);
+                    return false;
+                }
+            }
+        }
+
+        let Some(pending_head) = conn.head.as_ref() else {
+            return false;
+        };
+        let head_len = pending_head.head_len;
+        let mut chunked_body: Option<(Vec<u8>, usize)> = None;
+        let total = if pending_head.head.chunked {
+            match decode_chunked(&conn.pending[head_len..], self.limits.max_body_bytes) {
+                Ok(Some((body, consumed))) => {
+                    let Some(total) = head_len.checked_add(consumed) else {
+                        self.queue_error(conn, 400, now);
+                        return false;
+                    };
+                    chunked_body = Some((body, total));
+                    total
+                }
+                Ok(None) => return conn.eof,
+                Err(error) => {
+                    self.queue_error(conn, status_for(error), now);
+                    return false;
+                }
+            }
+        } else {
+            let Some(total) = head_len.checked_add(pending_head.head.content_length) else {
+                self.queue_error(conn, 400, now);
+                return false;
+            };
+            if conn.pending.len() < total {
+                return conn.eof;
+            }
+            total
+        };
+
+        let Some(pending_head) = conn.head.take() else {
+            return false;
+        };
+        let reply = {
+            let body: &[u8] = match &chunked_body {
+                Some((body, _)) => body.as_slice(),
+                None => &conn.pending[head_len..total],
+            };
+            let incoming = Incoming {
+                head: &pending_head.head,
+                body,
+                remote_addr: conn.remote_addr,
+            };
+            (self.handler)(&incoming)
+        };
+
+        enum PreparedReply {
+            Buffered(Response),
+            Stream(StreamingResponse),
+        }
+
+        let prepared = match reply {
+            HandlerResponse::Buffered(response) => {
+                let response = if valid_response(&response) {
+                    response
+                } else {
+                    Response::error(500)
+                };
+                PreparedReply::Buffered(response)
+            }
+            HandlerResponse::Stream(stream) => {
+                let headers_ok = (200..=599).contains(&stream.status)
+                    && stream
+                        .headers
+                        .iter()
+                        .all(|(name, value)| valid_header_name(name) && valid_header_value(value));
+                let bodyless =
+                    (100..200).contains(&stream.status) || matches!(stream.status, 204 | 205 | 304);
+                if !headers_ok {
+                    PreparedReply::Buffered(Response::error(500))
+                } else if bodyless || pending_head.head.method == "HEAD" {
+                    PreparedReply::Buffered(Response {
+                        status: stream.status,
+                        headers: stream.headers,
+                        body: Vec::new(),
+                    })
+                } else {
+                    PreparedReply::Stream(stream)
+                }
+            }
+        };
+
+        let served_next = self.served_requests.saturating_add(1);
+        let rss_exceeded = self.rss.exceeded(now);
+        let reached_limit =
+            (self.max_requests > 0 && served_next >= self.max_requests) || rss_exceeded;
+        self.served_requests = served_next;
+        if reached_limit && !self.draining {
+            self.draining = true;
+            self.drain_deadline = Some(now + DRAIN_IDLE_TIMEOUT);
+            self.recycle_requested = true;
+        }
+        let keep_alive = pending_head.head.keep_alive
+            && !self.shutdown.load(Ordering::Relaxed)
+            && !reached_limit
+            && !conn.force_close
+            && !self.draining
+            && !conn.eof;
+        let date = self.date_cache.current().to_string();
+
+        match prepared {
+            PreparedReply::Buffered(response) => {
+                let meta = ResponseMeta {
+                    http_10: pending_head.head.http_10,
+                    head_only: pending_head.head.method == "HEAD",
+                    keep_alive,
+                    date: &date,
+                };
+                let _ = write_response_into(&mut conn.out, &mut self.scratch, &meta, &response);
+                conn.response_queued = true;
+                conn.closing_after_write = !keep_alive;
+                conn.write_deadline = Some(now + self.timeouts.write);
+                conn.read_deadline = now + self.timeouts.read;
+            }
+            PreparedReply::Stream(stream) => {
+                let http_10 = pending_head.head.http_10;
+                let stream_keep_alive = keep_alive && !http_10;
+                let stream_meta = ResponseMeta {
+                    http_10,
+                    head_only: false,
+                    keep_alive: stream_keep_alive,
+                    date: &date,
+                };
+                let _ = write_stream_head(
+                    &mut conn.out,
+                    &mut self.scratch,
+                    &stream_meta,
+                    stream.status,
+                    &stream.headers,
+                    !http_10,
+                );
+                conn.stream = Some(ActiveStream {
+                    next: stream.next,
+                    http_10,
+                    keep_alive: stream_keep_alive,
+                });
+                conn.response_queued = true;
+                conn.closing_after_write = !stream_keep_alive;
+                conn.write_deadline = Some(now + self.timeouts.write);
+                conn.read_deadline = now + self.timeouts.read;
+            }
+        }
+
+        conn.interim_sent = false;
+        if total <= conn.pending.len() {
+            let remaining = conn.pending.len() - total;
+            if total > 0 {
+                conn.pending.drain(..total);
+            }
+            if conn.pending.capacity() > PENDING_SHRINK_THRESHOLD && remaining < PENDING_SHRINK_TO {
+                conn.pending.shrink_to(PENDING_SHRINK_TO);
+            }
+        } else {
+            conn.pending.clear();
+        }
+        false
+    }
+
+    fn poll_timeout_ms(&self, conns: &[Connection], now: Instant) -> i32 {
+        let mut timeout = POLL_MAX_TIMEOUT_MS;
+        for conn in conns {
+            if conn.stream.is_some() && !conn.has_output() {
+                return 0;
+            }
+            if let Some(deadline) = conn.write_deadline {
+                timeout = timeout.min(deadline_ms(deadline, now));
+            }
+            if conn.stream.is_none() && !conn.response_queued {
+                timeout = timeout.min(deadline_ms(conn.read_deadline, now));
+                if let Some(deadline) = self.drain_deadline
+                    && conn.head.is_none()
+                    && conn.pending.is_empty()
+                {
+                    timeout = timeout.min(deadline_ms(deadline, now));
+                }
+            }
+        }
+        timeout
+    }
+}
+
+#[cfg(unix)]
+fn deadline_ms(deadline: Instant, now: Instant) -> i32 {
+    if deadline <= now {
+        return 0;
+    }
+    let millis = deadline.saturating_duration_since(now).as_millis();
+    i32::try_from(millis.min(i32::MAX as u128)).unwrap_or(i32::MAX)
+}
+
+#[cfg(unix)]
+fn serve_multiplexed<F>(
+    listener: TcpListener,
+    limits: &Limits,
+    timeouts: &Timeouts,
+    shutdown: &AtomicBool,
+    max_requests: usize,
+    max_rss_bytes: u64,
+    handler: F,
+) where
+    F: FnMut(&Incoming<'_>) -> HandlerResponse,
+{
+    if listener.set_nonblocking(true).is_err() {
+        return;
+    }
+    let listener_fd: RawFd = listener.as_raw_fd();
+    let mut event_loop = Multiplexer {
+        limits: limits.clone(),
+        timeouts: timeouts.clone(),
+        shutdown,
+        handler,
+        date_cache: DateCache::new(),
+        scratch: Vec::with_capacity(INITIAL_WRITE_BUF),
+        served_requests: 0,
+        max_requests,
+        rss: RssMonitor::new(max_rss_bytes),
+        draining: false,
+        drain_deadline: None,
+        recycle_requested: false,
+    };
+    let mut conns: Vec<Connection> = Vec::new();
+    let mut read_chunk = [0u8; READ_CHUNK];
+
+    loop {
+        let shutting_down = shutdown.load(Ordering::Relaxed);
+        if shutting_down {
+            event_loop.draining = true;
+            for conn in &mut conns {
+                conn.force_close = true;
+                if conn.stream.is_some() {
+                    conn.close_after_stream = true;
+                } else if conn.response_queued || conn.has_output() {
+                    conn.closing_after_write = true;
+                } else {
+                    conn.closed = true;
+                }
+            }
+        }
+        if conns.is_empty() && (shutting_down || event_loop.draining) {
+            break;
+        }
+
+        let mut fds: Vec<libc::pollfd> = Vec::with_capacity(conns.len() + 1);
+        let mut map: Vec<Option<usize>> = Vec::with_capacity(conns.len() + 1);
+        if !shutting_down && !event_loop.draining {
+            fds.push(libc::pollfd {
+                fd: listener_fd,
+                events: libc::POLLIN,
+                revents: 0,
+            });
+            map.push(None);
+        }
+        for (index, conn) in conns.iter().enumerate() {
+            let mut events = 0;
+            if conn.can_read() {
+                events |= libc::POLLIN;
+            }
+            if conn.has_output() {
+                events |= libc::POLLOUT;
+            }
+            fds.push(libc::pollfd {
+                fd: conn.socket.as_raw_fd(),
+                events,
+                revents: 0,
+            });
+            map.push(Some(index));
+        }
+
+        let timeout = event_loop.poll_timeout_ms(&conns, Instant::now());
+        let result = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
+        if result < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+        }
+        let now = Instant::now();
+
+        for (entry, mapped) in fds.iter().zip(map.iter()) {
+            match mapped {
+                None => {
+                    if entry.revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) == 0 {
+                        continue;
+                    }
+                    loop {
+                        match listener.accept() {
+                            Ok((stream, peer)) => {
+                                let _ = stream.set_nonblocking(true);
+                                let _ = stream.set_nodelay(true);
+                                conns.push(Connection::new(stream, peer, now, timeouts));
+                            }
+                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                            Err(_) => break,
+                        }
+                    }
+                }
+                Some(index) => {
+                    let Some(conn) = conns.get_mut(*index) else {
+                        continue;
+                    };
+                    if entry.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+                        conn.closed = true;
+                        continue;
+                    }
+                    if entry.revents & (libc::POLLIN | libc::POLLHUP) != 0 && conn.can_read() {
+                        read_connection(conn, &mut read_chunk);
+                    }
+                    if entry.revents & libc::POLLOUT != 0
+                        && !conn.closed
+                        && flush_connection(conn, &event_loop.timeouts, now)
+                    {
+                        conn.closed = true;
+                    }
+                }
+            }
+        }
+
+        let mut index = 0;
+        while index < conns.len() {
+            let remove = conns[index].closed || event_loop.advance(&mut conns[index], now);
+            if remove {
+                conns.remove(index);
+            } else {
+                index += 1;
+            }
+        }
+        if event_loop.draining {
+            for conn in &mut conns {
+                conn.force_close = true;
+                // keep-alive responses already promised on the wire stay
+                // reusable for one final request advertised as close
+                if shutting_down {
+                    if conn.stream.is_some() {
+                        conn.close_after_stream = true;
+                    } else if conn.response_queued || conn.has_output() {
+                        conn.closing_after_write = true;
+                    } else {
+                        conn.closed = true;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn write_stream_head(
+    writer: &mut impl Write,
+    out: &mut Vec<u8>,
+    meta: &ResponseMeta<'_>,
+    status: u16,
+    headers: &[(String, String)],
+    chunked: bool,
+) -> io::Result<()> {
+    let version = if meta.http_10 { "HTTP/1.0" } else { "HTTP/1.1" };
+    out.clear();
+    write!(out, "{version} {status} {}\r\n", reason_phrase(status))?;
+    for (name, value) in headers {
+        if name.eq_ignore_ascii_case("content-length")
+            || name.eq_ignore_ascii_case("transfer-encoding")
+            || name.eq_ignore_ascii_case("connection")
+            || name.eq_ignore_ascii_case("date")
+        {
+            continue;
+        }
+        write!(out, "{name}: {value}\r\n")?;
+    }
+    write!(out, "date: {}\r\n", meta.date)?;
+    write!(
+        out,
+        "connection: {}\r\n",
+        if meta.keep_alive {
+            "keep-alive"
+        } else {
+            "close"
+        }
+    )?;
+    if chunked {
+        out.extend_from_slice(b"transfer-encoding: chunked\r\n");
+    }
+    out.extend_from_slice(b"\r\n");
+    writer.write_all(out)?;
+    writer.flush()
+}
+
+/// Blocking fallback used on platforms without `poll(2)`.
+#[cfg(not(unix))]
+fn serve_blocking<F>(
+    listener: TcpListener,
+    limits: &Limits,
+    timeouts: &Timeouts,
+    shutdown: &AtomicBool,
+    max_requests: usize,
+    max_rss_bytes: u64,
+    mut handler: F,
+) where
+    F: FnMut(&Incoming<'_>) -> Response,
+{
     if listener.set_nonblocking(true).is_err() {
         return;
     }
@@ -255,6 +1055,7 @@ pub fn serve_with_recycle_limits<F>(
     }
 }
 
+#[cfg(not(unix))]
 fn serve_connection<F>(
     mut stream: TcpStream,
     remote_addr: std::net::SocketAddr,
@@ -437,6 +1238,7 @@ fn serve_connection<F>(
 /// Returns `false` when the connection should be dropped: EOF, timeout, or
 /// any read error. Dropping (rather than answering `408`) is the documented
 /// experimental behaviour for slow or vanished clients.
+#[cfg(not(unix))]
 fn fill(
     stream: &mut TcpStream,
     pending: &mut Vec<u8>,
@@ -1076,5 +1878,136 @@ mod tests {
         handle
             .join()
             .expect("server exits cleanly after exceeding the RSS limit");
+    }
+
+    #[test]
+    fn slow_connection_does_not_block_another_client() {
+        let (port, shutdown, handle) =
+            spawn_server(|incoming| response(200, incoming.head.target.as_str()));
+
+        let mut slow = TcpStream::connect(("127.0.0.1", port)).expect("connect slow");
+        slow.set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        slow.write_all(b"GET /slow HTTP/1.1\r\nHost:")
+            .expect("partial");
+
+        let mut fast = TcpStream::connect(("127.0.0.1", port)).expect("connect fast");
+        fast.set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        fast.write_all(b"GET /fast HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .expect("fast request");
+        let reply = read_response(&mut fast);
+        assert!(reply.ends_with("/fast"), "{reply}");
+
+        slow.write_all(b" x\r\nConnection: close\r\n\r\n")
+            .expect("finish slow");
+        let reply = read_response(&mut slow);
+        assert!(reply.ends_with("/slow"), "{reply}");
+
+        shutdown.store(true, Ordering::Relaxed);
+        handle.join().expect("server thread");
+    }
+
+    #[test]
+    fn streams_chunks_incrementally_before_the_producer_finishes() {
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&shutdown);
+        let handle = std::thread::spawn(move || {
+            serve_streaming(
+                listener,
+                &Limits::default(),
+                &Timeouts::default(),
+                &flag,
+                0,
+                0,
+                |_incoming| {
+                    let release_rx = Arc::clone(&release_rx);
+                    let mut call = 0usize;
+                    HandlerResponse::Stream(StreamingResponse {
+                        status: 200,
+                        headers: vec![("content-type".to_string(), "text/plain".to_string())],
+                        next: Box::new(move || {
+                            call += 1;
+                            match call {
+                                1 => StreamStep::Chunk(b"one".to_vec()),
+                                2 => {
+                                    if let Ok(rx) = release_rx.lock() {
+                                        let _ = rx.recv();
+                                    }
+                                    StreamStep::Chunk(b"two".to_vec())
+                                }
+                                _ => StreamStep::End,
+                            }
+                        }),
+                    })
+                },
+            );
+        });
+
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        stream
+            .write_all(b"GET /stream HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .expect("request");
+
+        let mut seen = Vec::new();
+        let mut chunk = [0u8; 512];
+        while !String::from_utf8_lossy(&seen).contains("3\r\none\r\n") {
+            let read = stream.read(&mut chunk).expect("read first chunk");
+            assert!(read > 0, "connection closed before first chunk");
+            seen.extend_from_slice(&chunk[..read]);
+        }
+        let headers = String::from_utf8_lossy(&seen);
+        assert!(
+            headers.contains("transfer-encoding: chunked\r\n"),
+            "{headers}"
+        );
+        assert!(!headers.to_ascii_lowercase().contains("content-length:"));
+
+        release_tx.send(()).expect("release second chunk");
+        loop {
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => seen.extend_from_slice(&chunk[..read]),
+                Err(error) => panic!("read rest: {error}"),
+            }
+        }
+        let all = String::from_utf8_lossy(&seen);
+        assert!(all.contains("3\r\ntwo\r\n"), "{all}");
+        assert!(all.ends_with("0\r\n\r\n"), "{all}");
+
+        shutdown.store(true, Ordering::Relaxed);
+        handle.join().expect("server thread");
+    }
+
+    #[test]
+    fn shutdown_closes_idle_keep_alive_connections_promptly() {
+        let (port, shutdown, handle) = spawn_server(|_| response(200, "ok"));
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        stream
+            .write_all(b"GET /keep HTTP/1.1\r\nHost: x\r\n\r\n")
+            .expect("request");
+        let reply = read_response(&mut stream);
+        assert!(reply.ends_with("ok"), "{reply}");
+        assert!(
+            reply
+                .to_ascii_lowercase()
+                .contains("connection: keep-alive\r\n"),
+            "{reply}"
+        );
+
+        shutdown.store(true, Ordering::Relaxed);
+        handle
+            .join()
+            .expect("server exits while idle connection is open");
     }
 }

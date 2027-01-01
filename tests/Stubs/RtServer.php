@@ -13,4 +13,12 @@ final class Server
      * @param array<string, int> $options
      */
     public static function run(callable $handler, string $host, int $port, array $options): void {}
+
+    public static function bind(string $host, int $port): int {}
+
+    /**
+     * @param callable(array<string, mixed>): mixed $handler
+     * @param array<string, int> $options
+     */
+    public static function runWithFd(int $fd, callable $handler, array $options): void {}
 }

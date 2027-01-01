@@ -50,7 +50,7 @@ final class ProcessThreadPool implements ThreadPool
         return [
             'engine' => 'process',
             'true_threads' => false,
-            'zts' => PHP_ZTS === 1,
+            'zts' => (bool) PHP_ZTS,
             'max_workers' => $this->workers,
         ];
     }

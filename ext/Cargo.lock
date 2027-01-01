@@ -1148,6 +1148,7 @@ name = "stride-http"
 version = "0.1.0"
 dependencies = [
  "httparse",
+ "libc",
  "thiserror 2.0.21",
 ]
 

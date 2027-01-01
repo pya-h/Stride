@@ -7,6 +7,9 @@
 //! globals here so one failed request cannot poison the next.
 
 use std::collections::HashMap;
+use std::net::TcpListener;
+#[cfg(unix)]
+use std::os::unix::io::{FromRawFd, IntoRawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -16,7 +19,9 @@ use ext_php_rs::exception::{PhpException, PhpResult};
 use ext_php_rs::prelude::*;
 use ext_php_rs::types::{ZendCallable, Zval};
 use ext_php_rs::zend::ExecutorGlobals;
-use stride_http::server::{Incoming, Response, Timeouts, serve_with_recycle_limits};
+use stride_http::server::{
+    HandlerResponse, Incoming, Response, StreamStep, StreamingResponse, Timeouts, serve_streaming,
+};
 use stride_http::{Limits, RequestHead};
 
 #[php_class]
@@ -114,32 +119,86 @@ impl Server {
         #[cfg(unix)]
         install_signal_handlers();
 
-        serve_with_recycle_limits(
-            listener,
-            &config.limits,
-            &config.timeouts,
-            &SHUTDOWN,
-            config.max_requests,
-            config.max_rss_bytes,
-            |incoming| call_handler(&handler, incoming),
-        );
+        serve_listener(listener, &config, &handler);
 
         Ok(())
     }
+
+    pub fn bind(host: &str, port: i64) -> PhpResult<i64> {
+        #[cfg(unix)]
+        {
+            let port = u16::try_from(port).map_err(|_| {
+                PhpException::from_message("port must be between 0 and 65535".to_string())
+            })?;
+            let listener = bind_listener(host, port).map_err(|error| {
+                PhpException::from_message(format!("cannot bind {host}:{port}: {error}"))
+            })?;
+            let fd = listener.into_raw_fd();
+            Ok(i64::from(fd))
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (host, port);
+            Err(PhpException::from_message(
+                "shared listener bind is only supported on unix".to_string(),
+            ))
+        }
+    }
+
+    pub fn run_with_fd(
+        fd: i64,
+        handler: ZendCallable<'_>,
+        options: HashMap<String, i64>,
+    ) -> PhpResult<()> {
+        let config = config_from(&options).map_err(PhpException::from_message)?;
+        #[cfg(unix)]
+        {
+            let raw = i32::try_from(fd).map_err(|_| {
+                PhpException::from_message("listener fd is out of range".to_string())
+            })?;
+            // SAFETY: `Server::bind` returned this listener fd and fork inherits
+            // the open file description into each worker process.
+            let listener = unsafe { TcpListener::from_raw_fd(raw) };
+            SHUTDOWN.store(false, Ordering::Relaxed);
+            install_signal_handlers();
+            serve_listener(listener, &config, &handler);
+            Ok(())
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (fd, handler, config);
+            Err(PhpException::from_message(
+                "shared listener run is only supported on unix".to_string(),
+            ))
+        }
+    }
 }
 
-fn call_handler(handler: &ZendCallable<'_>, incoming: &Incoming<'_>) -> Response {
+fn serve_listener(listener: TcpListener, config: &Config, handler: &ZendCallable<'_>) {
+    serve_streaming(
+        listener,
+        &config.limits,
+        &config.timeouts,
+        &SHUTDOWN,
+        config.max_requests,
+        config.max_rss_bytes,
+        |incoming| call_handler(handler, incoming),
+    );
+}
+
+fn call_handler(handler: &ZendCallable<'_>, incoming: &Incoming<'_>) -> HandlerResponse {
     let Some(request) = request_zval(incoming.head, incoming.body, incoming.remote_addr) else {
-        return Response::error(500);
+        return HandlerResponse::Buffered(Response::error(500));
     };
 
     match handler.try_call(vec![&request]) {
-        Ok(returned) => parse_response(&returned).unwrap_or_else(|| Response::error(500)),
+        Ok(returned) => parse_response(&returned)
+            .unwrap_or_else(|| HandlerResponse::Buffered(Response::error(500))),
         Err(_) => {
             // `try_call` reports the exception but leaves it pending in the
             // executor globals; take it out or it poisons every later request.
             let _ = ExecutorGlobals::take_exception();
-            Response::error(500)
+            HandlerResponse::Buffered(Response::error(500))
         }
     }
 }
@@ -199,7 +258,7 @@ fn request_zval(
     zval(entries)
 }
 
-fn parse_response(returned: &Zval) -> Option<Response> {
+fn parse_response(returned: &Zval) -> Option<HandlerResponse> {
     let table = returned.array()?;
     let status = u16::try_from(table.get(0_i64)?.long()?).ok()?;
 
@@ -213,11 +272,38 @@ fn parse_response(returned: &Zval) -> Option<Response> {
         ));
     }
 
-    Some(Response {
+    if let Some(next) = table.get(3_i64)
+        && !next.is_null()
+    {
+        let next = ZendCallable::new_owned(next.shallow_clone()).ok()?;
+        return Some(HandlerResponse::Stream(StreamingResponse {
+            status,
+            headers,
+            next: Box::new(move || match next.try_call(Vec::new()) {
+                Ok(value) => {
+                    if let Some(text) = value.string() {
+                        StreamStep::Chunk(text.into_bytes())
+                    } else if value.is_null() {
+                        StreamStep::End
+                    } else if value.bool() == Some(false) {
+                        StreamStep::Failed
+                    } else {
+                        StreamStep::End
+                    }
+                }
+                Err(_) => {
+                    let _ = ExecutorGlobals::take_exception();
+                    StreamStep::Failed
+                }
+            }),
+        }));
+    }
+
+    Some(HandlerResponse::Buffered(Response {
         status,
         headers,
         body: table.get(2_i64)?.binary::<u8>()?,
-    })
+    }))
 }
 
 #[cfg(unix)]

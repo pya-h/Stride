@@ -2,7 +2,9 @@
 
 This file collects **large, opinionated feature ideas** that fit Stride's
 premise: move work to build time, keep the runtime small, and make optional
-features pay-per-use. None of these are shipped or promised. Items that are
+features pay-per-use. The numbered ideas below are proposals or partial
+implementations as their status says; the implemented async capability is
+summarized separately. Items that are
 small, concrete gaps in current packages are tracked separately; this file
 is for ideas that would change the shape of the framework, a package or the
 deployment model.
@@ -21,6 +23,41 @@ Guiding constraints for everything below:
   implementation.
 - A feature must either remove work from the request path or unlock a class of
   applications that the current core cannot serve well.
+
+## Implemented adjacent capability: async I/O and parallel tasks
+
+Stride now has an optional `stride/async` package for Swoole/OpenSwoole
+coroutine serving, structured concurrency, bounded connection pools, pooled
+PDO/Redis adapters, and an async HTTP transport. The core stays synchronous by
+default: FPM and sync CLI use the existing direct-style APIs and do not allocate
+async pools. On an async worker the same APIs select pooled, hook-aware drivers.
+This keeps the feature opt-in at deployment time instead of coloring every
+service method with promises.
+
+The package also provides `SwooleTaskPool` for task-worker processes and
+`ParallelThreadPool` for true PHP OS threads on a ZTS build with
+`ext-parallel`. Core `ProcessThreadPool` works on supported NTS Unix systems,
+and the optional Rust `NativePool` handles its explicitly supported native
+workloads without executing Zend callbacks on worker threads. These backends
+are not interchangeable: their availability, serialization boundaries,
+blocking-I/O behavior and optimal workloads differ.
+
+**Measured scope.** The 2027-01-01 I/O experiment reports the result of a
+50 ms wait at client concurrency 64: with four Swoole workers, pooled MySQL
+reached 1,207 req/s (p95 60.83 ms) and PostgreSQL reached 1,191 req/s
+(p95 65.10 ms); PHP-FPM in the same harness reached 77.5 and 72.7 req/s,
+respectively, with p95 latency above 830 ms. These are client-bound,
+single-machine wait-overlap observations, not production capacity promises.
+CPU-pool results use a separate workload. Raw reports and caveats are linked
+from the README.
+
+**Limits still matter.** SQLite file operations and unhooked extensions block
+the Swoole worker thread; async does not accelerate CPU-bound request handlers.
+Swoole workers are long-lived and require request-state isolation and
+post-fork resource initialization. `ext-parallel` requires ZTS; native Rust
+workers must never call Zend from another OS thread. The Rust HTTP server still
+does not multiplex slow client I/O or stream PHP responses incrementally, and
+worker recycling under concurrent keep-alive connections is not yet lossless.
 
 ---
 

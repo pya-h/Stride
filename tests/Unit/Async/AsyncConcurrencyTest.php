@@ -203,3 +203,24 @@ test('async-pkg: SwooleServerRuntime converts requests and streams chunks increm
 
     assertSame(SwooleCompat::isLoaded(), (new SwooleServerRuntime())->isAvailable());
 });
+
+test('async-pkg: SwooleCompat enables hooks on legacy and Swoole 6 signatures', function (): void {
+    if (!SwooleCompat::isLoaded()) {
+        return;
+    }
+
+    $runtimeClass = SwooleCompat::namespacePrefix() . 'Runtime';
+    if (!method_exists($runtimeClass, 'getHookFlags')) {
+        return;
+    }
+
+    $previous = $runtimeClass::getHookFlags();
+    try {
+        SwooleCompat::enableHooks();
+        if (SwooleCompat::hookAllFlag() !== 0) {
+            assertSame(SwooleCompat::hookAllFlag(), $runtimeClass::getHookFlags());
+        }
+    } finally {
+        $runtimeClass::setHookFlags($previous);
+    }
+});

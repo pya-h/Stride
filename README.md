@@ -39,8 +39,9 @@ app), `tasks` (a multi-module REST API), `testing` (a `TestClient` suite), `stre
 `lazy` (deferred providers), `database` (optional `stride/db` package), `orm`
 (optional `stride/orm` package: entities + generated client), `cache`
 (optional `stride/cache` package), `log` (optional `stride/log` package) and
-`queue` (optional `stride/queue` package: compiled typed jobs and a PDO worker). See
-[`examples/README.md`](examples/README.md).
+`queue` (optional `stride/queue` package: compiled typed jobs and a PDO worker),
+`async` (Swoole coroutine runtime + pooled I/O), and `threads` (process/task/thread
+parallel backends). See [`examples/README.md`](examples/README.md).
 
 ## CLI
 
@@ -122,6 +123,16 @@ Run `stride --help` for the full option list, including `--engine php|auto|nativ
   history and opt-in retries; SQLite remains host-local. Missed-run replay,
   configurable shutdown grace and hosting scheduled PHP methods from the Rust
   HTTP loop are not included yet.
+- **Async I/O and structured concurrency (optional `stride/async`)**: Swoole or
+  OpenSwoole can serve the same direct-style handlers as coroutine workers,
+  with bounded pooled PDO/Redis resources, async HTTP transport and `Async::all()`,
+  `race()`, `map()` and `timeout()`. FPM and the synchronous runtimes remain
+  synchronous and do not pay for these pools.
+- **Parallel tasks**: compile-time validated `#[ParallelTask]` jobs can run in
+  the NTS process pool, Swoole task workers, true PHP threads via ZTS +
+  `ext-parallel`, or the optional Rust `NativePool`. These backends have
+  different payload and deployment constraints; choose from the examples and
+  benchmark the workload on the target host.
 
 ### Events and CQRS usage
 
@@ -195,6 +206,8 @@ when an app references their classes:
 - `stride/orm` — small ORM: entity attributes, typed repositories, a build-time generated client, relations and diff-generated migrations.
 - `stride/cache` — `ArrayCache`, `FileCache`, `ApcuCache`, `RedisCache`.
 - `stride/log` — PSR-3 `Logger` with `ErrorLogLogger`, `StreamLogger`, `JsonLogger`.
+- `stride/async` — optional Swoole/OpenSwoole runtime, structured concurrency,
+  pooled I/O, Swoole task workers and ZTS `ext-parallel` support.
 
 See each package README for install, config and wiring.
 
@@ -206,7 +219,7 @@ See each package README for install, config and wiring.
 - [`docs/EXAMPLES.md`](docs/EXAMPLES.md) — code-first examples.
 - [`docs/SCHEDULING.md`](docs/SCHEDULING.md) — scheduled provider methods,
   expression grammar, timezone behavior and deployment safety.
-- [`docs/IDEAS.md`](docs/IDEAS.md) — large, unshipped framework ideas.
+- [`docs/IDEAS.md`](docs/IDEAS.md) — roadmap ideas and implemented adjacent capabilities.
 - [`docs/bench/COMPARISON.md`](docs/bench/COMPARISON.md) — the measured-vs-modeled
   split for framework comparisons, with caveats.
 
@@ -231,8 +244,9 @@ tests/               plain-PHP suite (unit, compiler, integration, golden, scale
 bench/               microbenchmark harness and results
 skeleton/            example app
 examples/            focused example apps (hello, tasks, testing, streaming,
-                     lifecycle, lazy, database, cache, log, orm)
-packages/            optional packages (db, orm, cache, log)
+                     lifecycle, lazy, database, cache, log, orm, async, threads)
+packages/            optional packages (db, orm, cache, log, async, queue,
+                     http-client, contract-first)
 ext/                 Rust workspace: stride-core (router), stride-ext (PHP extension),
                      stride-http (worker HTTP/1.1 parser and loop)
 docs/                guide/ (HTML guide), EXAMPLES.md, SCHEDULING.md, IDEAS.md,
@@ -269,6 +283,22 @@ results from a dirty source snapshot, not portable performance guarantees.
 the limits of the capture. The old best-of-three report is marked superseded;
 its raw wrk output and original summary remain available for audit.
 
+An independent async I/O experiment (`bench/async.php`, 2027-01-01) used PHP
+8.4.28 NTS, Swoole 6.3.3, four server workers, 64-connection pools, and a
+50 ms I/O wait at client concurrency 64. For the MySQL `SLEEP` scenario,
+Swoole measured 1,207 req/s (p50 51.15 ms, p95 60.83 ms, 53.6 MiB peak PSS)
+versus PHP-FPM's 77.5 req/s (p50 822.73 ms, p95 832.10 ms, 32.6 MiB PSS).
+For PostgreSQL, the corresponding results were 1,191 req/s (p50 51.45 ms,
+p95 65.10 ms, 44.4 MiB) versus 72.7 req/s (p50 876.43 ms, p95 889.92 ms,
+34.8 MiB). These are single-machine, client-bound wait-overlap measurements,
+not capacity claims; the pool and worker counts are part of the result. Full
+methodology and the Redis/simulated cases are in
+[`bench/results/2027-01-01-async-bench.md`](bench/results/2027-01-01-async-bench.md)
+and [`bench/results/2027-01-01-async-pgsql-bench.md`](bench/results/2027-01-01-async-pgsql-bench.md).
+CPU parallel measurements are recorded separately in the dated NTS and ZTS
+thread reports; the workloads differ and should not be compared as if they were
+the same benchmark.
+
 ## Limitations (honest)
 
 - The native router is implemented and parity-tested against the PHP router. CI builds
@@ -281,6 +311,12 @@ its raw wrk output and original summary remain available for audit.
   process because each worker is a fork. `--max-requests` and `--max-rss-bytes` recycle
   a worker cleanly between responses; `max_rss_bytes` is enforced by the native loop
   on Linux (`/proc/self/status`).
+- The optional Swoole/OpenSwoole runtime is a separate long-lived coroutine
+  deployment mode and requires its extension. SQLite file I/O and unhooked C
+  extensions remain blocking in the worker; mutable singleton state must be
+  safe across requests. True PHP OS threads require a ZTS build and
+  `ext-parallel`; NTS deployments should use process/task pools or the Rust
+  `NativePool`.
 - Streaming (`Response::stream`/`streamFile`), SSE (`Response::sse`), conditional GET
   (`#[Cache(etag: true)]`), OpenAPI emission (`stride openapi`), auto-lazy providers,
   lazy interface proxies, CORS (`Stride\Packages\Cors`) and PSR-7/PSR-15 adapters

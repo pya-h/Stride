@@ -8,3 +8,6 @@ license.workspace = true
 [dependencies]
 httparse = "1"
 thiserror = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

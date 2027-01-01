@@ -137,6 +137,19 @@ function workerRead($socket, bool $expectBody = true): array
         }
     }
 
+    $chunked = str_contains(strtolower($headers['transfer-encoding'] ?? ''), 'chunked');
+    if ($expectBody && $chunked) {
+        while (($decoded = workerDecodeChunked($body)) === null) {
+            $chunk = fread($socket, 4096);
+            if ($chunk === false || $chunk === '') {
+                fail('worker closed the connection mid-chunked body: ' . $body);
+            }
+            $body .= $chunk;
+        }
+
+        return [$status, $headers, $decoded];
+    }
+
     $length = $expectBody ? (int) ($headers['content-length'] ?? 0) : 0;
     while (strlen($body) < $length) {
         $chunk = fread($socket, 4096);
@@ -147,6 +160,36 @@ function workerRead($socket, bool $expectBody = true): array
     }
 
     return [$status, $headers, substr($body, 0, $length)];
+}
+
+function workerDecodeChunked(string $data): ?string
+{
+    $decoded = '';
+    $offset = 0;
+    $length = strlen($data);
+    while (true) {
+        $lineEnd = strpos($data, "\r\n", $offset);
+        if ($lineEnd === false) {
+            return null;
+        }
+        $sizeText = trim(explode(';', substr($data, $offset, $lineEnd - $offset), 2)[0]);
+        if ($sizeText === '' || ctype_xdigit($sizeText) === false) {
+            fail('malformed chunk size in: ' . $data);
+        }
+        $size = (int) hexdec($sizeText);
+        $offset = $lineEnd + 2;
+        if ($size === 0) {
+            return $length >= $offset + 2 ? $decoded : null;
+        }
+        if ($length < $offset + $size + 2) {
+            return null;
+        }
+        $decoded .= substr($data, $offset, $size);
+        if (substr($data, $offset + $size, 2) !== "\r\n") {
+            fail('missing chunk terminator in: ' . $data);
+        }
+        $offset += $size + 2;
+    }
 }
 
 /**
@@ -400,6 +443,16 @@ final class C
         })());
     }
 
+    #[Get('/timed')]
+    public function timed(): HttpResponse
+    {
+        return HttpResponse::stream((static function (): \Generator {
+            yield 'one';
+            usleep(300_000);
+            yield 'two';
+        })());
+    }
+
     #[Get('/big')]
     public function big(): HttpResponse
     {
@@ -416,7 +469,7 @@ PHP,
     writeFiles($root, [
         'server.php' => "<?php\n\ndeclare(strict_types=1);\n\nrequire " . var_export(repositoryRoot() . '/src/autoload.php', true) . ";\n"
             . '\\Stride\\Application::create(' . var_export($result->graph->appModule, true) . ", root: __DIR__)\n"
-            . "    ->serve(host: '127.0.0.1', port: (int) \$argv[1], workers: 1);\n",
+            . "    ->serve(host: '127.0.0.1', port: (int) \$argv[1], workers: 1, runtime: 'native');\n",
     ]);
 
     $port = workerFreePort();
@@ -440,11 +493,37 @@ PHP,
             }
         }
 
-        [$status, , $body] = workerOnce($port, "GET /stream HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        [$status, $streamHeaders, $body] = workerOnce($port, "GET /stream HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
         assertSame(200, $status);
-        assertSame('a-b-c', $body, 'worker must drain stream chunks buffered, in order');
+        assertSame('chunked', $streamHeaders['transfer-encoding'] ?? null);
+        assertTrue(!isset($streamHeaders['content-length']), 'streamed response must be chunk-framed');
+        assertSame('a-b-c', $body, 'worker must stream chunks incrementally, in order');
 
-        // abandon a 32 MiB buffered response mid-write: the write timeout
+        // first chunk must reach the socket before the generator finishes
+        $socket = workerConnect($port);
+        fwrite($socket, "GET /timed HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        stream_set_timeout($socket, 2);
+        $startedAt = microtime(true);
+        $raw = '';
+        while (!str_contains($raw, "3\r\none\r\n")) {
+            $piece = fread($socket, 4096);
+            if ($piece === false || $piece === '') {
+                fail('timed stream closed before the first chunk: ' . $raw);
+            }
+            $raw .= $piece;
+        }
+        $firstChunkSeconds = microtime(true) - $startedAt;
+        assertTrue($firstChunkSeconds < 0.25, 'first stream chunk was buffered: ' . $firstChunkSeconds . 's');
+        while (!str_ends_with($raw, "0\r\n\r\n")) {
+            $piece = fread($socket, 4096);
+            if ($piece === false || $piece === '') {
+                fail('timed stream closed before the end: ' . $raw);
+            }
+            $raw .= $piece;
+        }
+        fclose($socket);
+
+        // abandon a 32 MiB streamed response mid-write: the write timeout
         // drops the connection; it must not kill or wedge the worker
         $socket = workerConnect($port);
         fwrite($socket, "GET /big HTTP/1.1\r\nHost: x\r\n\r\n");
@@ -513,7 +592,7 @@ PHP,
         'server.php' => "<?php\n\ndeclare(strict_types=1);\n\nrequire " . var_export(repositoryRoot() . '/src/autoload.php', true) . ";\n"
             . "\$port = (int) \$argv[1];\n"
             . '\\Stride\\Application::create(' . var_export($result->graph->appModule, true) . ", root: __DIR__)\n"
-            . "    ->serve(host: '127.0.0.1', port: \$port, workers: 2, options: new \\Stride\\Server\\ServerOptions(\n"
+            . "    ->serve(host: '127.0.0.1', port: \$port, workers: 2, runtime: 'native', options: new \\Stride\\Server\\ServerOptions(\n"
             . "        host: '127.0.0.1', port: \$port, workers: 2, maxRssBytes: 1,\n"
             . "    ));\n",
     ]);
@@ -563,6 +642,6 @@ test('serve explains the missing native extension', function (): void {
     }
 
     $app = Application::create(AppModule::class, root: buildSkeleton());
-    $error = assertThrows(\RuntimeException::class, static fn () => $app->serve(port: 0));
+    $error = assertThrows(\RuntimeException::class, static fn () => $app->serve(port: 0, runtime: 'native'));
     assertTrue(str_contains($error->getMessage(), 'stride extension'));
 });

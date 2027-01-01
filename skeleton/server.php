@@ -24,4 +24,5 @@ Application::create(AppModule::class, root: $root)->serve(
     host: getenv('STRIDE_HOST') ?: '0.0.0.0',
     port: (int) (getenv('STRIDE_PORT') ?: 8080),
     workers: (int) (getenv('STRIDE_WORKERS') ?: 1),
+    runtime: 'native',
 );

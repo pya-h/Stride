@@ -31,7 +31,7 @@ final class ParallelThreadPool implements ThreadPool
         if (!self::isAvailable()) {
             throw new RuntimeException(
                 'ParallelThreadPool requires a ZTS PHP build with ext-parallel loaded '
-                . '(current PHP_ZTS=' . PHP_ZTS . '). Use SwooleTaskPool, ProcessThreadPool, '
+                . '(current PHP_ZTS=' . (PHP_ZTS ? '1' : '0') . '). Use SwooleTaskPool, ProcessThreadPool, '
                 . 'or Rust NativePool on NTS PHP.',
             );
         }
@@ -39,7 +39,7 @@ final class ParallelThreadPool implements ThreadPool
 
     public static function isAvailable(): bool
     {
-        return PHP_ZTS === 1 && extension_loaded('parallel') && class_exists('parallel\\Runtime');
+        return (bool) PHP_ZTS && extension_loaded('parallel') && class_exists('parallel\\Runtime');
     }
 
     public function capabilities(): array
@@ -47,7 +47,7 @@ final class ParallelThreadPool implements ThreadPool
         return [
             'engine' => 'ext-parallel',
             'true_threads' => true,
-            'zts' => PHP_ZTS === 1,
+            'zts' => (bool) PHP_ZTS,
             'max_workers' => $this->workers,
         ];
     }

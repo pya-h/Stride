@@ -250,7 +250,7 @@ What the columns mean:
 
 | Framework | Wiring | Routing | Validation | Concurrency |
 |---|---|---|---|---|
-| Stride | AOT-compiled graph, no runtime container | static map + generated radix tree, optional native radix | compiled straight-line validators | process-per-request (FPM) by default; experimental worker mode on the same kernel |
+| Stride | AOT-compiled graph, no runtime container | static map + generated radix tree, optional native radix | compiled straight-line validators | synchronous process-per-request (FPM) by default; optional Swoole coroutine workers and experimental Rust HTTP workers |
 | Laravel | runtime container + facades | route collection, regex per route | runtime validator + rule objects | process-per-request |
 | Symfony | compiled container + runtime services | route matcher, compiled matchers | runtime validator + constraints | process-per-request |
 | Slim | PSR-11 container + PSR-15 middleware | FastRoute | external package | process-per-request |
@@ -407,7 +407,9 @@ The M1 benchmark plan:
 - **Publish:** raw results under `bench/results/`, no cherry-picking.
 - **Gate:** a native primitive ships only if it beats the PHP engine in the real harness.
 
-Until then, treat every number in this file as a **modeled assumption**.
+The framework-to-framework estimates in this file remain **modeled assumptions**.
+The separate Stride async and parallel experiments below are measured, but are
+not cross-framework comparisons or portable capacity claims.
 
 ---
 
@@ -418,10 +420,44 @@ Until then, treat every number in this file as a **modeled assumption**.
 - **Stride (native)** is a modest constant-factor improvement, not a rewrite. It may lose on
   small route tables and win on large ones.
 - **Hyperf and RoadRunner** win raw throughput by removing per-request boot; they pay in
-  operational complexity. Stride's worker mode is the planned answer.
+  operational complexity. Stride offers an experimental Rust HTTP worker and a separate
+  optional Swoole coroutine runtime, with distinct performance and deployment tradeoffs.
 - **Laravel and Symfony** remain the better choice for ecosystem, built-ins and mature
   product delivery.
 - In real applications, **database and network time dominate**; framework speed matters most
   when the workload is CPU-bound or latency-sensitive.
 - **PHP engine is the default and usually the better choice. Native engine is an opt-in
   optimization for measured hot paths.**
+
+## Appendix: measured async I/O and parallel-task experiments (2027-01-01)
+
+These are separate Stride experiments, **not comparisons against the frameworks
+in this document**. The I/O harness used PHP 8.4.28 NTS, Swoole 6.3.3, four
+workers, 64-connection pools, client concurrency 64, and a 50 ms wait. The
+reported memory is peak PSS across each server process tree. Results below are
+the medians recorded in the raw reports:
+
+| Scenario | PHP-FPM req/s / p95 / PSS | Swoole req/s / p95 / PSS |
+|---|---:|---:|
+| Simulated wait | 78.2 / 823.56 ms / 32.9 MiB | 1,221.4 / 58.39 ms / 42.5 MiB |
+| MySQL `SLEEP` | 77.5 / 832.10 ms / 32.6 MiB | 1,207.1 / 60.83 ms / 53.6 MiB |
+| PostgreSQL `pg_sleep` | 72.7 / 889.92 ms / 34.8 MiB | 1,191.2 / 65.10 ms / 44.4 MiB |
+| Redis blocking wait | 74.7 / 861.29 ms / 32.5 MiB | 1,143.5 / 63.16 ms / 42.9 MiB |
+
+This synthetic wait-heavy workload demonstrates overlap, not a general
+15×-capacity promise: at concurrency 1, all engines remain near the imposed
+50 ms service time. Swoole also uses more worker-tree PSS at the measured
+concurrency. See
+[`2027-01-01-async-bench.md`](../../bench/results/2027-01-01-async-bench.md)
+and [`2027-01-01-async-pgsql-bench.md`](../../bench/results/2027-01-01-async-pgsql-bench.md)
+for methodology and all percentiles.
+
+The CPU benchmark used 16 PHP tasks with 25,000 SHA-256 rounds each. On NTS,
+`ProcessThreadPool` measured 152.0 ms / 96.6 ms / 90.8 ms at 2 / 4 / 8
+workers, versus 279.3 ms inline; `SwooleTaskPool` measured 199.8 / 144.2 /
+93.1 ms. On ZTS, `ParallelThreadPool` measured 157.4 / 159.8 / 120.8 ms at
+2 / 4 / 8 workers, versus 281.1 ms inline. A separate Rust `NativePool`
+hash-batch workload measured 8.3 ms at eight workers versus 17.0 ms for PHP
+`hash()`; the input and implementation differ, so that row is not directly
+comparable to the PHP task rows. See the dated NTS and ZTS thread reports for
+full details.

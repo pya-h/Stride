@@ -63,6 +63,18 @@ final class SwooleCompat
         }
 
         $hookAll = self::hookAllFlag();
+        // Swoole 6 dropped the leading bool; older Swoole/OpenSwoole require it
+        $parameters = (new \ReflectionMethod($runtimeClass, 'enableCoroutine'))->getNumberOfParameters();
+        if ($parameters <= 1) {
+            if ($hookAll !== 0) {
+                $runtimeClass::enableCoroutine($hookAll);
+            } else {
+                $runtimeClass::enableCoroutine();
+            }
+
+            return;
+        }
+
         if ($hookAll !== 0) {
             $runtimeClass::enableCoroutine(true, $hookAll);
         } else {
