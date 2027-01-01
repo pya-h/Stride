@@ -422,8 +422,9 @@ not cross-framework comparisons or portable capacity claims.
 - **Hyperf and RoadRunner** win raw throughput by removing per-request boot; they pay in
   operational complexity. Stride offers an experimental Rust HTTP worker and a separate
   optional Swoole coroutine and Amp/Revolt Fiber runtimes, with distinct
-  performance and deployment tradeoffs. The Fiber runtime has no benchmark
-  results yet, and its async database/cache protocol adapters are unfinished.
+  performance and deployment tradeoffs. Fiber has MySQL/PostgreSQL/Redis
+  protocol adapters and a measured one-worker comparison; it remains limited to
+  one server worker and its SQL DSN support is intentionally narrower than PDO.
 - **Laravel and Symfony** remain the better choice for ecosystem, built-ins and mature
   product delivery.
 - In real applications, **database and network time dominate**; framework speed matters most
@@ -434,8 +435,8 @@ not cross-framework comparisons or portable capacity claims.
 ## Appendix: measured async I/O and parallel-task experiments (2027-01-01)
 
 These are separate Stride experiments, **not comparisons against the frameworks
-in this document**. The I/O harness used PHP 8.4.28 NTS, Swoole 6.3.3, four
-workers, 64-connection pools, client concurrency 64, and a 50 ms wait. The
+in this document**. The original I/O harness used PHP 8.4.28 NTS, Swoole 6.3.3,
+four workers, 64-connection pools, client concurrency 64, and a 50 ms wait. The
 reported memory is peak PSS across each server process tree. Results below are
 the medians recorded in the raw reports:
 
@@ -453,6 +454,30 @@ concurrency. See
 [`2027-01-01-async-bench.md`](../../bench/results/2027-01-01-async-bench.md)
 and [`2027-01-01-async-pgsql-bench.md`](../../bench/results/2027-01-01-async-pgsql-bench.md)
 for methodology and all percentiles.
+
+### Fiber comparison (single worker)
+
+A separate sweep used PHP 8.4.28 NTS with one FPM child, one Swoole worker, and
+one Fiber server; SQL pool maximum was eight, client concurrency was 1/16/64,
+and each server-side wait was nominally 50 ms. At concurrency 64:
+
+| Scenario | FPM req/s (p50 / p95 ms, PSS MiB) | Swoole req/s (p50 / p95 ms, PSS MiB) | Fiber req/s (p50 / p95 ms, PSS MiB) |
+|---|---:|---:|---:|
+| Simulated wait | 19.6 (2,658 / 3,270; 29.3) | 1,204.5 (51 / 60; 25.0) | 1,197.2 (52 / 60; 26.7) |
+| MySQL `SLEEP` | 19.2 (2,663 / 3,340; 29.3) | 158.5 (403 / 412; 25.3) | 150.1 (417 / 432; 26.9) |
+| Redis blocking wait | 10.0 (4,199 / 6,436; 29.2) | 635.2 (101 / 111; 25.5) | 607.3 (102 / 141; 31.5) |
+
+This is a controlled wait-overlap experiment, not a CPU-bound throughput or
+production capacity claim. At concurrency 1, all runtimes remain near the
+imposed wait; at higher concurrency, FPM is constrained by its single child.
+The eight-connection SQL pool bounds in-flight database work, explaining the
+longer per-request latency at concurrency 64. Redis `BLPOP` reports roughly
+100 ms for the nominal 50 ms timeout in this fixture. Fiber matched Swoole
+closely for simulated waits, with somewhat lower SQL/Redis throughput and
+higher Redis tail latency/PSS in this run. The listener enables TCP_NODELAY;
+without it the Fiber smoke benchmark showed an avoidable ~43 ms small-response
+delay. Results and full percentile tables:
+[`2027-01-01-fiber-async-bench.md`](../../bench/results/2027-01-01-fiber-async-bench.md).
 
 The CPU benchmark used 16 PHP tasks with 25,000 SHA-256 rounds each. On NTS,
 `ProcessThreadPool` measured 152.0 ms / 96.6 ms / 90.8 ms at 2 / 4 / 8

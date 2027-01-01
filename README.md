@@ -130,8 +130,9 @@ Run `stride --help` for the full option list, including `--engine php|auto|nativ
   synchronous and do not pay for these pools.
 - **Extensionless Fiber runtime (optional `stride/async-fiber`)**: Amp/Revolt
   provides an alternative async HTTP server and concurrency primitives without
-  Swoole. Async MySQL/PostgreSQL/Redis adapters are still in progress; current
-  PDO and blocking Redis usage is rejected explicitly under Fiber.
+  Swoole. Optional Amp protocol adapters provide MySQL/PostgreSQL database and
+  Redis cache access; unsupported PDO/DSN settings and direct blocking PDO or
+  Redis use are rejected explicitly under Fiber.
 - **Parallel tasks**: compile-time validated `#[ParallelTask]` jobs can run in
   the NTS process pool, Swoole task workers, true PHP threads via ZTS +
   `ext-parallel`, or the optional Rust `NativePool`. These backends have
@@ -304,6 +305,16 @@ and [`bench/results/2027-01-01-async-pgsql-bench.md`](bench/results/2027-01-01-a
 CPU parallel measurements are recorded separately in the dated NTS and ZTS
 thread reports; the workloads differ and should not be compared as if they were
 the same benchmark.
+
+A separate one-worker sweep now includes the Amp/Revolt Fiber runtime alongside
+FPM and Swoole. At client concurrency 64, Fiber measured 1,197 req/s for the
+simulated 50 ms wait, 150 req/s for MySQL `SLEEP`, and 607 req/s for the Redis
+blocking wait; Swoole measured 1,205 / 159 / 635 req/s respectively. The Fiber
+server matched the simulated-wait latency closely after enabling TCP_NODELAY;
+database pool saturation and Redis's effective ~100 ms `BLPOP` timeout shape
+the I/O results. This is a single-machine wait-overlap comparison, not a
+general capacity claim. Full FPM/Swoole/Fiber percentiles, PSS, and methodology:
+[`bench/results/2027-01-01-fiber-async-bench.md`](bench/results/2027-01-01-fiber-async-bench.md).
 
 ## Limitations (honest)
 

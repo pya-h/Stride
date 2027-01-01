@@ -12,6 +12,7 @@ use Amp\Http\Server\Request as AmpRequest;
 use Amp\Http\Server\RequestHandler;
 use Amp\Http\Server\Response as AmpResponse;
 use Amp\Http\Server\SocketHttpServer;
+use Amp\Socket\BindContext;
 use Amp\Socket\InternetAddress;
 use Closure;
 use Psr\Log\NullLogger;
@@ -72,7 +73,10 @@ final class FiberServerRuntime implements ServerRuntime
                 bodySizeLimit: $options->maxBodyBytes > 0 ? $options->maxBodyBytes : PHP_INT_MAX,
             ),
         );
-        $server->expose(self::address($options->host, $options->port));
+        $server->expose(
+            self::address($options->host, $options->port),
+            (new BindContext())->withTcpNoDelay(),
+        );
 
         $requestHandler = new class (Closure::fromCallable($handler), $runtime, $options->maxBodyBytes, $options->maxHeaders) implements RequestHandler {
             public function __construct(

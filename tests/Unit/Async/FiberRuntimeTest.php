@@ -16,24 +16,110 @@ use function Stride\Tests\assertThrows;
 use function Stride\Tests\assertTrue;
 use function Stride\Tests\test;
 
-test('fiber factories reject blocking PDO and Redis adapters until async drivers are installed', function (): void {
+test('fiber factories never silently use blocking PDO or phpredis adapters', function (): void {
     $previous = Async::runtime();
     Async::setRuntime(new FiberRuntime());
 
     try {
-        $databaseError = assertThrows(\RuntimeException::class, static fn () => DatabaseFactory::create(new Config([])));
-        assertTrue(str_contains($databaseError->getMessage(), 'blocking PDO'));
+        $databaseError = assertThrows(
+            \RuntimeException::class,
+            static fn () => DatabaseFactory::create(new Config(['database' => ['dsn' => 'sqlite::memory:']])),
+        );
+        assertTrue(str_contains($databaseError->getMessage(), 'do not support'));
         $directDatabaseError = assertThrows(
             \RuntimeException::class,
             static fn () => PdoDatabase::fromDsn('sqlite::memory:'),
         );
         assertTrue(str_contains($directDatabaseError->getMessage(), 'blocking PDO'));
 
-        $cacheError = assertThrows(
-            \RuntimeException::class,
-            static fn () => CacheFactory::create(new Config(['cache' => ['driver' => 'redis']])),
+        if (class_exists(\Amp\Redis\RedisClient::class)) {
+            assertTrue(CacheFactory::create(new Config(['cache' => ['driver' => 'redis']])) instanceof \Stride\AsyncFiber\Cache\FiberRedisCache);
+        } else {
+            $cacheError = assertThrows(
+                \RuntimeException::class,
+                static fn () => CacheFactory::create(new Config(['cache' => ['driver' => 'redis']])),
+            );
+            assertTrue(str_contains($cacheError->getMessage(), 'amphp/redis'));
+        }
+    } finally {
+        Async::setRuntime($previous);
+    }
+});
+
+test('Fiber SQL parameter compiler handles positional and repeated named placeholders safely', function (): void {
+    [$query, $values] = \Stride\AsyncFiber\Db\SqlParameters::compile(
+        "SELECT ':ignored', value FROM items WHERE id = :id OR parent_id = :id -- :comment\nAND kind = :kind",
+        ['id' => 42, 'kind' => 'leaf'],
+        'pgsql',
+    );
+    assertSame(
+        "SELECT ':ignored', value FROM items WHERE id = ? OR parent_id = ? -- :comment\nAND kind = ?",
+        $query,
+    );
+    assertSame([42, 42, 'leaf'], $values);
+
+    [$query, $values] = \Stride\AsyncFiber\Db\SqlParameters::compile(
+        "SELECT '?' FROM items WHERE id = ? # :ignored\n",
+        [17],
+        'mysql',
+    );
+    assertSame("SELECT '?' FROM items WHERE id = ? # :ignored\n", $query);
+    assertSame([17], $values);
+
+    $error = assertThrows(
+        \InvalidArgumentException::class,
+        static fn () => \Stride\AsyncFiber\Db\SqlParameters::compile('SELECT ?', [], 'mysql'),
+    );
+    assertTrue(str_contains($error->getMessage(), 'Not enough'));
+
+    [$query, $values] = \Stride\AsyncFiber\Db\SqlParameters::compile(
+        'SELECT $$ :literal $$, value::text FROM items WHERE id = :id AND parent_id = :id # this is not a MySQL comment in PostgreSQL',
+        ['id' => 9],
+        'pgsql',
+    );
+    assertSame(
+        'SELECT $$ :literal $$, value::text FROM items WHERE id = ? AND parent_id = ? # this is not a MySQL comment in PostgreSQL',
+        $query,
+    );
+    assertSame([9, 9], $values);
+
+    assertThrows(
+        \InvalidArgumentException::class,
+        static fn () => \Stride\AsyncFiber\Db\SqlParameters::compile('SELECT :known', ['known' => 1, 'unused' => 2], 'mysql'),
+    );
+});
+
+test('Fiber database factory constructs protocol pools without connecting and rejects unsupported options', function (): void {
+    if (!class_exists(\Amp\Mysql\MysqlConnectionPool::class)) {
+        return;
+    }
+
+    $previous = Async::runtime();
+    Async::setRuntime(new FiberRuntime());
+    try {
+        $database = DatabaseFactory::create(new Config([
+            'database' => [
+                'dsn' => 'mysql:host=127.0.0.1;port=3306;dbname=app;charset=utf8mb4',
+                'username' => 'app',
+                'password' => 'secret',
+            ],
+        ]));
+        assertSame('mysql', $database->driverName());
+        assertThrows(
+            \Stride\Db\ConnectionException::class,
+            static fn () => DatabaseFactory::create(new Config([
+                'database' => ['dsn' => 'mysql:host=127.0.0.1;dbname=app;connect_timeout=3'],
+            ])),
         );
-        assertTrue(str_contains($cacheError->getMessage(), 'blocking Redis'));
+        assertThrows(
+            \Stride\Db\ConnectionException::class,
+            static fn () => DatabaseFactory::create(new Config([
+                'database' => [
+                    'dsn' => 'mysql:host=127.0.0.1;dbname=app',
+                    'options' => [\PDO::ATTR_TIMEOUT => 1],
+                ],
+            ])),
+        );
     } finally {
         Async::setRuntime($previous);
     }

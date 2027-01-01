@@ -4,16 +4,17 @@ declare(strict_types=1);
 
 // I/O-bound concurrency benchmark (M7).
 //
-//   php bench/async.php [--engines=fpm,native,swoole] [--scenarios=sim,db,redis]
+//   php bench/async.php [--engines=fpm,native,swoole,fiber] [--scenarios=sim,db,redis]
 //                       [--concurrency=1,16,64] [--latency-ms=50]
 //                       [--duration=2s] [--warmup=500ms] [--runs=1]
 //                       [--workers=4] [--pool-max=16] [--out=bench/results/<date>-async]
 //
 // Compiles a temporary Stride fixture app and serves it through PHP-FPM
-// (nginx + php-fpm), the native sync worker (stride extension), and the Swoole
-// coroutine worker with PooledPdoDatabase. Each scenario injects the same
+// (nginx + php-fpm), the native sync worker (stride extension), the Swoole
+// coroutine worker with PooledPdoDatabase, and the optional Fiber server with
+// Amp protocol adapters. Each scenario injects the same
 // per-request I/O latency:
-//   sim   -> Async::sleep() (coroutine sleep on Swoole, usleep on sync)
+//   sim   -> Async::sleep() (cooperative sleep on Swoole/Fiber, usleep on sync)
 //   db    -> SELECT SLEEP() / pg_sleep() through Database (PooledPdoDatabase
 //            on Swoole, PdoDatabase on FPM/native)
 //   redis -> Redis BLPOP timeout (real Redis round-trip/blocking wait)
@@ -24,11 +25,13 @@ declare(strict_types=1);
 // Requires BENCH_DB_DSN (+ optional BENCH_DB_USER / BENCH_DB_PASSWORD) for the
 // db scenario; Redis defaults to 127.0.0.1:6379. Pooled DB connections are
 // capped per worker, so workers * pool-max must stay below the database's
-// max_connections (the benchmark checks this up front).
+// max_connections (the benchmark checks this up front). The Fiber engine
+// requires --workers=1 and Composer autoload containing Amp; set
+// BENCH_FIBER_AUTOLOAD if it is not available at <repo>/vendor/autoload.php.
 
 require dirname(__DIR__) . '/src/autoload.php';
 
-const ASYNC_BENCH_ENGINES = ['fpm', 'native', 'swoole'];
+const ASYNC_BENCH_ENGINES = ['fpm', 'native', 'swoole', 'fiber'];
 const ASYNC_BENCH_SCENARIOS = ['sim', 'db', 'redis'];
 
 /** @return array<string, mixed> */
@@ -49,10 +52,11 @@ function asyncBenchParseArgs(array $argv): array
 
     foreach (array_slice($argv, 1) as $arg) {
         if ($arg === '--help' || $arg === '-h') {
-            echo "usage: php bench/async.php [--engines=fpm,native,swoole]\n";
+            echo "usage: php bench/async.php [--engines=fpm,native,swoole,fiber]\n";
             echo "  [--scenarios=sim,db,redis] [--concurrency=1,16,64] [--latency-ms=50]\n";
             echo "  [--duration=2s] [--warmup=500ms] [--runs=1] [--workers=4]\n";
             echo "  [--pool-max=16] [--out=<dir>]\n";
+            echo "  Fiber requires --workers=1 and Composer autoload with Amp dependencies (BENCH_FIBER_AUTOLOAD may override the vendor path).\n";
             exit(0);
         }
         if (!str_starts_with($arg, '--')) {
@@ -134,6 +138,9 @@ function asyncBenchParseArgs(array $argv): array
     }
     if (count(array_unique($options['scenarios'])) !== count($options['scenarios'])) {
         throw new InvalidArgumentException('--scenarios must not repeat a scenario');
+    }
+    if (in_array('fiber', $options['engines'], true) && $options['workers'] !== 1) {
+        throw new InvalidArgumentException('the Fiber runtime supports one worker; pass --workers=1');
     }
 
     return $options;
@@ -416,6 +423,25 @@ final class BenchRedis
     {
         $host = $this->config->string('cache.host', '127.0.0.1');
         $port = $this->config->int('cache.port', 6379);
+        if (class_exists(\Stride\Async\Async::class, false)
+            && \Stride\Async\Async::isAsync()
+            && get_class(\Stride\Async\Async::runtime()) === 'Stride\\AsyncFiber\\FiberRuntime') {
+            $address = str_contains($host, ':') && !str_starts_with($host, '[') ? '[' . $host . ']' : $host;
+            $redisConfig = \Amp\Redis\RedisConfig::fromUri("tcp://{$address}:{$port}")->withTimeout(2.0);
+            $password = $this->config->get('cache.password');
+            if (is_string($password) && $password !== '') {
+                $redisConfig = $redisConfig->withPassword($password);
+            }
+            $database = $this->config->get('cache.database');
+            if (is_int($database) && $database > 0) {
+                $redisConfig = $redisConfig->withDatabase($database);
+            }
+            $client = \Amp\Redis\createRedisClient($redisConfig);
+            $client->execute('BLPOP', 'stride:bench:never', max(0.001, $ms / 1000));
+
+            return;
+        }
+
         $client = new Redis();
         if (!$client->connect($host, $port, 2.0)) {
             throw new RuntimeException("cannot connect to Redis at {$host}:{$port}");
@@ -1090,6 +1116,18 @@ function asyncBenchStartWorker(string $engine, string $root, string $repo, array
     if ($engine === 'native') {
         $command[] = '-d';
         $command[] = 'extension=' . asyncBenchStrideExtension($repo);
+    } elseif ($engine === 'fiber') {
+        $autoload = getenv('BENCH_FIBER_AUTOLOAD');
+        if (!is_string($autoload) || $autoload === '') {
+            $autoload = $repo . '/vendor/autoload.php';
+        }
+        if (!is_file($autoload)) {
+            throw new RuntimeException(
+                'Fiber benchmarks require Composer autoload with Amp dependencies; set BENCH_FIBER_AUTOLOAD if it is not in the repository vendor directory.',
+            );
+        }
+        $command[] = '-d';
+        $command[] = 'auto_prepend_file=' . $autoload;
     }
     $command[] = $root . '/server.php';
 
@@ -1392,18 +1430,26 @@ function asyncBenchVerifyRuntime(string $baseUrl, string $engine): array
     if (!is_array($data)) {
         throw new RuntimeException('runtime probe returned invalid JSON: ' . $response['body']);
     }
-    $expectedDb = $engine === 'swoole'
-        ? 'Stride\\Async\\Db\\PooledPdoDatabase'
-        : 'Stride\\Db\\PdoDatabase';
+    $expectedDb = match ($engine) {
+        'swoole' => 'Stride\\Async\\Db\\PooledPdoDatabase',
+        'fiber' => 'Stride\\AsyncFiber\\Db\\AmpDatabase',
+        default => 'Stride\\Db\\PdoDatabase',
+    };
     if (($data['dbClass'] ?? null) !== $expectedDb) {
         throw new RuntimeException(
             "runtime probe expected dbClass {$expectedDb}, got " . (string) ($data['dbClass'] ?? 'missing'),
         );
     }
-    if (($data['isAsync'] ?? null) !== ($engine === 'swoole')) {
+    $isAsync = in_array($engine, ['swoole', 'fiber'], true);
+    if (($data['isAsync'] ?? null) !== $isAsync) {
         throw new RuntimeException(
-            'runtime probe expected isAsync=' . ($engine === 'swoole' ? 'true' : 'false')
+            'runtime probe expected isAsync=' . ($isAsync ? 'true' : 'false')
             . ', got ' . json_encode($data['isAsync'] ?? null),
+        );
+    }
+    if ($engine === 'fiber' && ($data['cacheClass'] ?? null) !== 'Stride\\AsyncFiber\\Cache\\FiberRedisCache') {
+        throw new RuntimeException(
+            'runtime probe expected FiberRedisCache, got ' . (string) ($data['cacheClass'] ?? 'missing'),
         );
     }
 

@@ -50,6 +50,33 @@ final class TestSleepTask
     }
 }
 
+#[\Stride\Attributes\ParallelTask]
+final class TestBarrierTask
+{
+    public function __invoke(mixed $payload): mixed
+    {
+        if (!is_string($payload)) {
+            throw new InvalidArgumentException('expected barrier directory');
+        }
+
+        $marker = $payload . '/' . getmypid();
+        if (file_put_contents($marker, 'ready', LOCK_EX) === false) {
+            throw new RuntimeException('failed to write worker barrier marker');
+        }
+
+        $deadline = hrtime(true) + 5_000_000_000;
+        do {
+            $markers = glob($payload . '/*');
+            if (is_array($markers) && count($markers) >= 2) {
+                return getmypid();
+            }
+            usleep(1_000);
+        } while (hrtime(true) < $deadline);
+
+        throw new RuntimeException('sibling worker did not reach the barrier');
+    }
+}
+
 test('threads: ProcessThreadPool runs tasks in parallel, preserves keys, propagates errors and recovers crashes', function (): void {
     if (!function_exists('pcntl_fork') || !function_exists('stream_socket_pair')) {
         return;
@@ -72,12 +99,17 @@ test('threads: ProcessThreadPool runs tasks in parallel, preserves keys, propaga
             $pool->map(TestSquareTask::class, ['a' => 2, 'b' => 3, 'c' => 4, 'd' => 5]),
         );
 
-        // verify true multi-process overlap (two 80ms sleeps finish well under 150ms)
-        $started = hrtime(true);
-        $pids = $pool->map(TestSleepTask::class, [80_000, 80_000]);
-        $elapsedMs = (hrtime(true) - $started) / 1_000_000;
+        $barrier = sys_get_temp_dir() . '/stride_thread_barrier_' . bin2hex(random_bytes(4));
+        mkdir($barrier, 0700);
+        try {
+            $pids = $pool->map(TestBarrierTask::class, [$barrier, $barrier]);
+        } finally {
+            foreach (glob($barrier . '/*') ?: [] as $marker) {
+                @unlink($marker);
+            }
+            @rmdir($barrier);
+        }
         assertTrue($pids[0] !== $pids[1], 'tasks should execute in separate worker processes');
-        assertTrue($elapsedMs < 150.0, 'expected parallel execution, elapsed=' . round($elapsedMs, 1) . 'ms');
 
         // exception propagation
         $err = assertThrows(InvalidArgumentException::class, static fn () => $pool->submit(TestSquareTask::class, 'bad'));
