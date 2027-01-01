@@ -54,6 +54,7 @@
             "Example\\Orm\\": "examples/orm/app/",
             "Example\\Queue\\": "examples/queue/app/",
             "Example\\Async\\": "examples/async/app/",
+            "Example\\Fiber\\": "examples/fiber/app/",
             "Example\\Threads\\": "examples/threads/app/"
         }
     },

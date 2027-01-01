@@ -362,6 +362,27 @@ test('the async example compiles and exercises Option B DB, fanout and workflow 
     assertSame([['id' => 1, 'body' => 'hello async']], json_decode($client->get('/notes')->body, true));
 });
 
+test('the fiber example compiles and demonstrates cooperative fanout without optional I/O clients', function (): void {
+    [$root, $result] = buildExample('fiber');
+    assertSame(2, count($result->graph->routes));
+
+    $client = new TestClient(Application::create($result->graph->appModule, root: $root));
+
+    assertSame(
+        ['isAsync' => false, 'requestTag' => 'fiber-example'],
+        json_decode($client->get('/runtime')->body, true),
+    );
+
+    $fanout = json_decode($client->get('/fanout')->body, true);
+    assertSame([
+        'catalog' => 'catalog-ready',
+        'pricing' => 'pricing-ready',
+        'inventory' => 'inventory-ready',
+    ], $fanout['services']);
+    assertSame([1, 4, 9, 16], $fanout['mapped']);
+    assertTrue(is_numeric($fanout['elapsedMs']));
+});
+
 test('the threads example compiles #[ParallelTask] and runs hash batches on ProcessThreadPool', function (): void {
     if (!function_exists('pcntl_fork') || !function_exists('stream_socket_pair')) {
         return;

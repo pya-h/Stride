@@ -13,7 +13,7 @@
             ]
         },
         "app/AsyncController.php": {
-            "hash": "752f6098ecee08040da3cf3600be7efff2a9dd37",
+            "hash": "dc9b3e4f2c883d3b9549f44ba6194b4c15f1de7e",
             "classes": [
                 {
                     "class": "Example\\Async\\AsyncController",

@@ -51,3 +51,6 @@ curl http://127.0.0.1:8080/notes
 > **SQLite caveat:** SQLite uses local file I/O and remains blocking even under
 > `SWOOLE_HOOK_ALL`. For high-concurrency async production workloads, swap the DSN to
 > `mysql:` or `pgsql:`, or offload heavy SQLite work via `SwooleTaskPool`.
+>
+> For a minimal Fiber server example without a database dependency, see the
+> [Fiber example](../fiber/README.md).

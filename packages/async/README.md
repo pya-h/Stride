@@ -23,7 +23,7 @@ Or in `config/app.php`:
 
 ```php
 'server' => [
-    'runtime' => 'auto', // auto | native | swoole | fiber
+    'runtime' => 'auto', // swoole, then native, then fiber when available
     'task_workers' => 2,
     'max_coroutines' => 10_000,
     'max_requests' => 0,
@@ -44,8 +44,10 @@ serve --max-rss-bytes=<n>` overrides the config value.
 - **Unhooked C extensions** block the hosting coroutine worker thread until they return.
 - **`ext-parallel` requires ZTS PHP**. Standard NTS PHP builds should use `SwooleTaskPool`, `ProcessThreadPool`, or the Rust `NativePool`.
 - `stride/async-fiber` provides an optional Amp/Revolt Fiber runtime and HTTP
-  server without requiring Swoole. Its database and Redis wire-protocol
-  adapters are not implemented yet; PDO and the blocking Redis cache factory
-  fail explicitly under Fiber rather than blocking its event loop. See
-  `packages/async-fiber/README.md` for current setup and limits.
+  server without requiring Swoole. With the corresponding optional Amp clients
+  installed, its MySQL/PostgreSQL `Database` and Redis `Cache` adapters preserve
+  Stride's direct-style contracts. PDO and the blocking Redis cache factory fail
+  explicitly under Fiber rather than blocking its event loop. PostgreSQL support
+  still requires `ext-pgsql` or `pecl/pq`; see `packages/async-fiber/README.md`
+  for setup and limits.
 - **Session-bound advisory locks** (`PdoScheduleStore::$lockDatabase`) must stay on a dedicated non-pooled `PdoDatabase`.

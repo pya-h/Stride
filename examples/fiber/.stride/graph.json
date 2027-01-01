@@ -1,0 +1,26 @@
+{
+    "schema": 2,
+    "compiler": "1.0.0",
+    "files": {
+        "app/AppModule.php": {
+            "hash": "7cc8b5c1d81a247ce2d1cbf25fda82e791b7dbf3",
+            "classes": [
+                {
+                    "class": "Example\\Fiber\\AppModule",
+                    "line": 10,
+                    "kind": "class"
+                }
+            ]
+        },
+        "app/FiberController.php": {
+            "hash": "294540ebd0c36151b703e50f90d27bfe5b50b41b",
+            "classes": [
+                {
+                    "class": "Example\\Fiber\\FiberController",
+                    "line": 13,
+                    "kind": "class"
+                }
+            ]
+        }
+    }
+}

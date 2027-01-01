@@ -51,17 +51,28 @@ final class AsyncController
     {
         return Async::timeout(2.0, static function (): array {
             $all = Async::all([
-                'serviceA' => static fn (): string => 'ok-a',
-                'serviceB' => static fn (): string => 'ok-b',
+                'serviceA' => static fn (): string => self::probeService('a'),
+                'serviceB' => static fn (): string => self::probeService('b'),
             ]);
             $mapped = Async::map(
                 [1, 2, 3, 4, 5],
-                static fn (int $n): int => $n * $n,
+                static function (int $n): int {
+                    Async::sleep(0.01);
+
+                    return $n * $n;
+                },
                 concurrency: 3,
             );
 
             return ['all' => $all, 'mapped' => $mapped];
         });
+    }
+
+    private static function probeService(string $name): string
+    {
+        Async::sleep(0.02);
+
+        return 'ok-' . $name;
     }
 
     /** @return array{results: array<string, string>, channel: list<string>, cancelled: bool} */

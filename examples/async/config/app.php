@@ -8,7 +8,7 @@ return [
     'paths' => ['app'],
     'app_module' => Example\Async\AppModule::class,
     'server' => [
-        // auto selects Swoole/OpenSwoole when installed, else native worker
+        // auto prefers Swoole/OpenSwoole, then native, then Fiber when installed
         'runtime' => 'auto',
         'task_workers' => 2,
         'max_coroutines' => 10_000,
