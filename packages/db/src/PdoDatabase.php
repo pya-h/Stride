@@ -7,6 +7,7 @@ namespace Stride\Db;
 use PDO;
 use PDOException;
 use PDOStatement;
+use RuntimeException;
 use Stride\Config\Config;
 use Throwable;
 
@@ -31,6 +32,7 @@ final class PdoDatabase implements Database
 
     public function __construct(Config $config, ?string $connection = null)
     {
+        self::assertBlockingIoAllowed();
         $this->config = DatabaseConfig::fromConfig($config, $connection);
     }
 
@@ -93,6 +95,7 @@ final class PdoDatabase implements Database
 
     public function connection(): PDO
     {
+        self::assertBlockingIoAllowed();
         if ($this->pdo instanceof PDO) {
             return $this->pdo;
         }
@@ -111,6 +114,17 @@ final class PdoDatabase implements Database
         }
 
         return $this->pdo;
+    }
+
+    private static function assertBlockingIoAllowed(): void
+    {
+        if (class_exists(\Stride\Async\Async::class, false)
+            && \Stride\Async\Async::isAsync()
+            && get_class(\Stride\Async\Async::runtime()) === 'Stride\\AsyncFiber\\FiberRuntime') {
+            throw new RuntimeException(
+                'PdoDatabase uses blocking PDO and cannot run under FiberRuntime; install an async-fiber database adapter or select a non-Fiber runtime.',
+            );
+        }
     }
 
     public function disconnect(): void

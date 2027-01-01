@@ -85,6 +85,11 @@ test('server: ServerRuntimes validates names and explains missing runtimes', fun
         $error = assertThrows(RuntimeException::class, static fn () => ServerRuntimes::resolve('swoole'));
         assertTrue(str_contains($error->getMessage(), 'swoole'));
     }
+
+    if (!class_exists(\Stride\AsyncFiber\FiberServerRuntime::class)) {
+        $error = assertThrows(RuntimeException::class, static fn () => ServerRuntimes::resolve('fiber'));
+        assertTrue(str_contains($error->getMessage(), 'async-fiber'));
+    }
 });
 
 test('server: NativeServerRuntime::adaptHandler translates request, response and exceptions', function (): void {

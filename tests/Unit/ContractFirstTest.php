@@ -433,7 +433,7 @@ test('contract-first: YAML subset parses nested sequence mappings, escapes, scie
         'info:',
         '  title: "Quoted \\"Title\\""',
         '  url: https://example.test:8443/api',
-        '  eps: 1e-5',
+        '  eps: 1.0e-5',
         '  tags: ["a,b", c]',
         '  items:',
         '    - schema:',

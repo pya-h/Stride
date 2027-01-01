@@ -26,6 +26,17 @@ final class CacheFactory
 
                 return new ApcuCache($config->string('cache.prefix', 'stride:'));
             case 'redis':
+                if (class_exists(\Stride\Async\Async::class, false)
+                    && \Stride\Async\Async::isAsync()
+                    && get_class(\Stride\Async\Async::runtime()) === 'Stride\\AsyncFiber\\FiberRuntime') {
+                    if (class_exists('Stride\\AsyncFiber\\Cache\\FiberRedisCache')) {
+                        return \Stride\AsyncFiber\Cache\FiberRedisCache::fromConfig($config);
+                    }
+
+                    throw new \RuntimeException(
+                        'Fiber runtime cannot use blocking Redis I/O. Install the async-fiber Redis adapter or select a non-Fiber runtime.',
+                    );
+                }
                 if (!extension_loaded('redis') || !class_exists('\Redis')) {
                     throw new \RuntimeException('The redis extension is required for the redis cache driver.');
                 }

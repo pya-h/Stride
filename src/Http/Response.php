@@ -72,9 +72,8 @@ final class Response
 
     /**
      * Streaming response: chunks are produced lazily by `send()` (FPM/php -S)
-     * instead of being buffered into `body`. The worker drains the stream into
-     * its buffered reply (see Application::serve), so worker streaming is
-     * buffered by construction until the native loop grows a chunk callback.
+     * instead of being buffered into `body`; native, Swoole, and Fiber worker
+     * runtimes also forward chunks incrementally. TestClient materializes them.
      *
      * @param iterable<string|\Stringable> $chunks
      * @param array<string, string> $headers

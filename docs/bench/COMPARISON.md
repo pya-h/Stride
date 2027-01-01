@@ -250,7 +250,7 @@ What the columns mean:
 
 | Framework | Wiring | Routing | Validation | Concurrency |
 |---|---|---|---|---|
-| Stride | AOT-compiled graph, no runtime container | static map + generated radix tree, optional native radix | compiled straight-line validators | synchronous process-per-request (FPM) by default; optional Swoole coroutine workers and experimental Rust HTTP workers |
+| Stride | AOT-compiled graph, no runtime container | static map + generated radix tree, optional native radix | compiled straight-line validators | synchronous process-per-request (FPM) by default; optional Swoole/Fiber runtimes and experimental Rust HTTP workers |
 | Laravel | runtime container + facades | route collection, regex per route | runtime validator + rule objects | process-per-request |
 | Symfony | compiled container + runtime services | route matcher, compiled matchers | runtime validator + constraints | process-per-request |
 | Slim | PSR-11 container + PSR-15 middleware | FastRoute | external package | process-per-request |
@@ -421,7 +421,9 @@ not cross-framework comparisons or portable capacity claims.
   small route tables and win on large ones.
 - **Hyperf and RoadRunner** win raw throughput by removing per-request boot; they pay in
   operational complexity. Stride offers an experimental Rust HTTP worker and a separate
-  optional Swoole coroutine runtime, with distinct performance and deployment tradeoffs.
+  optional Swoole coroutine and Amp/Revolt Fiber runtimes, with distinct
+  performance and deployment tradeoffs. The Fiber runtime has no benchmark
+  results yet, and its async database/cache protocol adapters are unfinished.
 - **Laravel and Symfony** remain the better choice for ecosystem, built-ins and mature
   product delivery.
 - In real applications, **database and network time dominate**; framework speed matters most

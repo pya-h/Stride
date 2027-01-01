@@ -64,8 +64,9 @@ final class ServerRuntimes
         }
 
         throw new RuntimeException(
-            'Worker mode needs the native stride extension or stride/async (ext-swoole / ext-openswoole); '
-            . 'build ext/ and load it with -d extension=..., install swoole, or use FPM / php -S instead.',
+            'Worker mode needs the native stride extension, stride/async (Swoole/OpenSwoole), or '
+            . 'stride/async-fiber (Amp/Revolt); build ext/ and load it with -d extension=..., install an optional '
+            . 'runtime package, or use FPM / php -S instead.',
         );
     }
 

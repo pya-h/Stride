@@ -50,6 +50,7 @@
             "Stride\\Async\\Cache\\": "packages/async/src/Cache/",
             "Stride\\Async\\Http\\": "packages/async/src/Http/",
             "Stride\\Async\\Threads\\": "packages/async/src/Threads/",
+            "Stride\\AsyncFiber\\": "packages/async-fiber/src/",
             "Example\\Orm\\": "examples/orm/app/",
             "Example\\Queue\\": "examples/queue/app/",
             "Example\\Async\\": "examples/async/app/",
@@ -80,6 +81,7 @@
         "stride/http-client": "Typed PHP clients generated from OpenAPI documents (optional package: packages/http-client)",
         "stride/contract-first": "Generate and verify Stride applications from OpenAPI contracts (optional package: packages/contract-first)",
         "stride/queue": "Typed jobs, compile-time payload contracts and queue workers (optional package: packages/queue)",
-        "stride/async": "Coroutine runtime, structured concurrency, pooled I/O and thread pools (optional package: packages/async)"
+        "stride/async": "Coroutine runtime, structured concurrency, pooled I/O and thread pools (optional package: packages/async)",
+        "stride/async-fiber": "Extensionless Fiber runtime and HTTP server (optional package: packages/async-fiber)"
     }
 }

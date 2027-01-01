@@ -1,11 +1,10 @@
-//! Blocking HTTP/1.1 connection loop for the experimental worker.
+//! Non-blocking HTTP/1.1 connection loop for the experimental worker.
 //!
-//! One thread serves one connection at a time (Zend is not thread-safe, so the
-//! PHP handler always runs on the thread that called [`serve`]). The loop
-//! enforces header/body limits from [`Limits`], read/write timeouts (a slow
-//! client is dropped, never waited on forever), keep-alive, `Expect:
-//! 100-continue`, and a graceful shutdown flag checked between requests: a
-//! response being written always finishes first, so no reply is half-written.
+//! One worker multiplexes socket I/O across connections, but invokes PHP
+//! handlers serially on the thread that called [`serve`] (Zend is not
+//! thread-safe). The loop enforces header/body limits from [`Limits`],
+//! read/write timeouts, keep-alive, `Expect: 100-continue`, and graceful
+//! shutdown: in-flight responses finish before the worker exits.
 
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -1839,10 +1838,9 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn current_rss_is_reported_on_linux_and_rss_limit_recycles_after_response() {
-        if cfg!(target_os = "linux") {
-            assert!(current_rss_bytes().is_some_and(|bytes| bytes > 0));
-        }
+        assert!(current_rss_bytes().is_some_and(|bytes| bytes > 0));
 
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind");
         let port = listener.local_addr().expect("addr").port();

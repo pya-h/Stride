@@ -128,6 +128,10 @@ Run `stride --help` for the full option list, including `--engine php|auto|nativ
   with bounded pooled PDO/Redis resources, async HTTP transport and `Async::all()`,
   `race()`, `map()` and `timeout()`. FPM and the synchronous runtimes remain
   synchronous and do not pay for these pools.
+- **Extensionless Fiber runtime (optional `stride/async-fiber`)**: Amp/Revolt
+  provides an alternative async HTTP server and concurrency primitives without
+  Swoole. Async MySQL/PostgreSQL/Redis adapters are still in progress; current
+  PDO and blocking Redis usage is rejected explicitly under Fiber.
 - **Parallel tasks**: compile-time validated `#[ParallelTask]` jobs can run in
   the NTS process pool, Swoole task workers, true PHP threads via ZTS +
   `ext-parallel`, or the optional Rust `NativePool`. These backends have
@@ -208,6 +212,8 @@ when an app references their classes:
 - `stride/log` — PSR-3 `Logger` with `ErrorLogLogger`, `StreamLogger`, `JsonLogger`.
 - `stride/async` — optional Swoole/OpenSwoole runtime, structured concurrency,
   pooled I/O, Swoole task workers and ZTS `ext-parallel` support.
+- `stride/async-fiber` — optional Amp/Revolt runtime and HTTP server; protocol
+  database/cache adapters are not available yet.
 
 See each package README for install, config and wiring.
 
