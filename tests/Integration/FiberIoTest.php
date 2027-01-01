@@ -37,9 +37,8 @@ test('fiber database and Redis adapters match Stride contract behavior against l
                     if (!is_string($dsn) || $dsn === '') {
                         continue;
                     }
-                    $poolClass = $driver === 'mysql'
-                        ? \Amp\Mysql\MysqlConnectionPool::class
-                        : \Amp\Postgres\PostgresConnectionPool::class;
+                    $poolName = $driver === 'mysql' ? 'Mysql' : 'Postgres';
+                    $poolClass = sprintf('Amp\\%1$s\\%1$sConnectionPool', $poolName);
                     if (!class_exists($poolClass)) {
                         continue;
                     }

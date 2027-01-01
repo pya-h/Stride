@@ -43,7 +43,8 @@ is opt-in per route rather than automatic.
 - Chunks are produced lazily by `send()`; headers are final once the first chunk is out.
 - `send()` drains active output buffers before the first chunk, so an `output_buffering`
   php.ini setting cannot batch the stream.
-- In the experimental worker mode a streamed response is drained buffered into the
-  `[status, headers, body]` reply; true incremental worker streaming is future work.
+- The optional native worker writes streamed response chunks incrementally after
+  headers are sent. Its Rust socket loop multiplexes connections, while each PHP
+  handler remains serial within its worker; it does not provide TLS.
 - `php bin/stride openapi --root examples/streaming` emits the OpenAPI document for these
   routes.

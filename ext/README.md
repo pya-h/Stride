@@ -64,21 +64,27 @@ compiled app uses the native router when the extension is loaded and the PHP rou
 otherwise; `--engine=php` forces the PHP engine. Worker mode with more than one
 worker additionally needs `ext-pcntl`.
 
-## Worker mode (experimental)
+## Native worker runtime
 
-`Stride\Rt\Server::run($handler, $host, $port, $options)` is the loop behind
-`Application::serve()` and `stride serve`: it binds with `SO_REUSEPORT` (unix),
-serves keep-alive HTTP/1.1 connections on the calling thread, and returns when
-SIGTERM/SIGINT arrives. The handler receives an assoc request array (`method`,
+`Stride\Rt\Server::run($handler, $host, $port, $options)` is the HTTP loop behind
+`Application::serve()` and `stride serve`: it polls multiple keep-alive HTTP/1.1
+sockets in Rust and returns when SIGTERM/SIGINT arrives. It decodes chunked
+request bodies and writes streamed response bodies incrementally; the handler
+receives the complete request body in its assoc request array (`method`,
 `target`, `path`, `query_string`, `version`, `headers`, `body`, `remote_addr`)
-and returns `[status, [[name, value], ...], body]`; see the design notes
-for the full contract and limitations (buffered responses, no TLS). Options
-include `max_requests` and `max_rss_bytes` (`0` = unlimited): reaching either
-finishes the current response, closes keep-alive connections, and returns so
-`NativeServerRuntime` can respawn the worker in its slot.
+and returns `[status, [[name, value], ...], body]`; a body may be a string or a
+stream producer. PHP callbacks execute serially within each worker, preserving
+Zend safety; socket multiplexing does not make arbitrary PHP handlers
+concurrent. The runtime does not provide TLS, so terminate TLS at a trusted
+reverse proxy. Duplicate request headers are joined with `, `.
+
+Options include `max_requests` and `max_rss_bytes` (`0` = unlimited): reaching
+either finishes the current response, closes keep-alive connections, and returns
+so `NativeServerRuntime` can respawn the worker in its slot. More than one worker
+requires `ext-pcntl`; worker-local singleton state is not shared across forks.
 
 ```bash
 php -d extension=$PWD/ext/target/release/libstride_ext.so bin/stride serve --root skeleton --host 127.0.0.1 --port 8080 --workers 2
 ```
 
-A PIE package is the planned distribution path once the extension is stable.
+A PIE package is the planned distribution path for the extension.

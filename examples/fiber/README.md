@@ -1,4 +1,4 @@
-# Extensionless Fiber runtime
+# Swoole-free Fiber runtime
 
 This small app demonstrates the optional `stride/async-fiber` server without
 database or cache dependencies. It uses Stride's ordinary direct-style handler

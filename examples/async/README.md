@@ -5,7 +5,8 @@ Demonstrates Stride's **Option B** transparent async design using `stride/async`
 `Promise` / `->await()` coloring:
 
 - On **PHP-FPM / sync CLI / `php -S`**: `Stride\Db\DatabaseFactory::create()` returns
-  `PdoDatabase` and `Async::all()` / `TaskGroup` execute sequentially with zero overhead.
+  `PdoDatabase` and `Async::all()` / `TaskGroup` execute sequentially without coroutine
+  scheduling or async-client setup.
 - On **Swoole / OpenSwoole (`stride serve --runtime=swoole`)**: `Application::serveModule()`
   boots the app post-fork after activating `SwooleRuntime`, so `DatabaseFactory::create()`
   returns `PooledPdoDatabase` automatically and `Async::all()` / `Async::map()` /

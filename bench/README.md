@@ -8,6 +8,36 @@ php bench/engines.php  # PHP vs native router (extension required)
 php bench/worker.php   # Stride worker loopback throughput (extension required)
 ```
 
+## Async I/O and task-pool benchmarks
+
+`bench/async.php` compares supported server runtimes on controlled wait-heavy
+requests and, when configured, real MySQL/PostgreSQL/Redis waits. It reports
+throughput, latency percentiles, errors, and process-tree PSS; use it alongside,
+not instead of, the CPU/task-pool benchmark.
+
+```bash
+# Dedicated simulated 50 ms wait; no database credentials needed
+php bench/async.php --engines=fpm,native,swoole --scenarios=sim \
+  --concurrency=1,16,64 --duration=3s --warmup=1s --runs=3 --workers=4
+
+# CPU/task execution backends available in this PHP build
+php bench/threads.php
+```
+
+FPM comparisons require nginx, PHP-FPM, and `wrk`; native requires the Stride
+extension; Swoole requires `ext-swoole` or `ext-openswoole`. MySQL,
+PostgreSQL, Redis, and Fiber scenarios have their own optional runtime and
+environment requirements documented by `bench/async.php` and the
+[`stride/async-fiber`](../packages/async-fiber/README.md) package. A skipped
+backend means it was unavailable or not configured for that run, not that its
+performance is zero. Use a dedicated machine, repeat whole sweeps, and retain
+the JSON/raw output with the rendered report.
+
+The 2027-01-01 simulated-wait run is in
+[`results/2027-01-02-async-final-bench.md`](results/2027-01-02-async-final-bench.md);
+it is not a database benchmark. Existing database/Fiber measurements and their
+methodology are linked from the report and root README.
+
 ## Real-HTTP benchmark (M5)
 
 `bench/real.php` serves each fixture app over real HTTP (nginx + php-fpm by
@@ -67,7 +97,9 @@ Outputs per run: `bench/results/<date>-real/summary.json`,
 
 Single machine; governor/turbo recorded in the report, not pinned.
 SQLite is a local file (framework + PDO cost), not a network database.
-Stride worker mode is measured separately (`bench/results/worker-*.md`).
+The native worker is measured separately (`bench/results/worker-*.md`); it
+multiplexes sockets, but its PHP callbacks remain serial per worker. This is
+not equivalent to Swoole/Fiber coroutine overlap.
 
 ### Incremental build timing
 

@@ -748,7 +748,8 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 Application::create(AppModule::class, root: dirname(__DIR__))->run();
 ```
 
-Worker mode (experimental, needs the native extension; `server.php`):
+Optional native worker mode (needs the native extension and, for multiple
+workers, `ext-pcntl`; `server.php`):
 
 ```php
 #!/usr/bin/env php
@@ -768,8 +769,10 @@ Application::create(AppModule::class, root: __DIR__)
 php server.php
 ```
 
-The same `AppModule`, the same compiled artifact, the same controllers. Only the process
-model changes.
+The same `AppModule`, compiled artifact and controllers are used. The native server
+multiplexes HTTP sockets in Rust and streams response chunks incrementally, but PHP
+callbacks run serially within each worker to preserve Zend safety. This is a separate
+execution model from Swoole/Fiber coroutine concurrency; see sections 16 and 17.
 
 ---
 
@@ -1056,9 +1059,192 @@ container.
   Service scheduling is in core: `#[Every]` methods run through
   `stride schedule:work`; see `docs/SCHEDULING.md`.
   Streaming and SSE are implemented and opt-in (`Response::stream`,
-  `::streamFile`, `::sse`); the worker drains streams buffered.
+  `::streamFile`, `::sse`); the native worker writes stream chunks incrementally.
 - No runtime reflection, no facades, no service locator, no annotations.
 - No runtime module registration or dynamic provider graphs.
 
 If an app needs one of these, it should be a package, not core. That keeps the framework
 small and the request path honest.
+
+---
+
+## 16. Async I/O: Swoole/OpenSwoole and Amp/Revolt Fiber
+
+Stride's async design keeps handlers in direct style. A controller calls a database or
+HTTP method and receives its normal result; it does not expose promises or require
+`await` syntax. At runtime, the selected async server and configured adapters determine
+whether supported I/O waits can yield to other work.
+
+```php
+use Stride\Async\Async;
+
+$services = Async::timeout(1.0, static fn (): array => Async::all([
+    'catalog' => static fn (): string => $catalog->lookup($sku),
+    'pricing' => static fn (): string => $pricing->quote($sku),
+    'inventory' => static fn (): string => $inventory->available($sku),
+]));
+
+$squares = Async::map(
+    [1, 2, 3, 4],
+    static function (int $value): int {
+        Async::sleep(0.01);
+
+        return $value * $value;
+    },
+    concurrency: 2,
+);
+```
+
+On synchronous PHP-FPM or the built-in server, the same APIs fall back to sequential
+execution: the three simulated 30 ms waits take about 90 ms, plus overhead. Under a
+compatible coroutine runtime they can overlap, so elapsed time approaches the slowest
+wait plus scheduling and response overhead. This is a latency/throughput benefit for
+wait-heavy work, not a speedup for CPU-bound PHP.
+
+### Runtime choices
+
+| Runtime | Execution model | Strengths | Costs and constraints |
+|---|---|---|---|
+| PHP-FPM / sync CLI | Ordinary synchronous calls | Default PHP deployment, broad extension compatibility, strong request isolation | A worker is occupied for the full wait; parallel outbound requests are sequential |
+| Swoole/OpenSwoole | Multiple request coroutines on each long-lived worker event loop | Mature hook support; pooled MySQL/PostgreSQL and Redis integrations; configurable worker and task-worker processes | Requires extension and long-lived-worker discipline; blocking calls stall the worker; initialize pooled resources after fork |
+| Amp/Revolt Fiber | Cooperative Fibers on one event loop | Async server without Swoole; Amp protocol adapters can provide async SQL/Redis | Current Stride Fiber server uses one worker; requires optional Amp clients; blocking PDO and filesystem I/O remain blocking |
+| Stride native HTTP worker | Rust polls/multiplexes sockets; PHP callbacks execute serially per worker | Persistent boot, keep-alive, streaming and multiple worker processes without coroutine API changes | Socket multiplexing is not PHP-handler concurrency; no TLS; worker-local singleton state; extension required |
+
+`server.runtime = auto` selects Swoole/OpenSwoole, then native, then Fiber when
+available. Choose explicitly in deployment configuration when a specific operational
+model is required. Do not assume that installing an extension makes all libraries
+non-blocking: coroutine overlap only occurs through the active runtime's hooks or
+compatible async clients.
+
+### Choosing a model
+
+- **Use synchronous FPM** for ordinary CRUD, blocking extensions, shared hosting, or
+  when per-request process isolation is more valuable than keeping application state warm.
+- **Use Swoole** for I/O-heavy services with supported clients, enough concurrent waits
+  to justify a long-running server, and an operational plan for worker lifecycle and
+  state isolation.
+- **Use Fiber** when the Amp/Revolt ecosystem fits and a single event-loop worker meets
+  the deployment target. It can improve wait overlap without Swoole, but it is not an
+  automatic adapter for arbitrary blocking PHP libraries.
+- **Use the native worker** when persistent boot and socket multiplexing are useful but
+  controller code should remain synchronous. Add worker processes for parallel request
+  handling; one PHP callback at a time runs in each worker.
+- **Offload CPU-heavy work to a task pool**, rather than expecting an event loop to
+  parallelize it.
+
+SQLite is a particularly important exception: local file operations block even under
+Swoole hooks. Use a network database for non-blocking database I/O or move blocking
+work into a task worker.
+
+### What the latest wait benchmark says
+
+On the local PHP 8.4.28 NTS machine, a controlled `Async::sleep(50 ms)` route was tested
+at 64 client connections with four server workers. At that load Swoole measured
+1,214 req/s, p95 60.59 ms and 37.5 MiB process-tree PSS. FPM measured 78.3 req/s,
+p95 827.19 ms and 32.8 MiB; the synchronous native-worker handler measured
+71.4 req/s, p95 1,409.01 ms and 27.1 MiB. The approximate 15.5× throughput ratio
+between Swoole and FPM applies only to this synthetic wait-overlap scenario. It is
+not a forecast for a database, a CPU-bound endpoint, another machine, or a differently
+sized pool. All three had zero reported errors in this run. Full methodology and
+percentiles: [`bench/results/2027-01-02-async-final-bench.md`](../bench/results/2027-01-02-async-final-bench.md).
+
+The result illustrates the design trade-off: async workers can serve other requests
+while supported I/O waits, increasing throughput and keeping latency close to the wait
+duration. They also retain process state and consume memory for the runtime, pools and
+coroutines. FPM's process-per-request model is simpler and often adequate when
+concurrency is modest or request time is dominated by CPU.
+
+For a runnable Swoole example, see [`examples/async/`](../examples/async/README.md);
+for the Fiber timer example without Swoole, see [`examples/fiber/`](../examples/fiber/README.md).
+Earlier MySQL, PostgreSQL and Redis captures measure actual protocol waits and must not
+be confused with the simulated 50 ms timer above.
+
+---
+
+## 17. Parallel tasks: processes, Swoole tasks, true threads and Rust
+
+Async I/O and parallel execution are complementary, not synonyms. Fibers/coroutines
+cooperatively share an event loop and are ideal when work spends time waiting. A task
+pool runs independent work on other processes or threads, which is appropriate for
+CPU-heavy hashing, image processing, or a blocking library call. A task pool cannot
+make an unsafe object graph transferable: Stride uses compile-time metadata plus
+explicit input/output DTOs to keep the boundary visible.
+
+```php
+use Example\Threads\Tasks\HashWorkTask;
+use Example\Threads\Tasks\HashWorkInput;
+use Stride\Async\ThreadPool;
+
+final class HashController
+{
+    public function __construct(private readonly ThreadPool $pool) {}
+
+    /** @param list<HashWorkInput> $items */
+    public function hash(array $items): array
+    {
+        // Input keys are retained in the result array.
+        return $this->pool->map(HashWorkTask::class, $items);
+    }
+}
+```
+
+`#[ParallelTask]` tasks must be concrete, stateless (no required constructor
+dependencies), and use transferable payload/result types such as readonly DTOs.
+That makes serialization, object ownership and failure boundaries explicit. `map()`
+preserves input keys; `submit()` handles one task. The pool should be shut down by its
+owner during application lifecycle teardown.
+
+```php
+use Stride\Attributes\ParallelTask;
+
+final readonly class HashInput
+{
+    public function __construct(public string $label, public string $payload) {}
+}
+
+final readonly class HashResult
+{
+    public function __construct(public string $label, public string $digest) {}
+}
+
+#[ParallelTask]
+final class HashTask
+{
+    public function __invoke(HashInput $input): HashResult
+    {
+        return new HashResult(
+            label: $input->label,
+            digest: hash('sha256', $input->payload),
+        );
+    }
+}
+```
+
+| Backend | Actually uses | Requirements | Pros | Trade-offs |
+|---|---|---|---|---|
+| `ProcessThreadPool` | Separate PHP processes | PCNTL and Unix socket pairs | Works with ordinary NTS PHP; genuine CPU parallelism across cores | Process and IPC overhead; data must cross a serialized message boundary; no shared mutable PHP heap |
+| `SwooleTaskPool` | Swoole task-worker processes | Swoole server configured with task workers | Fits a Swoole deployment; can offload blocking work from coroutine workers | Swoole-specific lifecycle; task serialization and worker capacity still matter |
+| `ParallelThreadPool` | PHP OS threads | ZTS PHP and `ext-parallel` | Lower process boundary overhead for supported transferable values | Harder deployment; thread-safe transfer rules; unavailable on standard NTS builds |
+| `Stride\Rt\NativePool` | Rust worker threads | Stride native extension | Avoids Zend calls from foreign threads for supported native operations | Narrow API; cannot execute arbitrary PHP task callbacks |
+
+**Naming clarification:** `ThreadPool` is the common contract name, not a claim that every
+backend uses threads. `ProcessThreadPool` specifically uses processes. The
+`/capabilities` route in [`examples/threads/`](../examples/threads/README.md) reports
+which engines are available and whether the selected backend uses true PHP OS threads.
+
+### When parallel work helps
+
+Parallelism helps only when each task is large enough to amortize process/thread setup,
+IPC, serialization and scheduling. Tiny jobs can be slower in a pool than inline PHP.
+For CPU-bound work, speedup is capped by available cores and Amdahl's law; memory
+bandwidth or shared downstream services can become the next bottleneck. For I/O-bound
+work, first consider async clients; adding a process pool can increase database
+connections and memory without improving throughput.
+
+The local NTS benchmark used 16 independent SHA-256 jobs (25,000 rounds each):
+inline work took 287.1 ms, `ProcessThreadPool` with eight workers took 108.2 ms
+(about 2.65× faster), and `SwooleTaskPool` took 145.7 ms (about 1.97× faster).
+These short measurements depend on task size and host load. ZTS `ext-parallel` and the
+Rust `NativePool` were unavailable in that run, so no result is claimed for them.
+See the [NTS thread report](../bench/results/2027-01-01-threads-nts.md) and run
+[`php bench/threads.php`](../bench/README.md) on the target PHP build.

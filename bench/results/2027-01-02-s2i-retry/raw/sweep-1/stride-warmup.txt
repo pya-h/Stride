@@ -1,0 +1,15 @@
+/usr/bin/wrk -t 4 -c 50 -d 2s --timeout 10s --latency http://127.0.0.1:34449/health
+Running 2s test @ http://127.0.0.1:34449/health
+  4 threads and 50 connections
+  Thread Stats   Avg      Stdev     Max   +/- Stdev
+    Latency    10.38ms    3.08ms  23.75ms   59.08%
+    Req/Sec     1.16k   349.35     1.89k    78.75%
+  Latency Distribution
+     50%   11.05ms
+     75%   12.91ms
+     90%   14.15ms
+     99%   16.49ms
+  9244 requests in 2.01s, 2.20MB read
+Requests/sec:   4608.83
+Transfer/sec:      1.09MB
+

@@ -18,3 +18,4 @@ parameters:
     scanFiles:
         - tests/Stubs/RtRouter.php
         - tests/Stubs/RtServer.php
+        - bench/async.php

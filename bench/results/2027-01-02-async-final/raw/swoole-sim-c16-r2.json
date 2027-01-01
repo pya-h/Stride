@@ -1,0 +1,19 @@
+{
+    "requests": 928,
+    "attempts": 928,
+    "elapsed_seconds": 3.035771434,
+    "rps": 305.68836296652495,
+    "median_ms": 50.787029,
+    "p50_ms": 50.787029,
+    "p95_ms": 60.379654,
+    "p99_ms": 64.988884,
+    "mean_ms": 52.32635558512933,
+    "max_ms": 66.083187,
+    "errors": 0,
+    "error_rate_percent": 0,
+    "status_counts": {
+        "200": 928
+    },
+    "pss_peak_kib": 36216,
+    "pss_after_kib": 36216
+}

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Stride — the compiled PHP framework</title>
-<meta name="description" content="A complete guide to Stride: a compiled, zero-runtime-dependency backend framework for PHP with modules, typed routing, validation, optional database/ORM/cache/log packages, a native engine and measured benchmarks.">
+<meta name="description" content="A complete guide to Stride: a compiled, zero-runtime-dependency PHP backend framework with typed routing, async I/O, parallel task pools, optional packages, a native engine and measured benchmarks.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234f46e5'/%3E%3Cstop offset='1' stop-color='%230d9488'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M19 22h26M19 32h18M19 42h26' stroke='white' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -61,6 +61,8 @@
       <a class="nav-link" href="#orm">ORM</a>
       <a class="nav-link" href="#cache">Cache</a>
       <a class="nav-link" href="#logging">Logging</a>
+      <a class="nav-link" href="#async">Async I/O</a>
+      <a class="nav-link" href="#parallelism">Parallel tasks</a>
     </div>
     <div class="nav-group">
       <div class="nav-group__title">Under the hood</div>
@@ -88,9 +90,9 @@
         </div>
         <div class="stat-grid">
           <div class="stat"><div class="stat__value">0</div><div class="stat__label">runtime dependencies</div></div>
-          <div class="stat"><div class="stat__value">~80 µs</div><div class="stat__label">warm boot, PHP engine</div></div>
+          <div class="stat"><div class="stat__value">~103 µs</div><div class="stat__label">warm app creation, PHP CLI</div></div>
           <div class="stat"><div class="stat__value">5,000</div><div class="stat__label">routes with flat matching</div></div>
-          <div class="stat"><div class="stat__value">8.7k</div><div class="stat__label">req/s on a trivial route (FPM)</div></div>
+          <div class="stat"><div class="stat__value">6.6k</div><div class="stat__label">req/s health route, FPM</div></div>
         </div>
       </section>
 
@@ -613,11 +615,11 @@ require dirname(__DIR__) . '/vendor/autoload.php';
 Application::create(AppModule::class, root: dirname(__DIR__))-&gt;run();</code></pre>
         </div>
         <div class="code-block">
-          <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">server.php (experimental worker mode)</span></div>
+          <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">server.php (optional native worker)</span></div>
           <pre><code>Application::create(AppModule::class, root: __DIR__)
     -&gt;serve(host: '0.0.0.0', port: 8080, workers: 4);</code></pre>
         </div>
-        <p>The same module, artifact and controllers. Only the process model changes. FPM remains the default.</p>
+        <p>The same module, artifact and controllers. The optional native worker multiplexes sockets in Rust and writes stream chunks incrementally, but PHP callbacks remain serial within each worker. FPM remains the default; use Swoole or Fiber when coroutine overlap is required.</p>
       </section>
 
       <section class="section" id="cli" data-title="CLI and the build pipeline">
@@ -907,15 +909,124 @@ final class AppModule {}</code></pre>
         <p>Context is interpolated safely: throwing <code>Stringable</code> values, recursive arrays and invalid UTF-8 never crash the logger. JSON logs sanitise context recursively (nesting is capped; circular and self-referencing structures are truncated), record <code>JsonSerializable</code> objects, <code>DateTimeInterface</code> values and private object properties; text loggers escape line breaks. If a record cannot be JSON-encoded at all, the JSON logger emits a degraded record instead of an empty object.</p>
       </section>
 
+      <section class="section" id="async" data-title="Async I/O">
+        <div class="section__kicker">Optional execution model</div>
+        <h2>Async I/O without promise-colored controllers</h2>
+        <p>Stride keeps the core and the default request model synchronous. The optional <code>stride/async</code> and <code>stride/async-fiber</code> packages can run the same direct-style controller code on Swoole/OpenSwoole coroutines or Amp/Revolt Fibers. On compatible runtimes, independent socket waits can overlap; on ordinary PHP-FPM and the built-in server, the same helper calls execute synchronously. This is cooperative concurrency, not parallel PHP execution.</p>
+        <div class="code-block">
+          <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">controller fan-out</span></div>
+          <pre><code>use Stride\Async\Async;
+
+$services = Async::timeout(1.0, static fn (): array =&gt; Async::all([
+    'catalog' =&gt; static fn (): string =&gt; $catalog-&gt;lookup($sku),
+    'pricing' =&gt; static fn (): string =&gt; $pricing-&gt;quote($sku),
+    'inventory' =&gt; static fn (): string =&gt; $inventory-&gt;available($sku),
+]));
+
+$squares = Async::map(
+    [1, 2, 3, 4],
+    static function (int $value): int {
+        Async::sleep(0.01);
+        return $value * $value;
+    },
+    concurrency: 2,
+);</code></pre>
+        </div>
+        <p>With three independent 30 ms waits, synchronous execution takes roughly 90 ms plus overhead. If all three calls use supported non-blocking I/O, a coroutine runtime can approach the longest individual wait plus scheduling and response overhead. <code>Async::map()</code> bounds fan-out so a large input does not create unbounded downstream pressure. In the example, four timer jobs run at most two at a time. Timeouts, cancellation, task groups, semaphores, channels and request-local <code>Context</code> are available for more involved workflows.</p>
+
+        <h3>Runtime choices: what is actually concurrent?</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Runtime</th><th>Execution model</th><th>Advantages</th><th>Costs and constraints</th></tr></thead>
+            <tbody>
+              <tr><td><strong>PHP-FPM / sync CLI</strong></td><td>Ordinary synchronous calls; one request occupies its worker until completion.</td><td>Default PHP deployment, broad extension compatibility, strong request isolation.</td><td>Waits are sequential unless delegated; capacity is bounded by available request workers.</td></tr>
+              <tr><td><strong>Swoole / OpenSwoole</strong></td><td>Multiple request coroutines share each long-lived worker event loop.</td><td>Hook-aware I/O and pooled MySQL/PostgreSQL/Redis adapters; configurable worker and task-worker processes.</td><td>Requires extension and worker-state discipline. A blocking call stalls that worker's event loop; initialize connections after fork.</td></tr>
+              <tr><td><strong>Amp / Revolt Fiber</strong></td><td>Cooperative Fibers yield through compatible async clients on one event loop.</td><td>Async HTTP server without Swoole; optional Amp SQL/Redis protocol adapters.</td><td>Stride's Fiber server currently uses one worker. PDO, filesystem I/O and arbitrary blocking libraries remain blocking.</td></tr>
+              <tr><td><strong>Native HTTP worker</strong></td><td>Rust polls/multiplexes sockets; each worker executes PHP callbacks serially.</td><td>Persistent boot and keep-alive without converting handlers to a coroutine API; add worker processes for request parallelism.</td><td>Socket multiplexing is not PHP-handler concurrency. Optional extension, no TLS, and singleton state is worker-local.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p><code>server.runtime = auto</code> selects Swoole/OpenSwoole, then native, then Fiber when available. Choose an explicit runtime in production when you need a stable deployment contract. Installing an async runtime does not make arbitrary PHP libraries non-blocking: only supported hooks or async clients yield to other work.</p>
+
+        <h3>How to choose</h3>
+        <ul>
+          <li><strong>Keep FPM</strong> for conventional CRUD, blocking extensions, shared hosting, modest concurrency, or when request isolation matters more than warm process reuse.</li>
+          <li><strong>Choose Swoole</strong> when requests have many supported network waits and the team can manage long-lived workers, pool sizing, post-fork initialization and state reset.</li>
+          <li><strong>Choose Fiber</strong> when Amp/Revolt clients meet the dependency and deployment needs and one event-loop worker is sufficient. It is not a universal wrapper around blocking PHP APIs.</li>
+          <li><strong>Choose the native worker</strong> when persistent boot and socket multiplexing help but application callbacks should remain synchronous. Add multiple worker processes for request concurrency; each PHP callback still runs serially inside its worker.</li>
+          <li><strong>Choose task-pool parallelism</strong> for CPU-heavy or blocking work that can cross an explicit input/output boundary; an event loop does not accelerate CPU-bound PHP.</li>
+        </ul>
+        <div class="callout">
+          <span class="callout__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 2"/></svg></span>
+          <p><strong>Blocking caveat:</strong> SQLite file I/O remains blocking even under Swoole hooks. Use a network database for supported non-blocking database I/O, or offload blocking SQLite work to a task worker. Unhooked native extensions can block the coroutine worker too.</p>
+        </div>
+
+        <h3>Measured wait-overlap effect</h3>
+        <p>A local PHP 8.4.28 NTS experiment used a controlled 50 ms <code>Async::sleep()</code> route, 64 client connections, four server workers and three short runs. Every engine reported zero errors. At this load:</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Engine</th><th class="num">Throughput</th><th class="num">p95 latency</th><th class="num">Process-tree PSS</th><th>What the result shows</th></tr></thead>
+            <tbody>
+              <tr><td>Swoole</td><td class="num">1,214 req/s</td><td class="num">60.59 ms</td><td class="num">37.5 MiB</td><td>Many 50 ms waits overlap; latency remains near one wait.</td></tr>
+              <tr><td>PHP-FPM</td><td class="num">78.3 req/s</td><td class="num">827.19 ms</td><td class="num">32.8 MiB</td><td>Requests consume a worker while waiting.</td></tr>
+              <tr><td>Native synchronous worker</td><td class="num">71.4 req/s</td><td class="num">1,409.01 ms</td><td class="num">27.1 MiB</td><td>Socket polling does not make the synchronous PHP callback yield.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The ~15.5× Swoole/FPM throughput ratio is an observation for this synthetic timer workload, not a general framework or database speedup. Real DB/Redis waits, connection caps, CPU work, worker counts and host resources change the outcome. Async servers also retain pools and app state, increasing per-worker memory and operational responsibility. Full report: <a href="../../bench/results/2027-01-02-async-final-bench.md">async benchmark methodology and results</a>. Earlier protocol benchmarks use real MySQL/PostgreSQL/Redis waits and must not be presented as this timer experiment.</p>
+        <p>Runnable examples: <a href="../../examples/async/README.md">Swoole and direct-style database example</a> and <a href="../../examples/fiber/README.md">Fiber example without Swoole</a>.</p>
+      </section>
+
+      <section class="section" id="parallelism" data-title="Parallel tasks">
+        <div class="section__kicker">Optional execution model</div>
+        <h2>Parallel tasks for CPU work and blocking calls</h2>
+        <p>Async I/O and parallel execution address different bottlenecks. Coroutines overlap supported waits on an event loop. A task pool executes independent tasks in separate processes, true PHP threads, Swoole task workers or Rust workers. Use the latter for CPU-heavy operations or blocking libraries, not as a substitute for async network clients.</p>
+        <div class="code-block">
+          <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">typed task boundary</span></div>
+          <pre><code>use Example\Threads\Tasks\HashWorkTask;
+use Stride\Async\ThreadPool;
+
+final class HashController
+{
+    public function __construct(private readonly ThreadPool $pool) {}
+
+    public function hash(array $items): array
+    {
+        return $this-&gt;pool-&gt;map(HashWorkTask::class, $items);
+    }
+}</code></pre>
+        </div>
+        <p>A task is declared with <code>#[ParallelTask]</code> and is validated at build time. The contract favors concrete stateless classes with no required constructor dependencies and transferable input/output DTOs, often <code>readonly</code>. This explicit boundary avoids trying to move a live service container, PDO connection or arbitrary object graph across processes or threads. <code>map()</code> retains input keys; <code>submit()</code> runs one task.</p>
+
+        <h3>Backends and their trade-offs</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Backend</th><th>Mechanism</th><th>Requirements</th><th>Good fit</th><th>Costs / limitations</th></tr></thead>
+            <tbody>
+              <tr><td><code>ProcessThreadPool</code></td><td>Separate PHP processes over IPC</td><td>PCNTL and Unix socket pairs</td><td>CPU work on standard NTS PHP; process-isolated blocking tasks</td><td>Serialization, IPC and process overhead; no shared mutable PHP heap.</td></tr>
+              <tr><td><code>SwooleTaskPool</code></td><td>Swoole task-worker processes</td><td>Swoole server configured with task workers</td><td>Offload blocking work from coroutine workers; reuse Swoole deployment lifecycle</td><td>Swoole-specific lifecycle, bounded task capacity and serialized messages.</td></tr>
+              <tr><td><code>ParallelThreadPool</code></td><td>PHP OS threads</td><td>ZTS PHP plus <code>ext-parallel</code></td><td>CPU tasks where thread-transfer semantics and deployment are supported</td><td>Unavailable on ordinary NTS PHP; transferable values and thread-safe boundaries are required.</td></tr>
+              <tr><td><code>Stride\Rt\NativePool</code></td><td>Rust worker threads</td><td>Stride native extension</td><td>Supported native operations such as hashing without PHP callbacks on foreign threads</td><td>Narrow API; cannot execute arbitrary PHP tasks.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p><strong>Naming matters:</strong> <code>ThreadPool</code> is the shared interface name. <code>ProcessThreadPool</code> uses processes and does not provide true PHP OS threads. The <a href="../../examples/threads/README.md">threads example</a> reports available engines and demonstrates a process-backed hash batch.</p>
+
+        <h3>When does a pool improve performance?</h3>
+        <p>Task granularity must exceed the scheduling, startup and serialization cost. A pool can make small jobs slower. For CPU-bound work, speedup is limited by available cores, parallelizable fraction, memory bandwidth and CPU quotas. For I/O-bound work, first consider a compatible async client: multiplying processes can consume more connections and memory while making the downstream database the new bottleneck.</p>
+        <p>In the local PHP 8.4.28 NTS SHA-256 batch test, 16 jobs × 25,000 rounds took 287.1 ms inline, 108.2 ms with eight <code>ProcessThreadPool</code> workers (~2.65× faster), and 145.7 ms with <code>SwooleTaskPool</code> (~1.97× faster). These are workload- and machine-specific timings, not benchmark guarantees. ZTS <code>ext-parallel</code> and Rust <code>NativePool</code> were unavailable in that run, so there is no result for those backends. See the <a href="../../bench/results/2027-01-01-threads-nts.md">NTS thread report</a>.</p>
+        <p>Run the relevant measurement on the target deployment with <code>php bench/threads.php</code>. Keep thread/task-pool CPU measurements separate from HTTP async I/O results: they answer different performance questions.</p>
+      </section>
+
       <section class="section" id="engine" data-title="PHP vs native engine">
         <div class="section__kicker">Under the hood</div>
         <h2>PHP engine vs native engine</h2>
-        <p>There are three execution modes. The default is the PHP engine, and it is a complete implementation — the extension is never required.</p>
+        <p>The router engine and server runtime are independent choices. The default PHP engine is a complete implementation — the native extension is never required. FPM is the default server model; optional worker runtimes change process lifetime and concurrency behavior without changing application controllers.</p>
         <div class="cards">
           <div class="card">
             <div class="card__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m8 9-4 3 4 3M16 9l4 3-4 3M14 5l-4 14"/></svg></div>
             <h3>PHP engine · default</h3>
-            <p>Pure PHP router and dispatcher. Flat matching to 5,000 routes, ~80 µs warm boot, no extension.</p>
+            <p>Pure PHP router and dispatcher. Flat matching to 5,000 routes; the latest local run measured 102.5 µs warm app creation. No extension.</p>
           </div>
           <div class="card">
             <div class="card__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 4h16v16H4z"/><path d="M9 9h6v6H9z"/></svg></div>
@@ -924,8 +1035,8 @@ final class AppModule {}</code></pre>
           </div>
           <div class="card">
             <div class="card__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="5"/></svg></div>
-            <h3>Worker mode · experimental</h3>
-            <p>A Rust HTTP/1.1 loop boots the app once per worker. FPM stays the production default.</p>
+            <h3>Native worker · optional</h3>
+            <p>Rust polls HTTP sockets and streams responses incrementally. PHP callbacks are serial per worker; add processes for request parallelism. No TLS.</p>
           </div>
         </div>
         <h3>Measured router-only comparison</h3>
@@ -999,10 +1110,23 @@ final class AppModule {}</code></pre>
         </ul>
 
         <h3>Worker mode, separately</h3>
-        <p>The experimental native worker boots once per process and served 100,000 sequential keep-alive loopback requests at ~24k req/s with no RSS growth in the recorded run. A separate single-connection run measured 20,413 req/s. These are client-bound loopback observations, not two-worker scaling or server-capacity measurements. They live in <code>bench/results/worker-2026-12-14.md</code> and are not mixed into the FPM table.</p>
+        <p>The native worker boots once per process, polls sockets in Rust and handles response streams incrementally; each worker still invokes PHP callbacks serially. An earlier loopback test served 100,000 sequential keep-alive requests at ~24k req/s with no RSS growth. A separate single-connection run measured 20,413 req/s. These client-bound observations are not two-worker scaling or server-capacity measurements; see <code>bench/results/worker-2026-12-14.md</code>.</p>
+        <h3>Latest local reruns: kernel and real HTTP</h3>
+        <p>The kernel run on PHP 8.4.28 CLI measured <code>GET /health</code> at 2.943 µs and warm <code>Application::create()</code> at 102.5 µs. Static route matches remained about 251–283 ns and dynamic matches about 1.35–1.42 µs from 20 to 5,000 routes; details are in <a href="../../bench/results/kernel-2027-01-01.md">the kernel report</a>.</p>
+        <p>A fresh three-sweep real-HTTP capture used 1-second warmup and three 1-second runs per scenario on nginx/PHP-FPM, PHP 8.4.28, and the same local SQLite fixtures. The following are exploratory centers in req/s, not portable capacity claims:</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Scenario</th><th class="num">Stride</th><th class="num">Plain PHP</th><th class="num">Slim 4</th><th class="num">Symfony 8.2</th><th class="num">Laravel 12</th></tr></thead>
+            <tbody>
+              <tr><td>S0 health</td><td class="num">6,574</td><td class="num">8,577</td><td class="num">4,128</td><td class="num">2,118</td><td class="num">1,096</td></tr>
+              <tr><td>S4 one SQLite query</td><td class="num">4,888</td><td class="num">6,789</td><td class="num">3,220</td><td class="num">1,676</td><td class="num">1,028</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>The first short capture had socket errors in invalid-POST runs for Stride and Slim, so those affected figures should not be used. A longer isolated retry of those two fixtures passed with zero errors; it is documented at <a href="../../bench/results/2027-01-02-s2i-retry/report.md">the S2i retry report</a>. Full sweep data, ranges and caveats are in <a href="../../bench/results/2027-01-02-final-real/report.md">the real-HTTP report</a>. The capture came from a dirty worktree and a single laptop-class machine; rerun on the intended deployment before making decisions.</p>
         <div class="callout callout--ok">
           <span class="callout__icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg></span>
-          <p><strong>Re-run it:</strong> <code>php bench/real.php --sweeps=3</code>. The current harness reports medians of sweep medians and their ranges. A fresh run is needed before using a number as a release gate; the checked-in capture used an earlier best-of-three estimator.</p>
+          <p><strong>Measurement discipline:</strong> <code>php bench/real.php --sweeps=3</code> reports medians of sweep medians and their ranges. Neither this current rerun nor the older capture is a release gate: use repeated runs on controlled target hardware and retain all raw output.</p>
         </div>
       </section>
 
@@ -1035,7 +1159,7 @@ final class AppModule {}</code></pre>
           <li>No auth, sessions, mail or admin UI in core. Events/CQRS are built in; typed jobs are available through optional <code>stride/queue</code>.</li>
           <li>The ORM is intentionally small: two relation kinds in v1, no cascade or nested eager loading.</li>
           <li>The ecosystem is new. Laravel and Symfony have years of packages and hiring pools.</li>
-          <li>Native worker mode is experimental (chunked request bodies are decoded, responses are buffered, no TLS); FPM is the supported default.</li>
+          <li>The optional native worker multiplexes sockets and streams responses, but PHP callbacks are serial per worker and TLS must terminate at a proxy; FPM remains the default.</li>
         </ul>
       </section>
 
@@ -1193,9 +1317,9 @@ stride queue:work --queue mail --once</code></pre>
               <span class="pill">Size L</span>
               <span class="pill pill--accent">Partial</span>
             </div>
-            <p><strong>Problem.</strong> Worker mode is experimental and client-bound in benchmarks. It needs operational features before anyone should run it in production.</p>
+            <p><strong>Problem.</strong> A long-running PHP server has different state, security and backpressure risks from FPM. The worker needs clear lifecycle, observability and operational limits before teams can assess it responsibly.</p>
             <p><strong>Idea.</strong> Graceful shutdown with in-flight draining on SIGTERM, worker lifecycle hooks (<code>onBoot</code>, <code>onRequest</code>, <code>onShutdown</code>) with strict "no request state in singletons" checks, health/readiness endpoints, max-request recycling, structured access logs, backpressure config and a <code>stride serve --check</code> mode that validates the app is worker-safe.</p>
-            <p><strong>Shipped today.</strong> An experimental native worker server (<code>stride serve</code>) exists behind the optional extension, with a PHP-engine fallback. It supports graceful SIGTERM shutdown, post-fork worker lifecycle hooks, and clean worker recycling via <code>--max-requests</code> or <code>--max-rss-bytes</code>.</p>
+            <p><strong>Shipped today.</strong> The optional native worker (<code>stride serve</code>) boots the app once per worker, polls multiple HTTP sockets in Rust, streams response chunks incrementally, and supports graceful SIGTERM shutdown, post-fork lifecycle hooks and clean worker recycling via <code>--max-requests</code> or <code>--max-rss-bytes</code>. PHP callbacks remain serial per worker; there is no built-in TLS.</p>
             <p><strong>Effect.</strong> Worker mode is Stride's answer to RoadRunner/Hyperf, but only if it is boring to operate.</p>
           </article>
           <article class="idea">
@@ -1386,7 +1510,7 @@ stride queue:work --queue mail --once</code></pre>
           <table>
             <thead><tr><th>Area</th><th>Current state</th></tr></thead>
             <tbody>
-              <tr><td>Core</td><td>PHP 8.3+, AOT compiler, PHP engine, optional native router, experimental worker.</td></tr>
+              <tr><td>Core</td><td>PHP 8.3+, AOT compiler, PHP engine, optional native router and native HTTP worker.</td></tr>
               <tr><td>HTTP</td><td>JSON, streaming, SSE, conditional GET, body limits, strict routing, 405/OPTIONS semantics.</td></tr>
               <tr><td>Validation</td><td>Native types, defaults, enums and a fixed rule set; unknown body fields ignored in 1.0.</td></tr>
               <tr><td>Database</td><td>Raw PDO, schema builder, PHP and SQL migrations. MySQL/PostgreSQL dialects unit-tested; SQLite live-verified.</td></tr>

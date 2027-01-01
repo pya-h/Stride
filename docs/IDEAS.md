@@ -30,9 +30,10 @@ Stride now has an optional `stride/async` package for Swoole/OpenSwoole
 coroutine serving, structured concurrency, bounded connection pools, pooled
 PDO/Redis adapters, and an async HTTP transport. The core stays synchronous by
 default: FPM and sync CLI use the existing direct-style APIs and do not allocate
-async pools. On an async worker the same APIs select pooled, hook-aware drivers.
-This keeps the feature opt-in at deployment time instead of coloring every
-service method with promises.
+async pools. On Swoole/OpenSwoole, the same APIs select pooled, hook-aware
+drivers; the separate Fiber runtime uses Amp protocol adapters when the
+matching optional clients are installed. This keeps the feature opt-in at
+deployment time instead of coloring every service method with promises.
 
 The package also provides `SwooleTaskPool` for task-worker processes and
 `ParallelThreadPool` for true PHP OS threads on a ZTS build with
@@ -48,16 +49,26 @@ reached 1,207 req/s (p95 60.83 ms) and PostgreSQL reached 1,191 req/s
 (p95 65.10 ms); PHP-FPM in the same harness reached 77.5 and 72.7 req/s,
 respectively, with p95 latency above 830 ms. These are client-bound,
 single-machine wait-overlap observations, not production capacity promises.
-CPU-pool results use a separate workload. Raw reports and caveats are linked
-from the README.
+The subsequent 2027-01-02 simulated 50 ms timer run measured Swoole at
+1,214 req/s (p95 60.59 ms), versus 78.3 req/s for FPM and 71.4 req/s for the
+synchronous native worker at the same client concurrency. It isolates timer
+wait overlap; it is not another database result. A separate NTS CPU workload
+measured 16 × 25,000 SHA-256 tasks at 287.1 ms inline, 108.2 ms through an
+eight-worker `ProcessThreadPool`, and 145.7 ms through an eight-worker
+`SwooleTaskPool`. These benchmark effects are specific to their workload,
+host, worker count and process-tree memory footprint. Raw reports and caveats
+are linked from `docs/bench/COMPARISON.md`.
 
 **Limits still matter.** SQLite file operations and unhooked extensions block
 the Swoole worker thread; async does not accelerate CPU-bound request handlers.
 Swoole workers are long-lived and require request-state isolation and
-post-fork resource initialization. `ext-parallel` requires ZTS; native Rust
-workers must never call Zend from another OS thread. The Rust HTTP server still
-does not multiplex slow client I/O or stream PHP responses incrementally, and
-worker recycling under concurrent keep-alive connections is not yet lossless.
+post-fork resource initialization. Fiber is a separate one-worker Amp/Revolt
+runtime; blocking PDO/filesystem calls do not become asynchronous there.
+`ext-parallel` requires ZTS; native Rust workers must never call Zend from
+another OS thread. The native HTTP worker now multiplexes sockets and streams
+response bodies incrementally, but each PHP callback is serial per worker;
+it has no TLS and worker recycling closes keep-alive connections after the
+current response rather than preserving them across a restart.
 
 ---
 
@@ -591,23 +602,38 @@ frameworks usually leave entirely to the app.
 
 ## 8. Native worker as a first-class deployment target
 
-**Problem.** Worker mode is experimental and client-bound in benchmarks. It
-needs operational features before anyone should run it in production.
+**Current state.** The optional native worker is implemented behind the Stride
+extension. It boots the app once per worker, polls multiple HTTP/1.1 sockets in
+Rust, incrementally writes streamed response bodies, supports graceful
+SIGTERM/SIGINT shutdown and post-fork lifecycle hooks, and can recycle workers
+with `max_requests` or Linux `max_rss_bytes`. The PHP handler remains serial
+inside each worker; socket multiplexing is not coroutine execution. Existing
+loopback throughput captures are client-bound and do not establish production
+capacity.
+
+**Remaining problem.** The runtime still needs a complete operational and
+security story before it should be treated as a general-purpose production
+server: TLS must be terminated by a proxy, observability and health/readiness
+conventions are limited, there is no preflight worker-safety checker, and
+recycling intentionally closes keep-alive connections after the in-flight
+response.
 
 **Idea.** A production worker with:
 
-- Graceful shutdown and in-flight request draining on SIGTERM.
-- Worker lifecycle hooks (`onBoot`, `onRequest`, `onShutdown`) with strict
-  "no request state in singletons" checks.
-- Health/readiness endpoints, max-request recycling to bound memory, and
-  structured access logs.
-- Backpressure and connection limits exposed as config.
-- A `stride serve --check` mode that validates the app is worker-safe
-  (no request-scoped state reachable from a singleton).
+- A documented graceful-drain contract that distinguishes stopping acceptance,
+  finishing active responses, keep-alive closure and forced shutdown deadlines.
+- Optional structured access logs with request IDs, status, duration and bytes,
+  while keeping credentials and request bodies out of logs by default.
+- Explicit connection/backpressure limits and observable saturation behavior.
+- A `stride serve --check` mode that validates known worker-safety constraints
+  (without claiming static analysis can prove arbitrary user code safe).
+- Health/readiness integration guidance that composes with a reverse proxy or
+  orchestrator without reserving a framework-owned route.
 
 **Hard parts.** PHP request isolation inside a long-lived process, opcache
-interaction, signal handling across SAPI boundaries, and proving memory
-stability under load.
+interaction, signal handling, slow-client fairness, reverse-proxy trust
+boundaries, and proving memory stability under sustained load. A health check
+must not accidentally report ready before post-fork providers have initialized.
 
 **Size:** L. **Why it matters:** worker mode is Stride's answer to
 RoadRunner/Hyperf, but only if it is boring to operate.
@@ -616,8 +642,10 @@ RoadRunner/Hyperf, but only if it is boring to operate.
 
 ## 9. Streaming-first response toolkit
 
-**Problem.** SSE and file streaming exist, but NDJSON, chunked CSV export,
-server-driven pagination and backpressure-aware generators are still manual.
+**Problem.** `Response::stream()`, `streamFile()` and `sse()` exist, and the
+native worker writes their chunks incrementally. NDJSON, chunked CSV export,
+server-driven pagination and a portable backpressure-aware generator contract
+are still manual or SAPI-dependent.
 
 **Idea.** A small streaming toolkit:
 
@@ -627,6 +655,10 @@ server-driven pagination and backpressure-aware generators are still manual.
 - Streaming validation: reject non-streamable return types at compile time.
 - OpenAPI extensions for streaming endpoints.
 - Worker-mode support for long-lived streams with a per-worker stream budget.
+
+The transport's incremental writes are not yet a full backpressure guarantee:
+slow-client cancellation, fairness, stream budgets and equivalent flush behavior
+across FPM, Swoole and Fiber need explicit contracts and tests.
 
 **Hard parts.** Output buffering across SAPIs, disconnect detection without
 extra extensions, and fair scheduling when one stream is slow.

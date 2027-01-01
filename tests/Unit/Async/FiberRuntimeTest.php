@@ -90,7 +90,7 @@ test('Fiber SQL parameter compiler handles positional and repeated named placeho
 });
 
 test('Fiber database factory constructs protocol pools without connecting and rejects unsupported options', function (): void {
-    if (!class_exists(\Amp\Mysql\MysqlConnectionPool::class)) {
+    if (!class_exists('Amp\\Mysql\\MysqlConnectionPool')) {
         return;
     }
 

@@ -150,7 +150,8 @@ How to read it:
   interpreter or FPM.
 - **Hyperf and RoadRunner can beat Stride on raw throughput** because they keep the process
   alive. Stride's answer to that is M3 worker mode (implemented; measured in
-  `bench/results/worker-2026-12-14.md`), which is experimental in 1.x.
+  `bench/results/worker-2026-12-14.md`), which remains optional and should be sized
+  from target-host measurements; current loopback data is not a scaling study.
 - The **native engine is a small constant-factor change**, not a 10× jump. At low route
   counts, extension call overhead may erase the gain.
 
@@ -250,7 +251,7 @@ What the columns mean:
 
 | Framework | Wiring | Routing | Validation | Concurrency |
 |---|---|---|---|---|
-| Stride | AOT-compiled graph, no runtime container | static map + generated radix tree, optional native radix | compiled straight-line validators | synchronous process-per-request (FPM) by default; optional Swoole/Fiber runtimes and experimental Rust HTTP workers |
+| Stride | AOT-compiled graph, no runtime container | static map + generated radix tree, optional native radix | compiled straight-line validators | synchronous FPM by default; optional Swoole/Fiber coroutine runtimes, process/task pools, and a native socket-multiplexing worker with serial PHP callbacks |
 | Laravel | runtime container + facades | route collection, regex per route | runtime validator + rule objects | process-per-request |
 | Symfony | compiled container + runtime services | route matcher, compiled matchers | runtime validator + constraints | process-per-request |
 | Slim | PSR-11 container + PSR-15 middleware | FastRoute | external package | process-per-request |
@@ -373,8 +374,8 @@ fixes a slow database.
 
 | Need | Best fit |
 |---|---|
-| Fast FPM API with NestJS-like structure | **Stride (PHP engine)** — projected |
-| Same, with large route tables or JSON-heavy hot paths | **Stride (native engine)** — projected, benchmark first |
+| Fast FPM API with NestJS-like structure | **Stride (PHP engine)** — measured minimal fixtures; validate with the target application |
+| Same, with large route tables or JSON-heavy hot paths | **Stride (native engine)** — optional, benchmark first |
 | Maximum raw throughput and can operate workers | Hyperf, Slim + RoadRunner |
 | Largest ecosystem and fastest product delivery | Laravel |
 | Long-lived enterprise app, reusable components | Symfony |
@@ -382,30 +383,42 @@ fixes a slow database.
 | Simple CRUD, shared hosting, low learning curve | CodeIgniter |
 | Conventional full-stack MVC | CakePHP, Yii |
 | C-extension speed with a smaller ecosystem | Phalcon |
-| Compile-time DI and app-graph checks | **Stride** — projected |
+| Compile-time DI and app-graph checks | **Stride** — implemented |
 
 Stride is not trying to replace Laravel or Symfony. It is trying to be the **small, fast,
 compiled core for API services** where those frameworks' runtime machinery is unnecessary.
 
 ---
 
-## 9. How to replace these estimates with real numbers
+## 9. Current measured suites and how to reproduce them
 
-The M1 benchmark plan:
+The planned measurement layers now have runnable harnesses; each answers a
+different question:
 
-- **Apps:** bare PHP, Stride (PHP engine), Stride (native engine later), Slim 4, Laravel 11,
-  Symfony 7. Same routes, same JSON, same validation.
-- **Scenarios:** `GET /health`, `GET /users/{id}`, `GET /users?page=2`, `POST /users`.
-- **Routing scale:** 10, 100, 1,000 and 5,000 routes; the 5,000-route case proves the PHP
-  radix engine has no combined-PCRE ceiling (the old design fails above ~1,600).
-- **Methods:** in-process kernel CPU benchmark first; then nginx + PHP-FPM for FPM apps;
-  `oha` or `wrk` for worker mode.
-- **Protocol:** 30 s per run, concurrency 50, three runs, median; CPU pinning with
-  `taskset`; same PHP/opcache settings.
-- **Record:** hardware, OS, PHP version, opcache/JIT settings, framework versions, commit
-  hash and date.
-- **Publish:** raw results under `bench/results/`, no cherry-picking.
-- **Gate:** a native primitive ships only if it beats the PHP engine in the real harness.
+- **In-process kernel/router costs:** `php bench/run.php` records boot, request,
+  route-scale and response-baseline costs without a web server.
+- **FPM framework fixtures:** `php bench/real.php --sweeps=3` compares bare
+  PHP, Stride, Slim, Symfony and Laravel on matching minimal routes and
+  scenarios. It uses nginx/PHP-FPM, `wrk`, fixture verification and seeded
+  SQLite by default; run on an otherwise idle target host and retain raw
+  output and sweep ranges.
+- **Native router and worker:** `bench/engines.php` and `bench/worker.php`
+  require the matching extension. The latter is a loopback server measurement,
+  not a substitute for multi-client capacity testing.
+- **Async I/O:** `php bench/async.php` compares FPM/native/Swoole/Fiber where
+  available, across simulated, DB and Redis waits. Record runtime, worker and
+  pool counts; confirm database connection budgets before increasing load.
+- **CPU/task pools:** `php bench/threads.php` compares inline work and task
+  backends available in the active PHP build. NTS process results and ZTS
+  thread results are separate measurements.
+
+Use identical application work when comparing frameworks, record hardware,
+OS, PHP/extensions, opcache/JIT, framework versions and source revision, and
+publish raw data alongside rendered summaries. Warmup, sweep count and
+concurrency should be sufficient for the workload; short smoke runs are useful
+for correctness, not release gates. Pinning a CPU or removing background
+interference can improve repeatability, but does not make one machine's result
+portable. Native features remain benchmark-gated on measured end-to-end benefit.
 
 The framework-to-framework estimates in this file remain **modeled assumptions**.
 The separate Stride async and parallel experiments below are measured, but are
@@ -420,7 +433,7 @@ not cross-framework comparisons or portable capacity claims.
 - **Stride (native)** is a modest constant-factor improvement, not a rewrite. It may lose on
   small route tables and win on large ones.
 - **Hyperf and RoadRunner** win raw throughput by removing per-request boot; they pay in
-  operational complexity. Stride offers an experimental Rust HTTP worker and a separate
+  operational complexity. Stride offers an optional Rust HTTP worker and separate
   optional Swoole coroutine and Amp/Revolt Fiber runtimes, with distinct
   performance and deployment tradeoffs. Fiber has MySQL/PostgreSQL/Redis
   protocol adapters and a measured one-worker comparison; it remains limited to
@@ -479,12 +492,87 @@ without it the Fiber smoke benchmark showed an avoidable ~43 ms small-response
 delay. Results and full percentile tables:
 [`2027-01-01-fiber-async-bench.md`](../../bench/results/2027-01-01-fiber-async-bench.md).
 
-The CPU benchmark used 16 PHP tasks with 25,000 SHA-256 rounds each. On NTS,
-`ProcessThreadPool` measured 152.0 ms / 96.6 ms / 90.8 ms at 2 / 4 / 8
-workers, versus 279.3 ms inline; `SwooleTaskPool` measured 199.8 / 144.2 /
-93.1 ms. On ZTS, `ParallelThreadPool` measured 157.4 / 159.8 / 120.8 ms at
-2 / 4 / 8 workers, versus 281.1 ms inline. A separate Rust `NativePool`
+The CPU benchmark used 16 PHP tasks with 25,000 SHA-256 rounds each. Earlier
+NTS and ZTS runs are preserved in their dated reports. The latest NTS run is
+summarized in the 2027-01-02 appendix below. A separate Rust `NativePool`
 hash-batch workload measured 8.3 ms at eight workers versus 17.0 ms for PHP
 `hash()`; the input and implementation differ, so that row is not directly
-comparable to the PHP task rows. See the dated NTS and ZTS thread reports for
-full details.
+comparable to the PHP task rows.
+
+## Appendix: current-worktree reruns (2027-01-02)
+
+These reruns are newer than the 2027-01-01 async and Fiber experiments above
+(the result directory uses the local date; generated reports record UTC time).
+They used PHP 8.4.28 NTS on one Intel i7-4720HQ/Linux machine. They provide
+additional evidence for this implementation, not portable capacity estimates
+or a cross-framework async ranking. The source worktree was dirty when captured;
+the report and raw data are retained so the results can be audited.
+
+### Simulated 50 ms I/O wait
+
+The request called `Async::sleep(50 ms)` at client concurrency 1, 16 and 64;
+the table focuses on concurrency 64, where wait overlap is visible. It ran
+three 3-second measurements after a 1-second warmup, with four workers.
+Throughput is median req/s, latency is per-request, and memory is process-tree
+PSS:
+
+| Engine | req/s | p50 | p95 | p99 | PSS | Errors |
+|---|---:|---:|---:|---:|---:|---:|
+| PHP-FPM | 78.3 | 816.43 ms | 827.19 ms | 829.62 ms | 32.8 MiB | 0% |
+| Native synchronous worker | 71.4 | 903.10 ms | 1,409.01 ms | 1,409.01 ms | 27.1 MiB | 0% |
+| Swoole | 1,214.0 | 51.18 ms | 60.59 ms | 61.78 ms | 37.5 MiB | 0% |
+
+Swoole achieved about **15.5× the FPM throughput in this one synthetic
+wait-overlap case**, while holding p95 near the imposed 50 ms wait. This is
+evidence that supported waits can overlap; it is not a promise that an
+application, database or real upstream will be 15.5× faster. The native worker's
+Rust event loop multiplexes sockets, but the PHP callback performs a synchronous
+sleep and remains serial within that worker, so it cannot reproduce coroutine
+overlap. The Swoole process tree used more PSS than FPM in this capture. Full
+results, including concurrency 1 and 16 and runtime verification probes:
+[`2027-01-02-async-final-bench.md`](../../bench/results/2027-01-02-async-final-bench.md).
+
+The earlier database and Redis rows above are separate protocol workloads:
+database pool caps and Redis `BLPOP` timing shape their result. Do not combine
+the simulated timer's throughput with those protocol numbers or describe the
+timer as a real database benchmark.
+
+### Fresh real-HTTP and kernel snapshots
+
+The real-HTTP suite used nginx/PHP-FPM, eight static workers, `wrk` (4 threads,
+50 connections), local SQLite fixtures, three rotated sweeps, 1-second warmup
+and three 1-second runs per scenario. Median req/s for two representative
+scenarios:
+
+| Scenario | Stride | Plain PHP | Slim 4 | Symfony 8.2 | Laravel 12 |
+|---|---:|---:|---:|---:|---:|
+| S0 health | 6,574 | 8,577 | 4,128 | 2,118 | 1,096 |
+| S4 one SQLite query | 4,888 | 6,789 | 3,220 | 1,676 | 1,028 |
+
+The local fixture and SQLite access costs are part of these measurements. S0
+Stride was about 1.59× Slim, 3.10× Symfony and 6.00× Laravel, but only about
+77% of plain PHP. These ratios characterize minimal fixtures on this machine,
+not full application performance. The full report gives ranges, all eight
+scenarios, memory accounting and caveats:
+[`2027-01-02-final-real/report.md`](../../bench/results/2027-01-02-final-real/report.md).
+The short capture had socket errors in Stride/Slim invalid-POST runs; do not
+use those S2i figures. A longer isolated retry for those two fixtures had zero
+errors and is recorded in
+[`2027-01-02-s2i-retry/report.md`](../../bench/results/2027-01-02-s2i-retry/report.md).
+
+The in-process kernel run measured `GET /health` at 2.943 µs and warm
+`Application::create()` at 102.5 µs. Static routing remained about 251–283 ns
+and dynamic matching about 1.35–1.42 µs through 5,000 routes:
+[`kernel-2027-01-01.md`](../../bench/results/kernel-2027-01-01.md). These
+microbenchmark costs do not predict end-to-end FPM request throughput.
+
+### Current NTS CPU task-pool results
+
+The workload was 16 PHP tasks, each performing 25,000 SHA-256 rounds. Inline
+time was 287.1 ms; `ProcessThreadPool` took 214.2 / 162.8 / 108.2 ms at 2 / 4 /
+8 workers (1.34× / 1.76× / 2.65×); `SwooleTaskPool` took 177.0 / 174.1 /
+145.7 ms (1.62× / 1.65× / 1.97×). Scaling is not linear: process/IPC overhead
+and available host CPU constrain speedup. `ParallelThreadPool` and `NativePool`
+were skipped because ZTS + `ext-parallel` and the native extension were
+unavailable in this run. The detailed report is
+[`2027-01-01-threads-nts.md`](../../bench/results/2027-01-01-threads-nts.md).

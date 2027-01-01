@@ -21,8 +21,17 @@ required: without `vendor/autoload.php` the framework falls back to its own auto
 | [`http-client/`](http-client/) | Optional `stride/http-client`: OpenAPI to generated PHP and TypeScript clients (fetch/axios modes). |
 | [`queue/`](queue/) | Optional `stride/queue`: compiled typed job metadata, handler DI, retries and the PDO queue driver. |
 | [`async/`](async/) | Optional `stride/async`: Option B transparent async I/O (`DatabaseFactory`), cooperative `Async::sleep()`, `all()`/`map()`/`timeout()`, `TaskGroup`, `Semaphore` and `Channel`. |
-| [`fiber/`](fiber/) | Optional `stride/async-fiber`: extensionless Fiber HTTP server, cooperative concurrency and bounded fan-out without a database dependency. |
+| [`fiber/`](fiber/) | Optional `stride/async-fiber`: Swoole-free Fiber HTTP server, cooperative concurrency and bounded fan-out without a database dependency. |
 | [`threads/`](threads/) | Compile-time validated `#[ParallelTask]`, transferable `readonly` DTOs and multi-core `ProcessThreadPool` (with CLI speedup demo and backend capability overview). |
+
+The async examples demonstrate **I/O concurrency**: Swoole can run multiple
+coroutines per worker, while the Fiber server currently runs one event-loop
+worker. The threads example demonstrates **task parallelism** using NTS
+processes; `ThreadPool` is a shared contract and does not mean every backend is
+an OS thread. See [`packages/async/README.md`](../packages/async/README.md) for
+runtime selection, backend requirements and trade-offs, and
+[`docs/EXAMPLES.md`](../docs/EXAMPLES.md) for detailed patterns and current
+benchmark caveats.
 
 Build and check any example with the repository CLI:
 

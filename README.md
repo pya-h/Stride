@@ -7,9 +7,11 @@ artifact that the PHP router serves, with no runtime reflection, no Composer run
 dependency, and no route-count ceiling.
 
 The native router (Rust, in `ext/`) is implemented as an optional extension and every
-native piece is benchmark-gated. Worker mode (M3, experimental) is implemented on the
-same extension: `Application::serve()` / `stride serve` boot the app once per worker
-process and serve from a Rust HTTP/1.1 loop. FPM remains the default.
+native piece is benchmark-gated. The optional native HTTP worker uses a poll-based
+Rust HTTP/1.1 loop, chunked request decoding, incremental response streaming, and post-fork PHP workers;
+PHP callbacks remain serial within each worker for Zend safety. FPM remains the
+default. Optional Swoole/OpenSwoole and Amp/Revolt Fiber runtimes provide coroutine
+concurrency for I/O-bound handlers.
 
 ## Requirements
 
@@ -40,8 +42,9 @@ app), `tasks` (a multi-module REST API), `testing` (a `TestClient` suite), `stre
 (optional `stride/orm` package: entities + generated client), `cache`
 (optional `stride/cache` package), `log` (optional `stride/log` package) and
 `queue` (optional `stride/queue` package: compiled typed jobs and a PDO worker),
-`async` (Swoole coroutine runtime + pooled I/O), and `threads` (process/task/thread
-parallel backends). See [`examples/README.md`](examples/README.md).
+`async` (Swoole coroutine runtime + pooled I/O), `fiber` (Amp/Revolt coroutine
+runtime), and `threads` (process/task/thread parallel backends). See
+[`examples/README.md`](examples/README.md).
 
 ## CLI
 
@@ -56,7 +59,7 @@ parallel backends). See [`examples/README.md`](examples/README.md).
 | `stride why <class>` | Registration, injection sites and boot position for a class |
 | `stride new <dir>` | Scaffold a project from the bundled skeleton |
 | `stride dev` | Build and serve with `php -S`, rebuilding on source changes |
-| `stride serve` | Serve with the experimental native worker (needs the stride extension) |
+| `stride serve` | Serve with an optional native, Swoole/OpenSwoole, or Fiber runtime |
 | `stride openapi` | Emit a deterministic OpenAPI 3.1 document from the graph |
 | `stride env:gen` | Generate typed env accessors from `.env` (`--path`, `--out`, `--check`, `--array`) |
 | `stride config:dump` | Print resolved config as dot paths with sensitive keys masked (`--json` for JSON) |
@@ -212,17 +215,18 @@ when an app references their classes:
 - `stride/cache` — `ArrayCache`, `FileCache`, `ApcuCache`, `RedisCache`.
 - `stride/log` — PSR-3 `Logger` with `ErrorLogLogger`, `StreamLogger`, `JsonLogger`.
 - `stride/async` — optional Swoole/OpenSwoole runtime, structured concurrency,
-  pooled I/O, Swoole task workers and ZTS `ext-parallel` support.
-- `stride/async-fiber` — optional Amp/Revolt runtime and HTTP server; protocol
-  database/cache adapters are not available yet.
+  pooled I/O and a shared task-pool contract for process, Swoole-task and ZTS
+  `ext-parallel` backends; the native extension adds its Rust pool.
+- `stride/async-fiber` — optional Amp/Revolt runtime and HTTP server with
+  optional async MySQL/PostgreSQL and Redis protocol adapters.
 
 See each package README for install, config and wiring.
 
 ## Documentation
 
 - **[The Stride guide](docs/guide/index.html)** — a complete, self-contained
-  HTML walkthrough: quickstart, core concepts, optional packages, the native
-  engine and measured benchmarks. Open the file in a browser.
+  HTML walkthrough: quickstart, core concepts, optional packages, async runtimes,
+  parallel tasks, the native engine and measured benchmarks. Open the file in a browser.
 - [`docs/EXAMPLES.md`](docs/EXAMPLES.md) — code-first examples.
 - [`docs/SCHEDULING.md`](docs/SCHEDULING.md) — scheduled provider methods,
   expression grammar, timezone behavior and deployment safety.
@@ -251,7 +255,7 @@ tests/               plain-PHP suite (unit, compiler, integration, golden, scale
 bench/               microbenchmark harness and results
 skeleton/            example app
 examples/            focused example apps (hello, tasks, testing, streaming,
-                     lifecycle, lazy, database, cache, log, orm, async, threads)
+                     lifecycle, lazy, database, cache, log, orm, async, fiber, threads)
 packages/            optional packages (db, orm, cache, log, async, queue,
                      http-client, contract-first)
 ext/                 Rust workspace: stride-core (router), stride-ext (PHP extension),
@@ -267,10 +271,12 @@ root config         phpunit.xml.dist, phpstan.neon, .php-cs-fixer.php, .github/
 `bench/run.php` measures the in-process kernel: boot, routing, a few requests
 (`/health`, `/users`, `/users/me`, `POST /users`, a 404, `OPTIONS`) and the bare
 `Response::json` baseline, plus routing scale at 20/100/1,000/5,000 routes. All numbers
-are measured on one machine (Intel i7-4720HQ, Linux, PHP 8.4.28 CLI, opcache off for
-CLI), not modeled; raw output is in `bench/results/`. Key facts: matching stays flat
-(~0.2 µs static, ~1.3 µs dynamic, ~1.9 µs for a miss) up to 5,000 routes; the warm boot
-is ~80 µs. A router-only native comparison (`bench/engines.php`, extension required) shows
+are measured on one machine (Intel i7-4720HQ, Linux, PHP 8.4.28 CLI, opcache disabled
+for CLI), not modeled; raw output is in `bench/results/`. The fresh
+[`kernel-2027-01-01.md`](bench/results/kernel-2027-01-01.md) run measured
+`GET /health` at 2.943 µs and warm `Application::create()` at 102.5 µs. Static
+matching stayed around 251–283 ns and dynamic matching around 1.35–1.42 µs from
+20 through 5,000 routes. A router-only native comparison (`bench/engines.php`, extension required) shows
 the native engine ~1.7× faster on dynamic matches and ~1.5× on misses, but ~2× slower on
 static lookups at 5,000 routes, so it stays optional. Against Slim 4 on the same machine,
 Stride is ~6× faster on a static request and ~4× on a dynamic one at 10 routes; at 5,000
@@ -316,18 +322,29 @@ the I/O results. This is a single-machine wait-overlap comparison, not a
 general capacity claim. Full FPM/Swoole/Fiber percentiles, PSS, and methodology:
 [`bench/results/2027-01-01-fiber-async-bench.md`](bench/results/2027-01-01-fiber-async-bench.md).
 
+The latest three-sweep real-HTTP rerun measured S0 at 6,574 req/s for Stride
+(plain PHP 8,577; Slim 4 4,128) and S4 at 4,888 req/s for Stride
+(plain PHP 6,789; Slim 4 3,220). The initial short S2i Stride/Slim runs had
+socket errors; their longer isolated retry passed with zero errors. A separate
+50 ms simulated-wait run at concurrency 64 measured Swoole at 1,214 req/s
+(p95 60.59 ms) versus FPM at 78.3 req/s (p95 827.19 ms). This demonstrates
+wait overlap only, not database throughput or a portable capacity ratio.
+Full reports, methodology and caveats are documented in
+[`docs/bench/COMPARISON.md`](docs/bench/COMPARISON.md).
+
 ## Limitations (honest)
 
 - The native router is implemented and parity-tested against the PHP router. CI builds
   prebuilt extensions for Linux/macOS × PHP 8.3/8.4/8.5 as workflow artifacts; building
   from source needs `php-config` and the PHP headers (see `ext/README.md`). Without the
   extension the `auto` engine falls back to PHP.
-- Worker mode is experimental: chunked request bodies are decoded, streamed responses
-  are drained buffered before writing, duplicate request headers are joined with `, `,
-  there is no TLS (terminate at a proxy), and in-memory singletons are per worker
-  process because each worker is a fork. `--max-requests` and `--max-rss-bytes` recycle
-  a worker cleanly between responses; `max_rss_bytes` is enforced by the native loop
-  on Linux (`/proc/self/status`).
+- The native HTTP worker is optional and has different deployment semantics from FPM:
+  it multiplexes sockets in Rust, but executes PHP callbacks serially within each
+  worker for Zend safety. Chunked request bodies and streamed responses are handled
+  incrementally; duplicate request headers are joined with `, `; there is no TLS
+  (terminate at a proxy); and in-memory singletons are per worker process because
+  workers are forked. `--max-requests` and `--max-rss-bytes` recycle a worker between
+  responses; `max_rss_bytes` is enforced by the native loop on Linux (`/proc/self/status`).
 - The optional Swoole/OpenSwoole runtime is a separate long-lived coroutine
   deployment mode and requires its extension. SQLite file I/O and unhooked C
   extensions remain blocking in the worker; mutable singleton state must be
@@ -337,8 +354,9 @@ general capacity claim. Full FPM/Swoole/Fiber percentiles, PSS, and methodology:
 - Streaming (`Response::stream`/`streamFile`), SSE (`Response::sse`), conditional GET
   (`#[Cache(etag: true)]`), OpenAPI emission (`stride openapi`), auto-lazy providers,
   lazy interface proxies, CORS (`Stride\Packages\Cors`) and PSR-7/PSR-15 adapters
-  (`Stride\Packages\Psr7`) are implemented in 1.x. Still open: true incremental worker
-  streaming, `cargo-fuzz` sign-off (fuzz-lite tests run in the suite), and per-file
-  incremental graph reuse (`build --incremental` skips unchanged sources wholesale).
+  (`Stride\Packages\Psr7`) are implemented in 1.x. `build --incremental` reuses
+  unchanged source fragments, but full dependency-graph invalidation and `stride watch`
+  remain future work; `cargo-fuzz` sign-off is also outstanding (fuzz-lite tests run
+  in the suite).
 - PHPUnit/PHPStan/php-cs-fixer require `composer install` (dev dependencies).
 - The benchmark numbers are from one machine and are not portable.
