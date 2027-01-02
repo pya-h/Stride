@@ -224,6 +224,9 @@ See each package README for install, config and wiring.
 
 ## Documentation
 
+- **[The Stride Book](docs/book/index.html)** — a progressive tutorial from
+  first application through persistence, background work, async runtimes and
+  production boundaries. Open `docs/book/index.html` in a browser.
 - **[The Stride guide](docs/guide/index.html)** — a complete, self-contained
   HTML walkthrough: quickstart, core concepts, optional packages, async runtimes,
   parallel tasks, the native engine and measured benchmarks. Open the file in a browser.
@@ -261,7 +264,7 @@ packages/            optional packages (db, orm, cache, log, async, queue,
 ext/                 Rust workspace: stride-core (router), stride-ext (PHP extension),
                      stride-http (worker HTTP/1.1 parser and loop)
 docs/                guide/ (HTML guide), EXAMPLES.md, SCHEDULING.md, IDEAS.md,
-                     bench/COMPARISON.md
+                     book/ (HTML tutorial book), bench/COMPARISON.md
 root config         phpunit.xml.dist, phpstan.neon, .php-cs-fixer.php, .github/
 .stuff/              private planning notes (never committed)
 ```
