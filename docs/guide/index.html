@@ -363,9 +363,9 @@ public function remove(int $id): null
 }
 
 #[Post]
-public function create(CreateUserDto $dto): HttpResponse
+public function create(CreateUserDto $dto): Response
 {
-    return HttpResponse::json($this-&gt;users-&gt;create($dto), 201);
+    return Response::json($this-&gt;users-&gt;create($dto), 201);
 }</code></pre>
         </div>
         <p>When a controller returns an HTTP <code>Response</code>, the returned response wins; do not duplicate its status with <code>#[Returns]</code>. Bodyless statuses such as 204, 205 and 304 must not declare a shape or return a body.</p>
@@ -494,16 +494,16 @@ public function charge(CreateChargeDto $dto): Response
         <div class="code-block">
           <div class="code-block__bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="code-block__title">opt-in HTTP features</span></div>
           <pre><code>#[Get('/events')]
-public function events(): HttpResponse
+public function events(): Response
 {
-    return HttpResponse::sse(['tick', ['event' =&gt; 'done', 'data' =&gt; 'finished']]);
+    return Response::sse(['tick', ['event' =&gt; 'done', 'data' =&gt; 'finished']]);
 }
 
 #[Get('/download')]
-public function download(): HttpResponse
+public function download(): Response
 {
     // Bounded memory; Content-Length is set for plain files.
-    return HttpResponse::streamFile('/var/data/report.csv');
+    return Response::streamFile('/var/data/report.csv');
 }
 
 #[Get('/profile')]
@@ -514,7 +514,7 @@ public function profile(): array
 }</code></pre>
         </div>
         <ul>
-          <li><strong>SSE:</strong> <code>HttpResponse::sse()</code> emits <code>text/event-stream</code> frames from an iterable.</li>
+          <li><strong>SSE:</strong> <code>Response::sse()</code> emits <code>text/event-stream</code> frames from an iterable.</li>
           <li><strong>File streaming:</strong> <code>streamFile()</code> reads in chunks and sets <code>Content-Length</code>; <code>stream()</code> handles custom generators.</li>
           <li><strong>Conditional GET:</strong> <code>#[Cache(maxAge: 60, etag: true)]</code> adds a strong ETag; a matching <code>If-None-Match</code> answers 304.</li>
           <li><strong>Body limits:</strong> <code>http.max_body_bytes</code> is enforced inside <code>handle()</code>, so the in-process test client sees it too.</li>

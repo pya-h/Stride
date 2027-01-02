@@ -6,6 +6,23 @@
   <meta name="description" content="The Stride book: a progressive, practical tutorial for building PHP applications with Stride.">
   <meta name="theme-color" content="#f6f7fb">
   <title>The Stride Book — Learn by building</title>
+  <script>
+    (() => {
+      const key = 'stride-book-theme';
+      let theme = null;
+      try {
+        theme = localStorage.getItem(key);
+      } catch {
+        theme = null;
+      }
+      if (theme !== 'dark' && theme !== 'light') {
+        theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+      document.documentElement.dataset.theme = theme;
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.content = theme === 'dark' ? '#0d111a' : '#f6f7fb';
+    })();
+  </script>
   <link rel="stylesheet" href="book.css">
   <script src="book.js" defer></script>
 </head>
@@ -24,7 +41,7 @@
     <div class="topbar-spacer"></div>
     <label class="search-box" for="book-search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
-      <input id="book-search" type="search" placeholder="Search chapters…" autocomplete="off">
+      <input id="book-search" type="search" placeholder="Search chapters…" autocomplete="off" role="combobox" aria-label="Search the book" aria-expanded="false" aria-controls="search-results-list" aria-autocomplete="list">
       <kbd>/</kbd>
     </label>
     <button class="icon-button theme-button" id="theme-toggle" type="button" aria-label="Switch to dark theme">
@@ -82,7 +99,12 @@
             <button class="read-button" id="mark-read" type="button" aria-pressed="false">Mark as read</button>
           </div>
 
-          <div id="search-results" class="search-results" role="status" aria-live="polite" hidden></div>
+          <div id="search-results" class="search-results" hidden>
+            <p class="search-results-title" id="search-results-title">Search results</p>
+            <div id="search-results-list" class="search-results-list" role="listbox" aria-labelledby="search-results-title"></div>
+            <p id="search-empty" class="search-empty" hidden></p>
+          </div>
+          <p id="search-status" class="sr-only" role="status" aria-live="polite"></p>
 
           <div class="chapters">
             <article class="chapter chapter--welcome" id="chapter-welcome" data-title="Welcome to Stride" data-part="Part I · Foundations">
@@ -141,14 +163,14 @@
               <h2 id="first-requirements">Requirements</h2>
               <p>Stride requires PHP 8.3 or newer. Composer is recommended for application dependencies and autoloading, but the framework checkout also includes a fallback PSR-4 autoloader. Dev tools such as PHPStan and PHP-CS-Fixer require Composer dependencies.</p>
               <h2 id="first-build">Build and serve the skeleton</h2>
-              <pre class="code"><code>php bin/stride build --root skeleton
+              <pre class="code" data-language="bash" data-label="Repository CLI · build and serve"><code>php bin/stride build --root skeleton
 php bin/stride check --root skeleton
 php bin/stride dev --root skeleton</code></pre>
               <p>Run these from the Stride repository root. <code>build</code> compiles the configured application into <code>skeleton/var/cache/stride/</code>; <code>check</code> reports compiler diagnostics; <code>dev</code> builds and serves with PHP's built-in server. For a separate app created from the repository, use its local executable, commonly <code>vendor/bin/stride</code>, from that app root.</p>
               <div class="callout callout--warning"><strong>Build before boot</strong><p><code>Application::create()</code> expects a compiled manifest. If it is missing or targets a different module, Stride fails with a rebuild instruction rather than quietly constructing an incomplete app.</p></div>
               <h2 id="first-endpoint">Read the first endpoint</h2>
               <p>The skeleton's module names the controller, and the controller declares a route. The route below is the actual health endpoint pattern used by the skeleton:</p>
-              <pre class="code"><code>&lt;?php
+              <pre class="code" data-language="php" data-label="skeleton/app/HealthController.php"><code>&lt;?php
 namespace App;
 
 use Stride\Attributes\Controller;
@@ -164,7 +186,7 @@ final class HealthController
     }
 }</code></pre>
               <p>In the skeleton, <code>AppModule</code> imports the Users module and registers <code>HealthController</code>; the configured module class is selected in <code>config/app.php</code>. You can inspect the current route table with:</p>
-              <pre class="code"><code>php bin/stride routes --root skeleton</code></pre>
+              <pre class="code" data-language="bash" data-label="Repository CLI · routes"><code>php bin/stride routes --root skeleton</code></pre>
               <h2 id="first-new">Create a separate project</h2>
               <p>The repository CLI includes <code>stride new &lt;dir&gt;</code>, which scaffolds from the bundled skeleton. Until packages are published and installation conventions are finalized, follow the repository's scaffold and Composer configuration rather than assuming a public <code>composer create-project</code> package exists.</p>
               <p>For a clean learning loop: edit one controller, run <code>check</code>, build, then use <code>dev</code> or <code>TestClient</code> to exercise the endpoint. This separates a compiler error from an HTTP/runtime error.</p>
@@ -193,6 +215,8 @@ final class HealthController
               <div class="callout callout--accent"><strong>Why this helps</strong><p>A missing binding or route conflict can be a build-time failure instead of a production-only request failure. The boundary does not prove business correctness; tests still need to cover behavior and data.</p></div>
               <h2 id="lifecycle-debug">A practical diagnosis order</h2>
               <p>If a route is absent, first run <code>stride check</code>, then <code>stride routes</code>, then confirm the served root and artifact timestamp. If a route exists but behaves incorrectly, use the in-process <code>TestClient</code> to isolate handler and middleware behavior from the web server.</p>
+              <div class="callout callout--warning"><strong>Common mistake: editing generated files</strong><p>Files under <code>var/cache/stride/</code> are outputs. Edit <code>app/</code> sources and rebuild; otherwise the next <code>stride build</code> overwrites your change and the artifact may no longer match the source you tested.</p></div>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Checkpoint</strong><p>Run <code>stride build --root skeleton</code>, inspect <code>skeleton/var/cache/stride/manifest.php</code>, then remove one generated file and boot the app. Confirm the failure explains that a rebuild is required rather than silently starting incomplete.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-structure" data-title="Project structure and modules" data-part="Part I · Foundations">
@@ -200,7 +224,7 @@ final class HealthController
               <h1>Project structure and modules</h1>
               <p class="chapter-lead">Stride modules describe the application graph. A good folder layout makes those boundaries visible to people, not just to the compiler.</p>
               <h2 id="structure-layout">A useful starting layout</h2>
-              <pre class="code"><code>app/
+              <pre class="code" data-language="text" data-label="Conventional project layout"><code>app/
   AppModule.php
   HealthController.php
   Users/
@@ -222,7 +246,7 @@ var/cache/stride/</code></pre>
               <p>This is a convention, not a required directory tree. The configured <code>paths</code>, namespace mapping and app root determine discovery. Keep generated cache out of source control and keep environment secrets out of the repository.</p>
               <h2 id="structure-modules">Modules make boundaries explicit</h2>
               <p>A module is metadata, usually an empty class annotated with <code>#[Module]</code>. It groups controllers and providers, imports other modules, declares interface bindings, and exports providers that other modules may use.</p>
-              <pre class="code"><code>&lt;?php
+              <pre class="code" data-language="php" data-label="app/Users/UsersModule.php"><code>&lt;?php
 namespace App\Users;
 
 use Stride\Attributes\Module;
@@ -248,7 +272,7 @@ final class UsersModule {}</code></pre>
               <h1>Providers and dependency injection</h1>
               <p class="chapter-lead">A provider is an application service the generated graph knows how to construct. Prefer constructor dependencies over fetching services from a global container.</p>
               <h2 id="di-constructor">Constructor injection</h2>
-              <pre class="code"><code>final class UserService
+              <pre class="code" data-language="php" data-label="Provider · partial snippet"><code>final class UserService
 {
     public function __construct(
         private readonly UserRepository $users,
@@ -261,7 +285,7 @@ final class UsersModule {}</code></pre>
 }</code></pre>
               <p>The compiler follows the constructor type, resolves the corresponding binding/provider, and emits construction code. A concrete dependency can be inferred when there is one valid implementation; an interface with multiple implementations needs an explicit module binding.</p>
               <h2 id="di-bindings">Bind abstractions deliberately</h2>
-              <pre class="code"><code>#[Module(
+              <pre class="code" data-language="php" data-label="AppModule · partial snippet"><code>#[Module(
     providers: [UserService::class, PdoUserRepository::class],
     bindings: [UserRepository::class =&gt; PdoUserRepository::class],
 )]
@@ -277,6 +301,8 @@ final class UsersModule {}</code></pre>
               <div class="callout callout--warning"><strong>Long-lived workers change the bug shape</strong><p>A counter or current-user field on a singleton may leak across requests under a persistent server even if it appeared harmless in a request-per-process setup. Review object state and initialize external resources in the correct worker lifecycle.</p></div>
               <h2 id="di-diagnostics">Read graph diagnostics</h2>
               <p>Use <code>stride graph --boot</code> to inspect construction order and scope, and <code>stride why App\Users\UserService</code> to see why a class is registered and where it is injected. These commands help distinguish a missing provider from an invisible provider or invalid dependency cycle.</p>
+              <div class="callout callout--warning"><strong>Common mistake: injecting request state into a singleton</strong><p>A singleton controller, middleware or provider cannot inject a request-scoped provider; the compiler rejects that graph instead of silently sharing one request's object with another. Keep request state in a scope <code>'request'</code> service or pass explicit values.</p></div>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Try it</strong><p>Bind two implementations of the same repository interface, inspect <code>stride why</code>, and switch the binding. Then attempt to inject a request-scoped class into a singleton and read the compiler diagnostic.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-routing" data-title="Routes and parameter binding" data-part="Part II · Build an HTTP API">
@@ -284,7 +310,7 @@ final class UsersModule {}</code></pre>
               <h1>Routes and parameter binding</h1>
               <p class="chapter-lead">Routes are declared next to their handlers. The compiler turns attributes and supported handler signatures into a route table and parameter bindings.</p>
               <h2 id="routing-declare">Declare a route</h2>
-              <pre class="code"><code>use Stride\Attributes\Controller;
+              <pre class="code" data-language="php" data-label="Controller · partial snippet"><code>use Stride\Attributes\Controller;
 use Stride\Attributes\Get;
 
 #[Controller('/users')]
@@ -305,7 +331,7 @@ final class UserController
               <p>This describes <code>GET /users</code> and <code>GET /users/{id}</code>. <code>Get</code>, <code>Post</code>, <code>Put</code>, <code>Patch</code>, and <code>Delete</code> are route attributes. A controller prefix composes with a method path.</p>
               <h2 id="routing-bind">Bind request values</h2>
               <p>A required typed scalar path parameter such as <code>int $id</code> is bound from <code>{id:int}</code>. Unbound scalar handler parameters are query values; defaults make them optional. A DTO parameter is hydrated and validated from a JSON request body. Explicit <code>Body</code>, <code>Query</code>, and <code>Header</code> attributes can make the source clear when a signature needs it.</p>
-              <pre class="code"><code>#[Get]
+              <pre class="code" data-language="php" data-label="Controller · query binding"><code>#[Get]
 public function search(string $q = '', int $page = 1): array
 {
     return $this-&gt;users-&gt;search($q, $page);
@@ -319,11 +345,12 @@ public function search(string $q = '', int $page = 1): array
                 <li><code>/{id:int=1}</code> — typed parameter with a default.</li>
               </ul>
               <p>Static routes take precedence over dynamic routes. Conflicting method/path shapes are rejected at compile time. This is a deliberately constrained grammar; arbitrary custom regex is not part of the route syntax.</p>
+              <div class="callout callout--warning"><strong>Common mistake: two routes with the same shape</strong><p><code>GET /users/{id:int}</code> and <code>GET /users/{slug:slug}</code> compile to the same path shape and conflict even though their parameter names differ. Choose one type, make one parameter optional with a default, or disambiguate with a static segment. Trailing slashes are strict too: <code>/users/</code> is a 404, not a redirect.</p></div>
               <h2 id="routing-names">Names and URL generation</h2>
               <p>Route names default from controller prefixes and handler names; <code>#[Name]</code> can set one explicitly. <code>Stride\Http\Urls::to()</code> generates a URL for a named route, and the compiler can validate literal route/parameter references it sees. Use generated URLs rather than duplicating path strings in several layers.</p>
               <h2 id="routing-versioning">Version and deprecation metadata</h2>
               <p><code>#[Version('v1')]</code> on a controller or method adds a version path prefix to its routes. <code>#[Deprecated(replacedBy: '/v2/users')]</code> marks a route as deprecated in the compiled metadata/OpenAPI output. These attributes help communicate API evolution; they do not migrate clients or guarantee a sunset policy for you.</p>
-              <pre class="code"><code>#[Controller('/users')]
+              <pre class="code" data-language="php" data-label="Controller · partial snippet"><code>#[Controller('/users')]
 #[Version('v1')]
 final class UserController
 {
@@ -344,7 +371,7 @@ final class UserController
               <h1>DTOs, validation and typed contracts</h1>
               <p class="chapter-lead">A request DTO is the explicit shape your application accepts. Native PHP types describe the data; Stride's supported rule attributes add input constraints checked and generated at build time.</p>
               <h2 id="dto-create">Define an input DTO</h2>
-              <pre class="code"><code>use Stride\Validation\Attributes\Email;
+              <pre class="code" data-language="php" data-label="app/Users/CreateUserDto.php"><code>use Stride\Validation\Attributes\Email;
 use Stride\Validation\Attributes\Max;
 use Stride\Validation\Attributes\MaxLength;
 use Stride\Validation\Attributes\Min;
@@ -362,7 +389,7 @@ final readonly class CreateUserDto
     ) {}
 }</code></pre>
               <p>This follows the checked-in skeleton's DTO. A controller can accept it directly as the JSON body:</p>
-              <pre class="code"><code>#[Post]
+              <pre class="code" data-language="php" data-label="Controller · response contract"><code>#[Post]
 #[Returns(201, UserDto::class)]
 public function create(CreateUserDto $dto): array
 {
@@ -371,6 +398,7 @@ public function create(CreateUserDto $dto): array
               <h2 id="dto-rules">What is validated</h2>
               <p>Stride supports typed properties/constructor data, defaults, nullability, backed enums, and built-in rules including email, regex, membership, numeric min/max and string length min/max. The compiler checks that a rule is compatible with its declared type. Invalid input is returned as a client validation response (422 in the standard behavior) with field details.</p>
               <p>Validation is an input boundary, not authorization, database uniqueness enforcement, or a full cross-field business-rule engine. Check uniqueness transactionally in the service/repository and map domain failures explicitly. Treat request data as untrusted even after shape validation.</p>
+              <div class="callout callout--warning"><strong>Diagnostic boundary: validation is not business protection</strong><p>Rule failures return <code>422</code> with <code>validation_failed</code> and per-field <code>details</code>; a failing rule name tells you what to fix in the DTO or input. Unknown JSON body fields are ignored in this version, and a passing DTO does not prove the caller is authorized or that a value is unique in storage.</p></div>
               <h2 id="dto-response">Response contracts</h2>
               <p><code>#[Returns(status, Shape::class)]</code> declares a response status and DTO shape for compiler checks and OpenAPI output. A DTO return can infer its 200 JSON shape; if returning arrays, document the shape explicitly where the contract matters. Bodyless statuses such as 204 must not promise a body.</p>
               <h2 id="dto-versioning">Evolve public contracts carefully</h2>
@@ -385,7 +413,7 @@ public function create(CreateUserDto $dto): array
               <p class="chapter-lead">A handler should coordinate an HTTP request and return a clear outcome. Keep domain decisions in services and let the framework's HTTP boundary convert supported return values and exceptions into responses.</p>
               <h2 id="http-return">Return JSON or a Response</h2>
               <p>Returning arrays or typed DTO values produces JSON responses. Use <code>Stride\Http\Response</code> when you need explicit headers, status behavior, streaming or a specialized content type. Declare successful status and shape contracts with <code>#[Returns]</code>.</p>
-              <pre class="code"><code>#[Post]
+              <pre class="code" data-language="php" data-label="Controller · partial snippet"><code>#[Post]
 #[Returns(201, UserDto::class)]
 public function create(CreateUserDto $body): array
 {
@@ -395,7 +423,7 @@ public function create(CreateUserDto $body): array
 }</code></pre>
               <h2 id="http-errors">Use domain errors, not magic arrays</h2>
               <p>For HTTP-specific failures, throw <code>HttpException</code> with a status, safe message and machine-readable code. For domain exceptions, declare <code>#[Throws(DomainError::class, 409)]</code> on the route. A configured exception handler can standardize the response envelope.</p>
-              <pre class="code"><code>#[Post]
+              <pre class="code" data-language="php" data-label="Controller · throws contract"><code>#[Post]
 #[Throws(EmailAlreadyUsed::class, 409)]
 public function create(CreateUserDto $dto): array
 {
@@ -405,7 +433,7 @@ public function create(CreateUserDto $dto): array
               <h2 id="http-handler-boundary">Choose the right layer</h2>
               <p>Controllers know transport details: route values, DTOs, status and response headers. Services enforce use-case rules. Repositories own persistence. This makes the service easier to test without constructing an HTTP request and makes error mapping an explicit boundary rather than a catch-all scattered through the app.</p>
               <h2 id="http-status">HTTP details</h2>
-              <p>Use 201 for a created resource when that is your API contract; use 204 only when there is no response body. Stride handles standard route-level 404/405, HEAD and OPTIONS behavior. Custom exception handlers should preserve those semantics and remain consistent with `#[Returns]` and OpenAPI output.</p>
+              <p>Use 201 for a created resource when that is your API contract; use 204 only when there is no response body. Stride handles standard route-level 404/405, HEAD and OPTIONS behavior. Custom exception handlers should preserve those semantics and remain consistent with <code>#[Returns]</code> and OpenAPI output. The default validation error envelope is <code>{"error":{"code":"validation_failed","message":"The given data was invalid.","details":{...}}}</code> with status 422, so clients can inspect field-level errors without parsing prose.</p>
               <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Try it</strong><p>Map a duplicate email domain exception to 409 and a missing record to 404. Assert both status and error code; also assert that a successful body has only the documented fields.</p></div></div>
             </article>
 
@@ -414,7 +442,7 @@ public function create(CreateUserDto $dto): array
               <h1>Middleware, lifecycle and configuration</h1>
               <p class="chapter-lead">Middleware wraps request handling. Configuration provides deployment values. Request lifecycle hooks help initialize truly request-specific state. These mechanisms solve related but different problems.</p>
               <h2 id="middleware-contract">Write middleware</h2>
-              <pre class="code"><code>use Closure;
+              <pre class="code" data-language="php" data-label="Middleware contract · partial snippet"><code>use Closure;
 use Stride\Http\MiddlewareInterface;
 use Stride\Http\Request;
 use Stride\Http\Response;
@@ -431,9 +459,20 @@ final class RequestId implements MiddlewareInterface
               <p>A token-checking middleware can reject a request before it reaches a handler, but the framework does not currently ship a first-party authentication/session/CSRF package. The task example demonstrates a simple API-key-style check; production authentication requires careful credential storage, rotation, authorization, rate controls and transport security. Do not mistake sample middleware for a complete identity system.</p>
               <h2 id="middleware-scope">Use request scope for request state</h2>
               <p>Default providers can be reused. If a service must hold a request ID or principal for an entire request, use the request-scoped provider model and its lifecycle hook, or pass those values explicitly. Never put a current user into a mutable singleton in a long-running worker.</p>
+              <pre class="code" data-language="php" data-label="Request-scoped provider · partial snippet"><code>#[Provider(scope: 'request')]
+final class RequestContext implements RequestLifecycle
+{
+    public string $requestId = 'none';
+
+    public function onRequest(Request $request): void
+    {
+        $this-&gt;requestId = $request-&gt;header('x-request-id') ?? 'none';
+    }
+}</code></pre>
+              <p>The scope hook runs when the request-scoped instance is created. A route middleware that injects <code>RequestContext</code> and a handler that also receives it share the same memoized instance for that request; a request without middleware gets a fresh instance when the handler asks for it. See <code>examples/lifecycle/</code> for the complete working app.</p>
               <h2 id="middleware-config">Configuration and environment</h2>
               <p><code>config/app.php</code> returns an array. <code>Stride\Config\Config</code> offers typed access; <code>Stride\env()</code> loads environment values. <code>stride env:gen</code> can generate typed accessors from a <code>.env</code> file, while <code>config:dump</code> masks sensitive-looking values. Keep production secrets outside source control, use restrictive permissions, and avoid enabling debug output publicly.</p>
-              <pre class="code"><code>return [
+              <pre class="code" data-language="php" data-label="config/app.php · partial snippet"><code>return [
     'debug' =&gt; Stride\env('APP_DEBUG', false),
     'http' =&gt; [
         'max_body_bytes' =&gt; 1_048_576,
@@ -442,8 +481,13 @@ final class RequestId implements MiddlewareInterface
               <p>The app's <code>http.max_body_bytes</code> setting limits request bodies at the application boundary, including requests made through the in-process test client. Select a limit appropriate to the endpoint; large uploads need a separately designed streaming/upload path.</p>
               <h2 id="middleware-interop">CORS and PSR middleware interop</h2>
               <p>The optional core-adjacent adapters include <code>CorsMiddleware</code> and PSR-7/PSR-15 converters. Register CORS globally when browser preflight handling matters: the kernel answers <code>OPTIONS</code> before route middleware runs. Configure explicit allowed origins for credentialed production traffic; wildcard origins and credentials must be treated carefully. PSR conversion has documented limits, including flattened multi-value headers and materialized streamed responses.</p>
+              <pre class="code" data-language="php" data-label="config/app.php · middleware · partial snippet"><code>'middleware' =&gt; [
+    \App\Http\RequestId::class,
+    \Stride\Packages\Cors\CorsMiddleware::class,
+],</code></pre>
               <p>See <a href="../../src/Packages/README.md">the package adapter notes</a> for registration and conversion details.</p>
               <div class="callout callout--warning"><strong>Security boundary</strong><p>Stride supplies routing, validation and middleware hooks; it does not automatically secure business authorization. Check authorization for each resource/action and use HTTPS at the deployment edge.</p></div>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Try it</strong><p>Add a request-scoped <code>RequestContext</code> like the one above, inject it into both a route middleware and a handler, and assert they observe the same value. Then send a request larger than <code>http.max_body_bytes</code> and inspect the 413 response.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-tooling" data-title="Testing and the developer CLI" data-part="Part II · Build an HTTP API">
@@ -451,7 +495,7 @@ final class RequestId implements MiddlewareInterface
               <h1>Testing and the developer CLI</h1>
               <p class="chapter-lead">Stride's compiler and in-process HTTP client make it practical to test both the application graph and observable API behavior without starting a network server for every test.</p>
               <h2 id="tooling-client">Exercise the app with TestClient</h2>
-              <pre class="code"><code>$client = new Stride\Testing\TestClient(
+              <pre class="code" data-language="php" data-label="TestClient · partial test"><code>$client = new Stride\Testing\TestClient(
     Stride\Application::create(AppModule::class, root: $root),
 );
 
@@ -462,18 +506,29 @@ $response = $client-&gt;json('POST', '/users', [
 ]);
 
 assert($response-&gt;status === 201);</code></pre>
-              <p>The test client calls the application's request handler in-process. It is ideal for routing, middleware, validation and response assertions; it does not prove that an external proxy, TLS termination, a database server or a particular worker runtime is configured correctly.</p>
+              <p>The test client calls the application's request handler in-process. It is ideal for routing, middleware, validation and response assertions, including redirects, headers, <code>HEAD</code> and <code>OPTIONS</code>; it does not prove that an external proxy, TLS termination, a database server or a particular worker runtime is configured correctly.</p>
               <h2 id="tooling-cli">Use the CLI as a diagnostic toolkit</h2>
               <div class="command-list">
                 <div><code>stride check</code><span>Compile in memory and print graph diagnostics.</span></div>
-                <div><code>stride build</code><span>Write generated runtime artifacts.</span></div>
-                <div><code>stride routes</code><span>Inspect compiled paths, methods and bindings.</span></div>
-                <div><code>stride graph --boot</code><span>Inspect providers, scope, lazy edges and order.</span></div>
-                <div><code>stride why &lt;class&gt;</code><span>Explain registration and injection sites.</span></div>
-                <div><code>stride doctor</code><span>Check runtime prerequisites and artifact/environment hints.</span></div>
+                <div><code>stride build</code><span>Write generated runtime artifacts; <code>--check</code> fails if stale, <code>--incremental</code> reuses discovery fragments.</span></div>
+                <div><code>stride routes</code><span>Inspect compiled paths, methods, bindings and middleware; <code>--json</code> emits the route table.</span></div>
+                <div><code>stride graph --boot</code><span>Inspect providers, scope, lazy edges and construction order.</span></div>
+                <div><code>stride why &lt;class&gt;</code><span>Explain registration, injection sites and boot position.</span></div>
+                <div><code>stride dev</code><span>Build, serve with <code>php -S</code>, and rebuild when source changes.</span></div>
+                <div><code>stride serve</code><span>Serve with a long-running runtime (<code>auto</code>, <code>native</code>, <code>swoole</code> or <code>fiber</code>).</span></div>
+                <div><code>stride new &lt;dir&gt;</code><span>Scaffold a project from the bundled skeleton.</span></div>
+                <div><code>stride env:gen</code><span>Generate typed env accessors from <code>.env</code>.</span></div>
+                <div><code>stride config:dump</code><span>Print resolved config with sensitive keys masked.</span></div>
+                <div><code>stride doctor</code><span>Check PHP, opcache, artifact and permission prerequisites.</span></div>
                 <div><code>stride openapi</code><span>Emit a deterministic OpenAPI 3.1 document.</span></div>
+                <div><code>stride schedule:work</code><span>Run compiled <code>#[Every]</code> methods in a dedicated CLI worker.</span></div>
+                <div><code>stride schedule:install</code><span>Create scheduler run-history and retry tables (needs <code>stride/db</code> provider).</span></div>
+                <div><code>stride events:work [limit]</code><span>Process one database-outbox batch through the event bus (needs <code>stride/db</code> provider).</span></div>
+                <div><code>stride queue:install</code> / <code>queue:work</code><span>Create the queue table and run compiled jobs (needs <code>stride/queue</code> provider).</span></div>
+                <div><code>stride contract:generate</code> / <code>contract:verify</code><span>Scaffold and verify a server against OpenAPI (needs <code>stride/contract-first</code> provider).</span></div>
+                <div><code>stride http-client:generate</code><span>Generate a typed PHP or TypeScript client (needs <code>stride/http-client</code> provider).</span></div>
               </div>
-              <p>Commands are available through the project's <code>vendor/bin/stride</code> or the repository's <code>php bin/stride</code>. Optional package commands require their package and configured command provider.</p>
+              <p>Commands are available through the project's <code>vendor/bin/stride</code> or the repository's <code>php bin/stride</code>. Optional package commands require their package and configured command provider; database and ORM providers add <code>db:*</code> and <code>orm:*</code> commands.</p>
               <h2 id="tooling-cycle">A useful test cycle</h2>
               <ol class="steps">
                 <li>Run <code>check</code> after changing attributes, modules, DI or handler signatures.</li>
@@ -482,6 +537,8 @@ assert($response-&gt;status === 201);</code></pre>
                 <li>Use a real-service smoke test for behavior the in-memory test cannot observe.</li>
               </ol>
               <p>Keep unit tests for domain rules, application tests for HTTP contracts, and integration tests for database/runtime boundaries. A green compiler check is valuable, but it is not a replacement for tests.</p>
+              <div class="callout callout--warning"><strong>Diagnostic boundary: in-process is not deployment</strong><p><code>TestClient</code> exercises routing, middleware, validation and response construction but does not start Swoole, Fiber, the native worker, a proxy or a real database. Pair it with the CLI checks above and at least one smoke test through the runtime and services you plan to deploy.</p></div>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Try it</strong><p>Write one <code>TestClient</code> assertion for a successful response and one for its failure case. Then run <code>stride routes --json</code> and <code>stride why</code> on a controller to see how the CLI explains the same graph.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-streaming" data-title="Streaming, caching and API documentation" data-part="Part II · Build an HTTP API">
@@ -489,7 +546,7 @@ assert($response-&gt;status === 201);</code></pre>
               <h1>Streaming, caching and API documentation</h1>
               <p class="chapter-lead">Stride has response helpers for incremental output and conditional GET. Which behavior is truly incremental depends on the server runtime and the response path, so verify the deployment you intend to use.</p>
               <h2 id="streaming-response">Stream a sequence</h2>
-              <pre class="code"><code>use Generator;
+              <pre class="code" data-language="php" data-label="Streaming handler · partial snippet"><code>use Generator;
 use Stride\Http\Response;
 
 public function numbers(): Response
@@ -502,17 +559,18 @@ public function numbers(): Response
 }</code></pre>
               <p><code>Response::stream()</code> consumes an iterable of string chunks when the response is sent. <code>streamFile()</code> provides bounded-memory file delivery. A streamed handler should not first build the whole payload in an array or string.</p>
               <h2 id="streaming-sse">Server-sent events</h2>
-              <pre class="code"><code>return Response::sse((static function (): Generator {
+              <pre class="code" data-language="php" data-label="SSE handler · partial snippet"><code>return Response::sse((static function (): Generator {
     yield ['event' =&gt; 'update', 'id' =&gt; '42', 'data' =&gt; 'ready'];
     yield 'plain message';
 })());</code></pre>
-              <p>SSE is a one-way server-to-client event stream over HTTP. Use a queue or event broker for durable work; an open browser connection is not a durable message store. Proxies and timeouts also affect live streams.</p>
+              <p>Each SSE item is either a plain string (sent as <code>data</code>) or an array with <code>data</code> plus optional <code>event</code>, <code>id</code> and <code>retry</code> keys; multi-line data becomes multiple <code>data:</code> lines. The helper sets <code>text/event-stream</code>, <code>no-cache</code> and <code>x-accel-buffering: no</code> by default. SSE is a one-way server-to-client event stream over HTTP. Use a queue or event broker for durable work; an open browser connection is not a durable message store. Proxies and timeouts also affect live streams.</p>
               <h2 id="streaming-cache">Conditional GET and cache headers</h2>
-              <p><code>#[Cache(maxAge: 60, public: true, etag: true)]</code> opts a route into cache headers and ETag-based conditional response behavior. This is HTTP caching metadata, not a substitute for the optional cache package or authorization-aware cache design.</p>
+              <p><code>#[Cache(maxAge: 60, public: true, etag: true)]</code> opts a route into cache headers and ETag-based conditional response behavior. With <code>etag: true</code>, Stride emits a strong sha256 ETag for the response body; a matching <code>If-None-Match</code> (exact, weak <code>W/</code> prefix, list or <code>*</code>) answers <code>304</code> with no body and keeps the ETag. Hashing only happens on routes that opt in. This is HTTP caching metadata, not a substitute for the optional cache package or authorization-aware cache design.</p>
               <h2 id="streaming-openapi">OpenAPI output</h2>
-              <p>Use <code>stride openapi</code> to emit a deterministic OpenAPI document from the compiled route and response graph. The document is useful for API review and client generation; inspect the generated schema and unsupported contracts rather than assuming it documents behavior that the framework cannot infer.</p>
+              <p>Use <code>stride openapi</code> to emit a deterministic OpenAPI document from the compiled route and response graph. The document is useful for API review and client generation; inspect the generated schema and unsupported contracts rather than assuming it documents behavior that the framework cannot infer. <code>--output file</code> writes the document to disk.</p>
               <div class="callout callout--warning"><strong>Test the transport</strong><p>Streaming and worker support differ across FPM, Swoole/Fiber and the experimental native server. A test of the generated response object alone does not verify chunk flushing through a proxy.</p></div>
               <p>Explore <a href="../../examples/streaming/README.md">the streaming example</a> and the <a href="../guide/index.html">feature guide</a> for runtime details.</p>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Try it</strong><p>Serve the streaming example, fetch the ETag for <code>/stream/cached</code>, and resend the request with <code>If-None-Match</code> to confirm a 304 with no body. Then use <code>curl -N</code> against the SSE route and inspect the framed lines.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-database" data-title="SQL with stride/db" data-part="Part III · Persistence and services">
@@ -521,14 +579,29 @@ public function numbers(): Response
               <p class="chapter-lead">The optional database package provides a small interface over PDO. It deliberately keeps raw SQL available; you can use an ORM later without surrendering control of queries.</p>
               <h2 id="database-install">Configure and wire</h2>
               <p>The package requires <code>ext-pdo</code> and the PDO driver for your database. Configure a connection in application configuration, register <code>PdoDatabase</code>, and bind the <code>Database</code> interface to it. Consult the package README for the current package-install workflow; the monorepo sources are under <code>packages/db/</code>.</p>
-              <pre class="code"><code>#[Module(
+              <pre class="code" data-language="php" data-label="config/app.php · database"><code>&lt;?php
+// config/app.php
+return [
+    'database' =&gt; [
+        'default' =&gt; 'app',
+        'connections' =&gt; [
+            'app' =&gt; ['dsn' =&gt; 'sqlite:' . dirname(__DIR__) . '/var/app.sqlite'],
+        ],
+        'migrations' =&gt; 'database/migrations',
+    ],
+    'cli' =&gt; [
+        'providers' =&gt; [Stride\Db\Cli\DbCommandProvider::class],
+    ],
+];</code></pre>
+              <pre class="code" data-language="php" data-label="AppModule · database binding"><code>#[Module(
     providers: [PdoDatabase::class],
     bindings: [Database::class =&gt; PdoDatabase::class],
     controllers: [NotesController::class],
 )]
 final class AppModule {}</code></pre>
+              <p>The PDO connection is lazy, so a configured connection is not opened until a query needs it. The CLI command provider adds <code>db:make</code>, <code>db:make-sql</code>, <code>db:migrate</code>, <code>db:status</code> and <code>db:rollback</code>; run <code>stride db:migrate</code> during release prep and confirm migrations are idempotent from the migrator's perspective rather than re-applying them manually.</p>
               <h2 id="database-query">Query with parameters</h2>
-              <pre class="code"><code>final class NoteStore
+              <pre class="code" data-language="php" data-label="NoteStore · partial snippet"><code>final class NoteStore
 {
     public function __construct(private readonly Database $db) {}
 
@@ -541,8 +614,9 @@ final class AppModule {}</code></pre>
     }
 }</code></pre>
               <p>Bind values through placeholders; do not concatenate user input into SQL. Placeholders bind data values, not table names or SQL keywords. Dynamic identifiers require a strict allowlist and correct dialect quoting.</p>
+              <div class="callout callout--warning"><strong>Common mistake: SQLite <code>:memory:</code> under FPM</strong><p>An in-memory SQLite connection exists only for the life of that PHP process, so every FPM worker or request can see a different empty database. Use a file-backed DSN for the example app and keep migrations and connection settings aligned across processes. The PDO connection is lazy, so configuration errors surface on first query.</p></div>
               <h2 id="database-transaction">Group related writes</h2>
-              <pre class="code"><code>$id = $db-&gt;transaction(static function (Database $tx) use ($body): int {
+              <pre class="code" data-language="php" data-label="Transaction callback · partial snippet"><code>$id = $db-&gt;transaction(static function (Database $tx) use ($body): int {
     return (int) $tx-&gt;insert(
         'INSERT INTO notes (body) VALUES (?)',
         [$body],
@@ -561,7 +635,9 @@ final class AppModule {}</code></pre>
               <h1>The ORM</h1>
               <p class="chapter-lead"><code>stride/orm</code> maps plain PHP entities to tables and generates a typed client at build time. It aims to cover common repository work without hiding the database or claiming to be a full unit-of-work ORM.</p>
               <h2 id="orm-entity">Describe an entity</h2>
-              <pre class="code"><code>#[Entity]
+              <pre class="code" data-language="php" data-label="User entity · partial snippet"><code>use Stride\Orm\Attributes\{Column, CreatedAt, Entity, Id, OneToMany, UpdatedAt};
+
+#[Entity]
 final class User
 {
     #[Id]
@@ -573,28 +649,41 @@ final class User
     #[Column(unique: true)]
     public string $email = '';
 
+    #[Column]
+    public int $age = 18;
+
     /** @var list&lt;Post&gt; */
     #[OneToMany(target: Post::class, mappedBy: 'author')]
     public array $posts = [];
+
+    #[CreatedAt]
+    public ?string $created_at = null;
+
+    #[UpdatedAt]
+    public ?string $updated_at = null;
 }</code></pre>
-              <p>Mapped properties are public and use supported simple types. Entities need to be instantiable without constructor arguments. Column metadata plus PHP types determine schema characteristics; the package README lists exact mapping rules.</p>
+              <p>Mapped properties are public and use supported simple types. Entities need to be instantiable without constructor arguments. Column metadata plus PHP types determine schema characteristics. Table names derive from the class name (for example <code>User</code> to <code>users</code>, overridable with <code>#[Entity(table: '...')]</code>), and <code>Post</code> maps the inverse <code>#[ManyToOne(target: User::class)]</code> side through an <code>author_id</code> column. The package README lists the exact mapping rules.</p>
               <h2 id="orm-generate">Generate and use the client</h2>
-              <p>Configure entities, the ORM client generator and command provider; generate the client and then build the application. The generated client exposes typed table accessors:</p>
-              <pre class="code"><code>$users = $client-&gt;users-&gt;findMany(
+              <p>Configure entities under <code>orm.entities</code>, register the ORM client generator in <code>generators</code> and its command provider in <code>cli.providers</code>, then generate the client and build the application. In the example app the generated class is <code>Example\Orm\Orm\Client</code>, extending the generated <code>Orm</code> base. Each table accessor supports <code>find</code>, <code>findOne(where, with)</code>, <code>findMany(where, orderBy, limit, offset, with)</code>, <code>findAll</code>, <code>create</code>, <code>save</code>, <code>update</code>, <code>delete</code>, <code>count</code> and <code>exists</code>:</p>
+              <pre class="code" data-language="php" data-label="Generated client usage · partial snippet"><code>$users = $client-&gt;users-&gt;findMany(
     where: ['age' =&gt; ['&gt;=', 18]],
     orderBy: ['name' =&gt; 'asc'],
     with: ['posts'],
 );
 
 $user = $client-&gt;users-&gt;findOne(['email' =&gt; 'ada@example.test']);
-$client-&gt;users-&gt;create(['name' =&gt; 'Ada', 'email' =&gt; 'ada@example.test']);</code></pre>
-              <p>The generated client is application code produced during build, not a runtime proxy that discovers entities on every request. There is also a direct ORM API that reads metadata once per process if no generated client is used.</p>
+$client-&gt;users-&gt;create(['name' =&gt; 'Ada', 'email' =&gt; 'ada@example.test']);
+$client-&gt;users-&gt;update(1, ['name' =&gt; 'Ada L.']);
+$client-&gt;users-&gt;delete(1);
+$adultCount = $client-&gt;users-&gt;count(['age' =&gt; ['&gt;=', 18]]);</code></pre>
+              <p>Run <code>stride orm:generate</code> before first referencing the generated client, then let <code>stride build</code> regenerate it on subsequent builds. The generated client is application code produced during build, not a runtime proxy that discovers entities on every request. There is also a direct ORM API that reads metadata once per process if no generated client is used.</p>
               <h2 id="orm-relations">Relations and query costs</h2>
               <p>The current package supports the implemented <code>ManyToOne</code> and <code>OneToMany</code> relation forms. <code>with</code> can load one relation level with batched <code>IN</code> queries to avoid a per-row N+1 pattern for that relationship. It does not imply arbitrary nested eager loading, lazy loading, cascade persistence or an identity map.</p>
               <h2 id="orm-migrations">Generate migration diffs cautiously</h2>
-              <p><code>orm:generate-migration</code> can generate migrations for new tables and missing columns. The current diff intentionally does not infer destructive column changes or renames. Review generated migrations and hand-write data-preserving changes.</p>
+              <p><code>orm:generate-migration</code> can generate migrations for new tables and missing columns. The current diff intentionally reports type changes and drops as unsupported rather than guessing, and it does not infer renames. Review generated migrations and hand-write data-preserving changes.</p>
               <div class="callout callout--accent"><strong>Keep SQL available</strong><p>Reach for the ORM when entity-oriented CRUD improves clarity. Reach for <code>Database</code> when a query is clearer as SQL. Mixing them at different repository boundaries is valid; avoid two competing write paths for the same entity without a transaction and consistency plan.</p></div>
-              <p>See the <a href="../../examples/orm/README.md">ORM example</a> for a runnable SQLite app and generated client setup.</p>
+              <p>See the <a href="../../examples/orm/README.md">the ORM example</a> for a runnable SQLite app and generated client setup.</p>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Try it</strong><p>Run the ORM example, create a user and a post, then load the user with <code>findOne(..., with: ['posts'])</code>. Add a column to <code>User</code>, generate a migration diff, and inspect the rewritten migration before applying it.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-support" data-title="Cache and logging" data-part="Part III · Persistence and services">
@@ -602,21 +691,42 @@ $client-&gt;users-&gt;create(['name' =&gt; 'Ada', 'email' =&gt; 'ada@example.tes
               <h1>Cache and logging</h1>
               <p class="chapter-lead">Cache and logging live in optional packages. Their deployment characteristics matter: an in-memory cache is not a shared cache, and a logger is not a complete observability platform.</p>
               <h2 id="support-cache">Cache adapters</h2>
-              <p><code>stride/cache</code> provides a PSR-16-style contract and Array, File, APCu and Redis implementations. A factory can select from configuration; explicit module bindings are also possible.</p>
-              <pre class="code"><code>$cache-&gt;set('user:42', ['name' =&gt; 'Ada'], 300);
-$user = $cache-&gt;get('user:42');</code></pre>
-              <p><code>ArrayCache</code> is local to the process/worker. File and APCu have their own host/runtime behavior; Redis can be shared. Choose a backend based on consistency, invalidation, deployment topology and data sensitivity—not just API convenience.</p>
+              <p><code>stride/cache</code> provides a PSR-16-style contract (<code>get</code>, <code>set</code>, <code>delete</code>, <code>has</code>, <code>clear</code>) and Array, File, APCu and Redis implementations. Keys are namespaced with the <code>stride:</code> prefix (configurable via <code>cache.prefix</code>). <code>CacheFactory</code> selects an adapter from <code>cache.driver</code> (<code>array</code>, <code>file</code>, <code>apcu</code>, <code>redis</code>); explicit module bindings are also possible.</p>
+              <pre class="code" data-language="php" data-label="AppModule · cache binding"><code>use Stride\Attributes\Module;
+use Stride\Cache\ArrayCache;
+use Stride\Cache\Cache;
+
+#[Module(
+    providers: [ArrayCache::class],
+    bindings: [Cache::class =&gt; ArrayCache::class],
+)]
+final class AppModule {}</code></pre>
+              <pre class="code" data-language="php" data-label="Cache usage · partial snippet"><code>$cache-&gt;set('user:42', ['name' =&gt; 'Ada'], 300);
+$user = $cache-&gt;get('user:42', 0);
+$cache-&gt;delete('user:42');</code></pre>
+              <p><code>ArrayCache</code> is local to the process/worker. File and APCu have their own host/runtime behavior; Redis can be shared but requires <code>ext-redis</code> (phpredis). Redis values are serialized, and corrupt or non-serializable payloads such as arbitrary objects are rejected like <code>FileCache</code>. <code>clear()</code> removes only the configured prefix for Redis, while <code>ApcuCache::clear()</code> clears the whole APCu store. Choose a backend based on consistency, invalidation, deployment topology and data sensitivity—not just API convenience.</p>
+              <div class="callout callout--warning"><strong>Common mistake: expecting ArrayCache to be shared</strong><p>A cache that looks warm in a single <code>stride dev</code> process disappears across FPM workers or restarts. Use a shared backend when multiple processes or hosts must observe the same value, and keep cached data safe to lose.</p></div>
               <h2 id="support-cache-safety">Cache correctness</h2>
               <p>Use stable keys, bounded TTLs and explicit invalidation strategies. Include tenant or authorization context when the cached value varies by it. Do not cache a private response as public simply because the route returns JSON. Cache loss should generally degrade performance, not corrupt durable application state.</p>
               <h2 id="support-logging">Logging adapters</h2>
-              <p><code>stride/log</code> implements a PSR-3-compatible logger with error-log, stream and JSON adapters. Inject the logger into a service and add structured context such as a request or job ID. Avoid logging credentials, tokens, full payment details or unfiltered request bodies.</p>
-              <pre class="code"><code>$logger-&gt;info('invoice created', [
+              <p><code>stride/log</code> provides a PSR-3-compatible <code>Logger</code> contract with error-log, stream and JSON adapters, selected by <code>log.driver</code> (<code>error_log</code>, <code>stream</code>, <code>json</code>) via <code>LoggerFactory</code>, or wired explicitly with a module binding. Inject the logger into a service and add structured context such as a request or job ID. Avoid logging credentials, tokens, full payment details or unfiltered request bodies.</p>
+              <pre class="code" data-language="php" data-label="AppModule · logging binding"><code>use Stride\Attributes\Module;
+use Stride\Log\ErrorLogLogger;
+use Stride\Log\Logger;
+
+#[Module(
+    providers: [ErrorLogLogger::class],
+    bindings: [Logger::class =&gt; ErrorLogLogger::class],
+)]
+final class AppModule {}</code></pre>
+              <pre class="code" data-language="php" data-label="Logger usage · partial snippet"><code>$logger-&gt;info('invoice created', [
     'invoice_id' =&gt; $invoiceId,
     'request_id' =&gt; $requestId,
 ]);</code></pre>
-              <p>Logs are one signal, not metrics or traces. Production systems still need rotation/retention, access controls, alerting, and a policy for correlating requests across services.</p>
+              <p>Text loggers escape line breaks in the message so context values cannot forge extra records. The JSON logger sanitizes context recursively, caps nesting and truncates circular references; streams open lazily on first use. Logs are one signal, not metrics or traces. Production systems still need rotation/retention, access controls, alerting, and a policy for correlating requests across services.</p>
               <h2 id="support-optional">Why optional packages</h2>
               <p>An app that never uses Redis should not need the Redis package. Optional boundaries reduce baseline dependencies and let deployments pick adapters; the tradeoff is that setup and cross-package compatibility need deliberate ownership. Check package requirements and install only what the application uses.</p>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Try it</strong><p>Run the <a href="../../examples/cache/README.md">cache example</a>, then switch its binding from <code>ArrayCache</code> to <code>FileCache</code> with a <code>cache.directory</code>. Restart the app and confirm the counter survives. Then switch the <code>stride/log</code> example to <code>JsonLogger</code> and inspect the structured context.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-messaging" data-title="Events, commands, queries and the outbox" data-part="Part III · Persistence and services">
@@ -624,7 +734,7 @@ $user = $cache-&gt;get('user:42');</code></pre>
               <h1>Events, commands, queries and the outbox</h1>
               <p class="chapter-lead">Stride provides compile-time discovered in-process event listeners and command/query handlers. The database outbox and Redis Streams adapter add delivery paths, but reliability still depends on the chosen transaction and idempotency design.</p>
               <h2 id="messaging-types">Declare intent with message types</h2>
-              <pre class="code"><code>#[Event]
+              <pre class="code" data-language="php" data-label="Event and listener · partial snippet"><code>#[Event]
 final readonly class UserCreated
 {
     public function __construct(public int $id) {}
@@ -642,13 +752,25 @@ final class SendWelcomeEmail
               <h2 id="messaging-local">In-process dispatch</h2>
               <p>In-process dispatch is synchronous with the caller unless your listener itself delegates work. A failing listener can affect the current call. It is useful for local decoupling, but it is not a durable queue and it does not automatically create a separate process.</p>
               <h2 id="messaging-outbox">The transactional outbox</h2>
-              <p>When a database update and an event must be recorded together, write the application change and outbox record in the same database transaction. A worker publishes later. This closes the common “database committed but broker publish was lost” gap, while delivery remains at least once.</p>
-              <pre class="code"><code>$database-&gt;transaction(function (Database $db) use ($publisher, $event): void {
+              <p>When a database update and an event must be recorded together, write the application change and outbox record in the same database transaction. A worker publishes later. This closes the common “database committed but broker publish was lost” gap, while delivery remains at least once. The outbox classes are in core, but the PDO store lives in the optional <code>stride/db</code> package.</p>
+              <pre class="code" data-language="php" data-label="AppModule · outbox binding"><code>use Stride\Db\Database;
+use Stride\Db\PdoDatabase;
+use Stride\Events\Outbox\{JsonEventSerializer, OutboxPublisher};
+use Stride\Db\PdoOutboxStore;
+
+#[Module(
+    providers: [PdoDatabase::class, PdoOutboxStore::class, JsonEventSerializer::class, OutboxPublisher::class],
+    bindings: [Database::class =&gt; PdoDatabase::class],
+)]
+final class AppModule {}</code></pre>
+              <pre class="code" data-language="php" data-label="Transaction and outbox · partial snippet"><code>$database-&gt;transaction(function (Database $db) use ($publisher, $event): void {
     $db-&gt;execute('INSERT INTO users (id) VALUES (?)', [$event-&gt;id]);
     $publisher-&gt;publish($event);
 });</code></pre>
-              <p>Handlers and consumers should be idempotent: an event can be delivered again after a crash. Redis Streams is the implemented external broker adapter; RabbitMQ/AMQP and SQS adapters are not included today.</p>
+              <p><code>OutboxPublisher</code> takes an <code>OutboxStore</code> and an <code>EventSerializer</code>; <code>PdoOutboxStore</code> writes to the <code>stride_outbox</code> table and <code>JsonEventSerializer</code> requires JSON-serializable public event properties. The <code>stride/db</code> command provider adds <code>stride events:work [limit]</code>, which processes one batch through the application's generated event bus and prints the processed count. The worker uses exponential retry backoff and moves exhausted messages to a failed state; it requires an exposed event bus.</p>
+              <p>Handlers and consumers should be idempotent: an event can be delivered again after a crash. <code>RedisStreamsBroker</code> is the implemented external broker adapter; RabbitMQ/AMQP and SQS adapters are not included today.</p>
               <div class="callout callout--warning"><strong>At least once is not exactly once</strong><p>A process can perform a side effect and fail before acknowledging success. Use idempotency keys, unique constraints and transactional writes. Do not promise exactly-once email/payment delivery from a queue or outbox.</p></div>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Try it</strong><p>Write an event inside a transaction that also inserts a row, then roll the transaction back and confirm no outbox row remains. On a successful commit, run <code>stride events:work 10</code> twice and verify that the listener ran once per stored message and that a repeated publish is harmless when the listener is idempotent.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-work" data-title="Queues and scheduled work" data-part="Part III · Persistence and services">
@@ -656,7 +778,7 @@ final class SendWelcomeEmail
               <h1>Queues and scheduled work</h1>
               <p class="chapter-lead">Use a queue for work that should run later or be retried; use the scheduler for work that should be invoked at defined times. Both execute in CLI workers, separate from ordinary HTTP requests.</p>
               <h2 id="work-job">Define a typed job</h2>
-              <pre class="code"><code>#[Job(tries: 3, backoff: [1, 5, 30], queue: 'mail')]
+              <pre class="code" data-language="php" data-label="Job class · partial example"><code>#[Job(tries: 3, backoff: [1, 5, 30], queue: 'mail')]
 final readonly class SendWelcomeEmail
 {
     public function __construct(public int $userId) {}
@@ -667,13 +789,48 @@ final readonly class SendWelcomeEmail
     }
 }</code></pre>
               <p>The optional queue package validates job metadata and handler dependencies at build time. Job payloads are JSON; they are not PHP object deserialization. Keep payloads small and stable—usually IDs and immutable scalar data—then load current state in the handler.</p>
+              <h2 id="work-setup">Wire the queue package</h2>
+              <p>The optional <code>stride/queue</code> package uses <code>stride/db</code> for its PDO driver. Configure the metadata generator (it writes <code>var/cache/stride/jobs.php</code>) and command provider, bind <code>QueueDriver</code> to <code>DatabaseQueueDriver</code>, and load the generated <code>JobCatalog</code> from <code>queue.metadata</code>:</p>
+              <pre class="code" data-language="php" data-label="config/app.php · queue setup"><code>&lt;?php
+// config/app.php
+use Stride\Queue\Cli\QueueCommandProvider;
+use Stride\Queue\Compiler\QueueMetadataGenerator;
+
+return [
+    'database' =&gt; [
+        'default' =&gt; 'queue',
+        'connections' =&gt; [
+            'queue' =&gt; ['dsn' =&gt; 'sqlite:' . dirname(__DIR__) . '/var/queue.sqlite'],
+        ],
+    ],
+    'queue' =&gt; [
+        'metadata' =&gt; dirname(__DIR__) . '/var/cache/stride/jobs.php',
+    ],
+    'generators' =&gt; [QueueMetadataGenerator::class],
+    'cli' =&gt; ['providers' =&gt; [QueueCommandProvider::class]],
+];</code></pre>
+              <pre class="code" data-language="php" data-label="AppModule · queue wiring"><code>#[Module(
+    providers: [QueueDispatcher::class, PdoDatabase::class, DatabaseQueueDriver::class],
+    bindings: [
+        Database::class =&gt; PdoDatabase::class,
+        QueueDriver::class =&gt; DatabaseQueueDriver::class,
+    ],
+    controllers: [QueueController::class],
+)]
+final class AppModule {}</code></pre>
+              <p>The dispatcher injects <code>QueueDriver</code> and <code>Config</code>, builds <code>new Queue($driver, JobCatalog::fromFile($metadata))</code>, and calls <code>dispatch($job)</code> with the typed job object. Job payloads are JSON with required public readonly constructor-promoted properties; supported values include scalars, JSON-safe arrays, backed enums, <code>DateTimeImmutable</code> and nested final readonly DTOs. Keep payloads small—pass IDs and load current state in the handler.</p>
               <h2 id="work-delivery">Retries, leases and idempotency</h2>
-              <p>The PDO queue driver records jobs and leases them to workers. The delivery contract is at least once: if a worker performs a side effect and crashes before acknowledgement, the message may run again after its lease. Make handlers idempotent and set a lease longer than expected execution time. Automatic lease renewal and payload upcasters are not currently included.</p>
-              <pre class="code"><code>stride queue:install
-stride queue:work --queue mail --max-jobs 500 --sleep 2 --lease 180</code></pre>
-              <p>The package also has an in-memory driver for tests. Redis and SQS queue drivers are deferred; do not confuse the Redis Streams event adapter with a Redis job queue.</p>
+              <p>The PDO queue driver records jobs and leases them to workers. The delivery contract is at least once: if a worker performs a side effect and crashes before acknowledgement, the message may run again after its lease. Make handlers idempotent and set a lease longer than expected execution time. Exhausted messages and malformed payloads stay in the database table with their last error; failed rows are not deleted automatically. Automatic lease renewal and payload versioning/upcasters are not currently included, so keep job class and field names compatible until queues drain.</p>
+              <pre class="code" data-language="bash" data-label="Repository CLI · queue workflow"><code>php bin/stride build --root examples/queue
+php bin/stride queue:install --root examples/queue
+php bin/stride queue:work --root examples/queue --queue mail --max-jobs 500 --sleep 2 --lease 180</code></pre>
+              <p><code>queue:install</code> is idempotent and creates the default <code>stride_queue_jobs</code> table (override with <code>queue.table</code>). <code>queue:work</code> also accepts <code>--once</code> and <code>--concurrency</code>. The package also has an in-memory driver for tests. Redis and SQS queue drivers are deferred; do not confuse the Redis Streams event adapter with a Redis job queue.</p>
               <h2 id="work-schedule">Schedule a provider method</h2>
-              <pre class="code"><code>#[Provider]
+              <pre class="code" data-language="php" data-label="Scheduled provider · partial snippet"><code>use Stride\Attributes\Every;
+use Stride\Attributes\Provider;
+use Stride\Scheduler\ScheduleRunContext;
+
+#[Provider]
 final class CleanupService
 {
     #[Every('15m')]
@@ -681,10 +838,19 @@ final class CleanupService
     {
         // Delete expired records.
     }
+
+    #[Every('00:00:00')]
+    public function dailySummary(ScheduleRunContext $context): void
+    {
+        // $context exposes the schedule ID, run ID, planned/actual time,
+        // timezone and attempt number for tracing or idempotency keys.
+    }
 }</code></pre>
-              <p>Intervals use ordered components such as <code>500ms</code>, <code>1m30s</code>, or <code>2h</code>. Calendar expressions use exact fields and wildcards, for example <code>00:00:00</code>. The compiler validates grammar and method contracts. Run <code>stride schedule:work</code> as a dedicated CLI process.</p>
-              <p>One scheduler process executes tasks serially; missed ticks are not replayed. Database persistence adds history and optional retries. MySQL/PostgreSQL advisory locks coordinate multiple hosts; SQLite coordination is host-local. Make retryable work idempotent and keep host clocks synchronized.</p>
+              <p>Methods must be public, non-static and explicitly return <code>void</code>; they accept no parameters or one <code>ScheduleRunContext</code>. Intervals use ordered components such as <code>500ms</code>, <code>1m30s</code>, or <code>2h</code>. Calendar expressions use exact fields and wildcards, for example <code>00:00:00</code>, <code>2:*:0</code>, or <code>Y/M/D</code> forms. The compiler validates grammar and method contracts. Run <code>stride schedule:work</code> as a dedicated CLI process; FPM requests never start a scheduler.</p>
+              <p>One scheduler process executes tasks serially; interval ticks and calendar matches missed while a handler runs or the worker is down are skipped rather than replayed. Set the calendar timezone with <code>'scheduler' =&gt; ['timezone' =&gt; 'UTC']</code> (the default; named identifiers only). Local persistence is the default, with a host-local file lock, no durable history and no automatic retries. For durable history and retries, bind <code>ScheduleStore</code> to <code>PdoScheduleStore</code> (requires <code>stride/db</code>), configure <code>persistence =&gt; 'database'</code>, <code>retries</code>, <code>backoff</code> and <code>history_days</code>, then run <code>stride schedule:install</code> before starting the worker. MySQL/PostgreSQL advisory locks coordinate multiple hosts; SQLite coordination remains host-local, so use MySQL or PostgreSQL when deploying more than one scheduler host. Make retryable work idempotent and keep host clocks synchronized.</p>
               <p>See <a href="../SCHEDULING.md">Service scheduling</a> for exact grammar, timezone and persistence semantics.</p>
+              <div class="callout callout--warning"><strong>Common mistake: running workers inside a request</strong><p>Neither <code>queue:work</code> nor <code>schedule:work</code> belongs in an HTTP handler or FPM pool. Run them as supervised CLI processes so requests stay bounded and workers have their own lifecycle, logs and restart policy. Keep handlers idempotent: a queue lease can expire after a side effect, and a scheduler retry can repeat a run.</p></div>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Try it</strong><p>Run the queue example, queue a welcome job, then run <code>stride queue:work --queue mail --once</code> and inspect the job row. Next add a <code>#[Every('1m')]</code> method to a provider, rebuild, and run <code>stride schedule:work</code> long enough to observe two invocations; confirm the output and method signature compile cleanly.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-contracts" data-title="API clients and contract-first development" data-part="Part III · Persistence and services">
@@ -692,17 +858,37 @@ final class CleanupService
               <h1>API clients and contract-first development</h1>
               <p class="chapter-lead">Two optional packages support API-first workflows: generate clients from OpenAPI, or scaffold and verify a server implementation against a contract.</p>
               <h2 id="contracts-openapi">Generate an HTTP client</h2>
-              <p><code>stride/http-client</code> reads OpenAPI and generates typed PHP clients or TypeScript clients using fetch or Axios. The generated boundary handles request construction and response hydration; authentication and deployment-specific transport configuration remain application choices.</p>
-              <pre class="code"><code>php bin/stride http-client:generate \
-  --openapi api/openapi.json \
+              <p><code>stride/http-client</code> reads OpenAPI and generates typed PHP clients or TypeScript clients using fetch or Axios. The generated boundary handles request construction and response hydration; authentication and deployment-specific transport configuration remain application choices. Register <code>Stride\HttpClient\HttpClientCommandProvider</code> in <code>cli.providers</code> to expose the command.</p>
+              <pre class="code" data-language="bash" data-label="Repository CLI · HTTP client generation"><code># TypeScript client (fetch is the default mode)
+php bin/stride http-client:generate \
+  --openapi openapi.json \
   --target ts \
-  --mode fetch</code></pre>
+  --mode fetch \
+  --out generated/http-client-ts
+
+# PHP client with an injected transport closure
+php bin/stride http-client:generate \
+  --openapi openapi.json \
+  --target php \
+  --namespace Example\\HttpClient\\Remote \
+  --out generated/http-client</code></pre>
+              <p><code>--target</code> defaults to <code>php</code>; <code>--mode</code> accepts <code>fetch</code> or <code>axios</code> and is valid only with <code>--target ts</code>. <code>--namespace</code> defaults to <code>App\HttpClients</code>. The generated PHP client constructor takes the base URL and a transport closure <code>fn(string $method, string $uri, array $headers, mixed $body): array</code> returning status, headers and decoded body; the application supplies service discovery, authentication, timeouts, retries and observability in that closure. TypeScript output is generated at build time, not by parsing OpenAPI in the browser. The exact generated method names follow the contract's operation IDs—inspect the generated client rather than assuming an operation name.</p>
               <p>OpenAPI is broad. The generator supports a documented subset and reports constructs it cannot represent. Review generated types, error cases and the exact schema before relying on them as a complete client contract.</p>
               <h2 id="contracts-first">Generate or verify a server scaffold</h2>
-              <p><code>stride/contract-first</code> can generate DTO/controller/module scaffolding and compare implementation routes and supported request/response contracts with an OpenAPI document. The workflow is intentionally explicit: scaffolding helps start, and verification detects drift.</p>
+              <p><code>stride/contract-first</code> can generate DTO/controller/module scaffolding and compare implementation routes and supported request/response contracts with an OpenAPI document. Register <code>Stride\ContractFirst\ContractFirstCommandProvider</code> in <code>cli.providers</code>. The workflow is intentionally explicit: scaffolding helps start, and verification detects drift.</p>
+              <pre class="code" data-language="bash" data-label="Repository CLI · contract-first workflow"><code># Generate scaffolding from a contract
+php bin/stride contract:generate openapi.json \
+  --namespace Example\\ContractFirst\\Contract \
+  --out generated/Contract
+
+# Verify the running application route and response contracts
+php bin/stride contract:verify --openapi openapi.json</code></pre>
+              <p>Generated handlers and DTOs are TODOs until their bodies are replaced and the classes are wired into the application module; a scaffold is not an implementation. <code>contract:verify</code> checks routes and supported request/response contracts and reports drift. Pair either workflow with <code>stride openapi --output openapi.json</code> when Stride owns the schema.</p>
               <h2 id="contracts-boundary">Treat the contract as an API</h2>
               <p>Version and review the OpenAPI document like source code. Check optional-vs-required fields, status codes, authentication requirements and error schemas. A route match alone does not mean behavior is compatible; contract tests should include representative payloads and failure cases.</p>
               <p>These generators do not turn unsupported schemas into equivalent ones silently. Keep specs within supported boundaries or implement an explicit adapter and test it.</p>
+              <div class="callout callout--warning"><strong>Boundary: a generated scaffold is not an implementation</strong><p><code>contract:generate</code> writes DTOs and handlers with TODO bodies; existing files are kept on reruns. Replace handler bodies, wire the generated module, and run <code>contract:verify</code>. A route-name match does not prove status codes, business behavior or authorization.</p></div>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Try it</strong><p>Run <code>contract:verify --root examples/contract-first --openapi openapi.json</code>, then change a handler response shape and verify again to see the reported drift. Generate a PHP client from the same schema, inspect its <code>ApiClient.php</code>, and call the example backend through the transport closure with a bearer header.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-async" data-title="Async I/O without changing handler syntax" data-part="Part IV · Concurrency and operations">
@@ -718,19 +904,51 @@ final class CleanupService
                 <div class="table-row"><span>Native HTTP worker</span><span>Rust multiplexes sockets, but PHP callbacks execute serially on each worker.</span></div>
               </div>
               <h2 id="async-syntax">Direct-style application code</h2>
-              <pre class="code"><code>$services = Async::timeout(1.0, static fn (): array =&gt; Async::all([
+              <pre class="code" data-language="php" data-label="Direct-style async · partial snippet"><code>use Stride\Async\Async;
+
+$services = Async::timeout(1.0, static fn (): array =&gt; Async::all([
     'catalog' =&gt; static fn (): string =&gt; $catalog-&gt;fetch(),
     'pricing' =&gt; static fn (): string =&gt; $pricing-&gt;fetch(),
-]));</code></pre>
-              <p><code>Async::all()</code>, <code>map()</code>, <code>race()</code> and <code>timeout()</code> provide concurrency operations in supported async runtimes. In synchronous mode, do not assume these create simultaneous I/O. Choose and test the runtime explicitly; APIs keep direct-style return types, but the execution behavior is runtime-dependent.</p>
+]));
+
+$squares = Async::map(
+    [1, 2, 3, 4],
+    static function (int $value): int {
+        Async::sleep(0.01);
+
+        return $value * $value;
+    },
+    concurrency: 2,
+);</code></pre>
+              <p><code>Async::all()</code>, <code>map()</code>, <code>race()</code>, <code>spawn()</code>, <code>sleep()</code>, <code>defer()</code> and <code>timeout()</code> delegate to the active runtime. In synchronous mode, the same calls run sequentially and <code>defer()</code> callbacks flush at the application boundary; do not assume they create simultaneous I/O. APIs keep direct-style return types, but execution behavior is runtime-dependent.</p>
+              <pre class="code" data-language="php" data-label="Context, defer and cancellation · partial snippet"><code>use Stride\Async\Async;
+use Stride\Async\CancellationToken;
+use Stride\Async\Context;
+
+Context::set('request_tag', 'async-demo');
+
+Async::defer(static function () use (&amp;$cleaned): void {
+    $cleaned = true; // LIFO cleanup for this request/coroutine scope
+});
+
+$token = new CancellationToken();
+$token-&gt;onCancel(static function (?string $reason): void {
+    // Release or record cooperative cancellation.
+});
+
+if ($token-&gt;isCancelled()) {
+    $token-&gt;throwIfCancelled();
+}</code></pre>
+              <p><code>Context</code> is keyed by the current coroutine/request and is lazily allocated; <code>setLocal()</code>/<code>getLocal()</code> entries are excluded from child inheritance (used for pinned transaction connections and cancellation tokens). <code>CancellationToken::current()</code> reads the task token, <code>child()</code> propagates parent cancellation, and <code>Async::spawn()</code> or <code>TaskGroup</code> tasks receive a child token. Application code manages scope cleanup through <code>Async::defer()</code> and explicit context entry in request scope.</p>
               <h2 id="async-db">Database and cache adapters</h2>
-              <p>The Swoole package can select pooled, hook-aware PDO/Redis resources through the configured factories. The separate Fiber package provides Amp MySQL/PostgreSQL and Redis adapters when those optional clients are installed. Fiber rejects unsupported blocking PDO/Redis paths and unsupported database configuration rather than silently blocking the event loop.</p>
+              <p>The Swoole package can select pooled, hook-aware PDO/Redis resources through the configured factories. The separate Fiber package provides Amp MySQL/PostgreSQL and Redis protocol adapters when those optional clients are installed: <code>amphp/mysql</code>, <code>amphp/postgres</code> (needs <code>ext-pgsql</code> or <code>pecl/pq</code>) and <code>amphp/redis</code>. Fiber rejects unsupported blocking PDO/Redis paths and unsupported DSN options rather than silently blocking the event loop. Both SQL adapters accept positional <code>?</code> and named placeholders, pin one connection during transactions, reject nested transactions, and support pool <code>max</code> and <code>idle_timeout_seconds</code>; minimum warm connections, borrow timeout and max connection lifetime are not configurable for Amp pools. The Fiber benchmark fixture's SQL pool capacity is eight connections.</p>
               <h2 id="async-blocking">What does not yield</h2>
               <p>CPU-heavy PHP, SQLite file I/O, filesystem calls and unhooked C extensions can block a coroutine/Fiber worker. Async I/O improves overlap when requests spend time waiting on supported sockets; it does not execute PHP CPU callbacks in parallel. Use a task pool for suitable independent CPU or blocking work.</p>
               <h2 id="async-workers">Long-lived worker discipline</h2>
-              <p>Worker singletons persist across requests. Keep request data in request scope or context, ensure context cleanup, initialize sockets/pools in worker lifecycle hooks, and size pools/coroutines for the database and upstream limits. Capacity is bounded by more than the framework's max-concurrency setting.</p>
-              <div class="callout callout--warning"><strong>Measured evidence, narrow claim</strong><p>A local 50 ms simulated wait benchmark at client concurrency 64 measured about 1,214 req/s on four Swoole workers versus 78.3 req/s on FPM. This isolates wait overlap on one machine; it is not a universal capacity ratio, a CPU benchmark, or a database guarantee. See the benchmark report and methodology before drawing conclusions.</p></div>
+              <p><code>stride serve --runtime=swoole --workers=4 --task-workers=2 --max-coroutines=10000</code> starts the coroutine server; <code>--runtime=fiber</code> currently supports one worker, rejects task workers and rejects <code>--max-requests</code>/<code>--max-rss-bytes</code> recycling instead of ignoring them. Worker singletons persist across requests. Keep request data in request scope or context, ensure context cleanup, initialize sockets/pools in worker lifecycle hooks, and size pools/coroutines for the database and upstream limits. Capacity is bounded by more than the framework's max-concurrency setting.</p>
+              <div class="callout callout--warning"><strong>Measured evidence, narrow claim</strong><p>A local 50 ms simulated wait benchmark at client concurrency 64 measured about 1,214 req/s on four Swoole workers versus 78.3 req/s on FPM. A separate PHP 8.4.28 NTS sweep measured 1,197 req/s (simulated) and 150 req/s (MySQL) for one-worker Fiber, close to Swoole's 1,205 and 159; Fiber Redis measured 607 req/s versus 635 for Swoole, with higher p95 latency and peak PSS at that concurrency. These isolate wait overlap on one machine; they are not universal capacity ratios, CPU benchmarks, or database guarantees. See the benchmark reports and methodology before drawing conclusions.</p></div>
               <p>Read <a href="../../packages/async/README.md">async runtime limits</a> and the <a href="../../packages/async-fiber/README.md">Fiber adapter requirements</a> before choosing a deployment.</p>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Try it</strong><p>Run the <a href="../../examples/fiber/README.md">Fiber example</a> under both PHP's built-in server and <code>stride serve --runtime=fiber</code>. Compare <code>/fanout</code> elapsed times, then explain why installing an extension does not make the built-in synchronous server overlap waits. Finally add a defer that records cleanup and verify it runs after the handler returns.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-parallel" data-title="Parallel tasks, processes and threads" data-part="Part IV · Concurrency and operations">
@@ -738,7 +956,7 @@ final class CleanupService
               <h1>Parallel tasks, processes and threads</h1>
               <p class="chapter-lead">Concurrency overlaps waiting; parallelism executes independent work at the same time on multiple CPU cores. Stride's shared pool interface does not make its backends interchangeable.</p>
               <h2 id="parallel-declare">Declare a task boundary</h2>
-              <pre class="code"><code>#[ParallelTask]
+              <pre class="code" data-language="php" data-label="Task class · partial snippet"><code>#[ParallelTask]
 final class HashWorkTask
 {
     public function __invoke(HashWorkInput $input): HashWorkResult
@@ -755,35 +973,60 @@ final class HashWorkTask
         );
     }
 }</code></pre>
-              <p>Task inputs and outputs cross a worker boundary. Use transferable, immutable DTOs and avoid passing closures, open sockets, PDO handles or mutable service objects. The compiler validates supported task shape; the chosen backend adds its own constraints.</p>
+              <p>Task inputs and outputs cross a worker boundary. Use transferable, immutable DTOs and avoid passing closures, open sockets, PDO handles or mutable service objects. The compiler validates that the task is concrete, stateless (no required constructor arguments) and uses supported input/output types; the chosen backend adds its own constraints. <code>map()</code> preserves input keys and <code>submit()</code> handles one task.</p>
+              <div class="callout callout--warning"><strong>Common mistake: passing live connections</strong><p>A PDO connection, open socket, closure or mutable service cannot cross a process/thread boundary. Pass IDs or serializable DTOs, open resources inside the task if required, and return a readonly result DTO—then shut the pool down during teardown.</p></div>
               <h2 id="parallel-backends">Choose the backend</h2>
               <ul class="check-list">
-                <li><strong><code>ProcessThreadPool</code>:</strong> separate PHP processes via PCNTL on supported Unix/NTS installations. The name is historical/shared-contract terminology; it is not an OS thread pool.</li>
-                <li><strong><code>SwooleTaskPool</code>:</strong> Swoole task-worker processes, useful when already deploying a Swoole server.</li>
-                <li><strong><code>ParallelThreadPool</code>:</strong> PHP OS threads via <code>ext-parallel</code> on a ZTS PHP build; task transfer constraints apply.</li>
-                <li><strong>Rust <code>NativePool</code>:</strong> native operations for its narrow supported API; it cannot run arbitrary PHP callbacks or call Zend from worker threads.</li>
+                <li><strong><code>ProcessThreadPool</code>:</strong> separate PHP processes via PCNTL on supported Unix/NTS installations; requires <code>ext-pcntl</code> and Unix socket pairs. The name is historical/shared-contract terminology; it is not an OS thread pool.</li>
+                <li><strong><code>SwooleTaskPool</code>:</strong> Swoole task-worker processes, useful when already deploying a Swoole server with task workers configured.</li>
+                <li><strong><code>ParallelThreadPool</code>:</strong> PHP OS threads via <code>ext-parallel</code> on a ZTS PHP build; unavailable on standard NTS builds and subject to thread-transfer constraints.</li>
+                <li><strong>Rust <code>NativePool</code>:</strong> native operations for its narrow supported API; it cannot run arbitrary PHP callbacks or call Zend from worker threads, and it is not a general PHP task pool.</li>
               </ul>
+              <pre class="code" data-language="php" data-label="AppModule · thread pool binding · partial snippet"><code>#[Module(
+    bindings: [ThreadPool::class =&gt; ConfiguredThreadPool::class],
+    controllers: [ThreadsController::class],
+)]
+final class AppModule {}
+
+// ConfiguredThreadPool wraps ProcessThreadPool with config values:
+// workers: 2, autoloadFile: dirname(__DIR__) . '/bootstrap.php'</code></pre>
+              <p>The thread example binds <code>ThreadPool</code> to a provider that reads <code>threads.workers</code> and <code>threads.autoload</code> from configuration and constructs <code>ProcessThreadPool</code>; the standalone <code>php examples/threads/run.php</code> demonstrates the speedup without an HTTP server. Use <code>GET /capabilities</code> to see which engines are available on the current PHP build.</p>
               <h2 id="parallel-economics">Measure the economics</h2>
-              <p>For tiny tasks, scheduling, serialization, process startup and IPC can cost more than doing the work inline. Batch tasks when appropriate, bound concurrency, and measure end-to-end latency and memory on the target host. A local SHA-256 sample showed an eight-process speedup on that workload, not a general promise for PHP applications.</p>
+              <p>For tiny tasks, scheduling, serialization, process startup and IPC can cost more than doing the work inline. Batch tasks when appropriate, bound concurrency, and measure end-to-end latency and memory on the target host. On the local NTS benchmark, 16 SHA-256 jobs (25,000 rounds) took 287.1 ms inline, 108.2 ms with eight <code>ProcessThreadPool</code> workers (about 2.65× faster), and 145.7 ms with <code>SwooleTaskPool</code> (about 1.97× faster); ZTS and Rust pools were unavailable in that run. These are observations for that workload, not a general promise.</p>
               <h2 id="parallel-choice">Which problem do you have?</h2>
               <p>If a request waits on several supported HTTP/database calls, use async I/O. If independent CPU-heavy tasks can be transferred to workers, consider a pool. If the task must survive process restarts and be retried, use the queue package instead. A pool call inside an HTTP request still makes the request wait for its result; it is not automatically background work.</p>
               <p>See the <a href="../../examples/threads/README.md">thread and process example</a> for pool configuration and task DTOs.</p>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Try it</strong><p>Run <code>php examples/threads/run.php</code>, then call <code>POST /hash-batch</code> with different <code>rounds</code> values and compare latency to doing the hash inline in the controller. Add a capability check that reports whether <code>ext-parallel</code> and <code>ext-pcntl</code> are available on your PHP build.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-engines" data-title="PHP and native engines" data-part="Part IV · Concurrency and operations">
-              <div class="chapter-kicker">Measure and deploy the shape you tested</div>
-              <h1>Engines, deployment and performance</h1>
-              <p class="chapter-lead">Stride separates the application model from several execution engines. PHP remains the complete and default path; optional engines have different prerequisites and semantics.</p>
+              <div class="chapter-kicker">Choose the engine you can operate</div>
+              <h1>PHP and native engines</h1>
+              <p class="chapter-lead">Stride separates the application model from its execution engine. The PHP router and generated runtime are complete and work without the Rust extension; the optional native engine adds a Rust route matcher and an experimental HTTP/1.1 worker with different deployment boundaries.</p>
               <h2 id="engines-php">PHP engine: the baseline</h2>
-              <p>The PHP router and generated application runtime work without the Rust extension. PHP-FPM is the recommended default for conventional deployments. It provides process-level request concurrency and a familiar isolation model.</p>
+              <p>The PHP router and generated application runtime work without the Rust extension. PHP-FPM is the recommended default for conventional deployments: it provides process-level request concurrency, broad extension compatibility and a familiar per-process isolation model. <code>stride new</code>, <code>stride build</code>, <code>stride check</code>, <code>stride routes</code> and <code>stride doctor</code> all work on a plain PHP 8.3+ installation. <code>stride build --engine=php</code> forces the PHP engine; <code>--engine=auto</code> is the default and <code>--engine=native</code> requests the native matcher. The engine hints are <code>php</code>, <code>auto</code> and <code>native</code>; if the extension is not loaded, <code>auto</code> falls back to PHP and <code>native</code> reports that the native extension is not loaded.</p>
               <h2 id="engines-native">Optional native engine</h2>
-              <p>The Rust extension can accelerate supported routing operations and provide an experimental HTTP/1.1 worker. The worker multiplexes network sockets, but PHP callbacks remain serial on each PHP worker thread; multiple worker processes provide request parallelism. The native worker has no TLS, so terminate TLS at a trusted proxy. Native builds and worker deployments are an additional operational surface, not a prerequisite for using Stride.</p>
+              <p>The Rust extension lives under <code>ext/</code> and registers as module <code>stride</code> (<code>extension_loaded('stride')</code>). Its route matcher is parity-tested against the PHP router on shared fixtures. The experimental HTTP worker uses a poll-based HTTP/1.1 loop with chunked request decoding and incremental streamed responses, but <strong>PHP callbacks execute serially on each PHP worker</strong>; Rust socket multiplexing does not make arbitrary PHP handlers concurrent. Multiple worker processes provide request parallelism, and more than one worker requires <code>ext-pcntl</code>. Each forked worker has its own singleton state and connection pools.</p>
+              <p>The native worker does not provide TLS; terminate TLS at a trusted reverse proxy. It supports <code>max_requests</code> and <code>max_rss_bytes</code> limits: reaching either finishes the current response, closes keep-alive connections and lets the supervisor respawn that worker. Zero means unlimited. The native worker also does not host schedules—keep <code>stride schedule:work</code> in a separate CLI process. Other advanced features and behavior can differ from the PHP/FPM path, so test the deployed combination rather than assuming parity.</p>
+              <h2 id="engines-build">Build and load the extension</h2>
+              <p>Building requires the Rust toolchain pinned in <code>ext/rust-toolchain.toml</code>, <code>php-config</code>, <code>phpize</code>, PHP headers, a C toolchain and libclang for bindgen. CI builds per-OS/PHP-version extension artifacts; the module must match the PHP API version exactly. Load it per process with <code>php -d extension=/path/libstride_ext.so bin/stride doctor</code>, or install it as <code>stride.so</code> plus an ini file under the PHP extension directory. A PIE package is a planned distribution path, not the current delivery method.</p>
+              <pre class="code" data-language="bash" data-label="Native extension build and test"><code>cd ext
+cargo test
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo build --release -p stride-ext
+
+php -d extension=$PWD/target/release/libstride_ext.so ../bin/stride doctor
+php -d extension=$PWD/target/release/libstride_ext.so ../bin/stride check --root ../skeleton</code></pre>
               <h2 id="engines-serve">Runtime selection</h2>
-              <pre class="code"><code>php bin/stride serve --runtime=swoole --workers=4
+              <pre class="code" data-language="bash" data-label="Repository CLI · runtime selection"><code>php bin/stride serve --runtime=swoole --workers=4
 php bin/stride serve --runtime=fiber
-php bin/stride serve --runtime=native --workers=2</code></pre>
-              <p>These require their respective extension/package and operating-system capabilities. The Fiber server currently supports one worker. Do not select <code>auto</code> blindly for production: explicit runtime configuration makes operational expectations easier to reproduce.</p>
+php -d extension=$PWD/ext/target/release/libstride_ext.so \
+  bin/stride serve --root skeleton --runtime=native --workers=2</code></pre>
+              <p><code>stride serve --runtime</code> accepts <code>auto</code>, <code>native</code>, <code>swoole</code> or <code>fiber</code>. <code>auto</code> prefers Swoole/OpenSwoole, then the native extension, then Fiber, and fails with an actionable error if none is available. The Fiber server currently supports one worker. These runtimes require their respective extension or package and operating-system capabilities. Do not select <code>auto</code> blindly for production: explicit runtime configuration makes operational expectations easier to reproduce.</p>
+              <div class="callout callout--warning"><strong>Common mistake: treating engine choice as feature parity</strong><p>The same application source compiles for every engine, but runtime semantics differ: TLS, worker state, recycling flags, streaming behavior, schedule hosting and concurrency models are not identical. Verify your chosen engine against the features you depend on.</p></div>
               <p>Engine choice is a deployment decision as much as a code decision. The next chapter turns that choice into a repeatable production and measurement checklist.</p>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Try it</strong><p>Run <code>stride doctor</code> without the extension, then with it loaded. Compare <code>stride build --engine=php</code> and <code>--engine=auto</code> output and confirm <code>auto</code> falls back when the extension is absent. If you build the extension, run <code>cargo test</code> and start the native worker with two workers and a small <code>--max-requests</code> value to observe recycling.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-production" data-title="Production deployment and performance" data-part="Part IV · Concurrency and operations">
@@ -792,18 +1035,28 @@ php bin/stride serve --runtime=native --workers=2</code></pre>
               <p class="chapter-lead">A reliable deployment makes the build, runtime, configuration and measured workload agree. Treat performance as a property of the whole service, not a framework label.</p>
               <h2 id="production-checklist">Production checklist</h2>
               <ul class="check-list">
-                <li>Build and check the same source/configuration artifact that will be deployed.</li>
-                <li>Keep secrets in deployment configuration; disable debug output externally.</li>
-                <li>Use a process manager, health checks, graceful shutdown and log rotation.</li>
+                <li>Build and check the same source/configuration artifact that will be deployed; <code>stride build --check</code> fails if the artifact is stale and <code>stride doctor</code> reports PHP, opcache, artifact and directory permission problems.</li>
+                <li>Keep secrets in deployment configuration; disable debug output externally. <code>stride env:gen</code> can generate typed accessors and <code>stride config:dump</code> masks sensitive keys when auditing resolved values.</li>
+                <li>Use a process manager, health checks, graceful shutdown and log rotation. Run <code>stride schedule:work</code> and queue workers as separate supervised CLI processes, not inside FPM.</li>
                 <li>For long-lived workers, audit singleton state, resource creation and memory/recycle limits.</li>
                 <li>For databases, size connections across all worker processes—not per process alone.</li>
-                <li>Place TLS termination and request limits at the appropriate proxy/server boundary.</li>
+                <li>Place TLS termination and request limits at the appropriate proxy/server boundary; the native worker has no TLS.</li>
               </ul>
+              <p>For long-lived servers, set explicit limits rather than leaving defaults implicit. On the native runtime, <code>--max-requests</code> recycles a worker after a request count and <code>--max-rss-bytes</code> recycles it after resident memory reaches a byte threshold (both finish the in-flight response and respawn the worker; <code>0</code> means unlimited). On Swoole, <code>--max-requests</code> recycles workers and <code>--max-coroutines</code> bounds concurrency, while <code>--task-workers</code> configures Swoole task workers. The Fiber runtime currently supports one worker and rejects unsupported recycling flags:</p>
+              <pre class="code" data-language="bash" data-label="Repository CLI · production worker limits"><code>php bin/stride serve --runtime=swoole --workers=4 \
+  --task-workers=2 --max-coroutines=10000 --max-requests=5000
+
+php -d extension=$PWD/ext/target/release/libstride_ext.so \
+  bin/stride serve --runtime=native --workers=2 \
+  --max-requests=5000 --max-rss-bytes=268435456</code></pre>
+              <p>These flags can also be expressed under <code>server</code> in <code>config/app.php</code> (with <code>worker.*</code> fallbacks for limits); explicit CLI options override config. For PHP-FPM, use the system process manager and PHP configuration, plus opcache and a release-time <code>stride build</code>. In development, <code>stride dev</code> rebuilds on changes; do not confuse its single-process built-in server with production concurrency.</p>
               <h2 id="production-benchmarks">Read benchmarks honestly</h2>
               <p>A kernel microbenchmark, real HTTP benchmark, simulated wait test and CPU task-pool measurement answer different questions. Compare the same machine, PHP build, extensions, configuration, route, DB fixture and load profile; record errors and tail latency, not only requests per second. Single-machine numbers are observations, not service-level objectives.</p>
               <p>The project records methodology and limitations in <a href="../bench/COMPARISON.md">the benchmark comparison</a>. Re-run workloads representative of your app before choosing an engine.</p>
               <h2 id="production-memory">Plan for memory and connection budgets</h2>
-              <p>Multiply per-worker memory and database pool limits by the number of processes across every instance. Long-lived workers can retain caches and accidental mutable state; recycling limits mitigate growth but do not replace fixing leaks or measuring peak resident memory under representative load.</p>
+              <p>Multiply per-worker memory and database pool limits by the number of processes across every instance. Long-lived workers can retain caches and accidental mutable state; recycling limits mitigate growth but do not replace fixing leaks or measuring peak resident memory under representative load. For <code>stride/queue</code> and <code>stride/db</code> outbox workers, size worker concurrency and database connections against the same pool budget; for the scheduler, one process per application root is enforced by a host-local lock, with MySQL/PostgreSQL advisory locks coordinating multiple hosts.</p>
+              <div class="callout callout--warning"><strong>Recycling is containment, not a fix</strong><p><code>--max-requests</code> and <code>--max-rss-bytes</code> bound how long a worker accumulates state or memory; they do not make a leak correct or free. Track memory and restarts under realistic traffic, fix accidental singleton state, and remember that the Fiber runtime currently rejects these recycling options instead of ignoring them.</p></div>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Try it</strong><p>Run <code>stride build --check</code> after touching a handler without rebuilding and observe the failure. Then run <code>stride config:dump</code> with a secret in the environment and confirm it is masked. Finally choose one long-lived runtime supported by your host, set worker/recycle limits, and run a representative smoke test including a streaming route and a database call.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-gaps" data-title="What Stride does not include yet" data-part="Part IV · Concurrency and operations">
@@ -833,6 +1086,7 @@ php bin/stride serve --runtime=native --workers=2</code></pre>
               <p>Some missing capabilities have design notes in <a href="../IDEAS.md">the roadmap</a> or concrete gaps in the private project plan. A proposal is not a shipped feature or a delivery date. Check the current package README, examples, changelog/branch and issue tracker before making a dependency decision.</p>
               <p>If an absent feature is a release blocker, choose a framework that ships and supports it today, or isolate an integration behind an interface so it can be replaced later. Do not build a production plan around a roadmap item.</p>
               <div class="callout callout--warning"><strong>Framework selection is risk management</strong><p>Evaluate maintenance, security response, upgrade policy, ecosystem, operational experience and support—not only syntax or a benchmark chart.</p></div>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Checkpoint</strong><p>Pick two production requirements—for example authentication and email delivery—and write down which would be first-party Stride today, which would use an optional package, and which needs an application/library integration. Add the migration or rollout risk for each.</p></div></div>
             </article>
 
             <article class="chapter" id="chapter-next" data-title="Continue learning" data-part="Part IV · Concurrency and operations">
@@ -869,6 +1123,9 @@ php bin/stride serve --runtime=native --workers=2</code></pre>
                 <li><a href="../bench/COMPARISON.md">Benchmark methodology</a><span>Measured results, source state and caveats.</span></li>
                 <li><a href="../../README.md">Project README</a><span>Current status, CLI, package list and limitations.</span></li>
               </ul>
+              <h2 id="next-contribute">Contribution and verification workflow</h2>
+              <p>Stride's tests are plain PHP and run without a network server: <code>php tests/run.php</code> runs the full suite, while <code>composer check</code> compiles the skeleton and <code>composer cs:check</code> verifies style when dev dependencies are installed. The book, examples and package READMEs are part of the tested surface: when behavior changes, update the runnable example or source-of-truth doc and run the matching smoke check instead of copying stale prose.</p>
+              <p>Keep changes narrow and evidence-based. For a package command, test both the happy path and the failure path (invalid payload, stale artifact or missing dependency); for async or native changes, re-run the relevant fmt, clippy, test and real-runtime smoke checks described in the package or extension README.</p>
               <h2 id="next-glossary">A short glossary</h2>
               <dl class="glossary">
                 <dt>Artifact</dt><dd>Generated PHP and metadata produced by the compiler for an app.</dd>
@@ -878,6 +1135,7 @@ php bin/stride serve --runtime=native --workers=2</code></pre>
                 <dt>At least once</dt><dd>A delivery guarantee that may repeat work; consumers need idempotency.</dd>
               </dl>
               <div class="callout callout--accent"><strong>Keep the source of truth close</strong><p>When documentation and implementation disagree, prefer the checked-in code, tests and current package README. Report the discrepancy so the book can be corrected rather than copying a stale example forward.</p></div>
+              <div class="chapter-exercise"><span class="exercise-icon" aria-hidden="true">✦</span><div><strong>Capstone checkpoint</strong><p>Extend the Users vertical slice with one durable queue job and one scheduled cleanup provider, then write one diagnostics check and one API test for each failure mode you identified. Run <code>php tests/run.php</code>, <code>stride check</code> and your example's smoke request, and record which runtime and database you verified.</p></div></div>
             </article>
           </div>
 
