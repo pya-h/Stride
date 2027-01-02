@@ -10,6 +10,7 @@ final class RedisCache implements Cache
 
     public function __construct(private readonly \Redis $client, string $prefix = 'stride:')
     {
+        self::assertBlockingIoAllowed();
         $this->prefix = $prefix;
     }
 
@@ -93,6 +94,17 @@ final class RedisCache implements Cache
     private function key(string $key): string
     {
         return $this->prefix . $key;
+    }
+
+    private static function assertBlockingIoAllowed(): void
+    {
+        if (class_exists(\Stride\Async\Async::class, false)
+            && \Stride\Async\Async::isAsync()
+            && get_class(\Stride\Async\Async::runtime()) === 'Stride\\AsyncFiber\\FiberRuntime') {
+            throw new \RuntimeException(
+                'RedisCache uses blocking phpredis and cannot run under FiberRuntime; install amphp/redis for the async-fiber adapter or select a non-Fiber runtime.',
+            );
+        }
     }
 
     private const MAX_DEPTH = 64;

@@ -32,6 +32,14 @@ test('fiber factories never silently use blocking PDO or phpredis adapters', fun
         );
         assertTrue(str_contains($directDatabaseError->getMessage(), 'blocking PDO'));
 
+        if (class_exists(\Redis::class)) {
+            $directCacheError = assertThrows(
+                \RuntimeException::class,
+                static fn () => new \Stride\Cache\RedisCache(new \Redis()),
+            );
+            assertTrue(str_contains($directCacheError->getMessage(), 'blocking phpredis'));
+        }
+
         if (class_exists(\Amp\Redis\RedisClient::class)) {
             assertTrue(CacheFactory::create(new Config(['cache' => ['driver' => 'redis']])) instanceof \Stride\AsyncFiber\Cache\FiberRedisCache);
         } else {
